@@ -1,0 +1,2 @@
+# LimboAI TypeScript runtime
+Includes a typed blackboard, success/failure/running task contract, action/condition tasks, sequence, selector, inverter, repeat, wait and a small hierarchical-state-machine foundation with guarded transitions. The full Godot addon includes a large task catalog, editor/debugger, resource serialization and engine scene tasks; those require Godot APIs and are outside this standalone runtime.

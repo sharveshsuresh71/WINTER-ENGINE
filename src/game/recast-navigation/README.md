@@ -1,0 +1,2 @@
+# Recast Navigation TypeScript core
+This provides polygon graph storage, nearest-center lookup, flag/area filtering and A* route queries. Supply polygons and adjacency (e.g. from a baked navmesh). It does not port Recast's voxelization, rasterization, contour/region generation, Detour tile cache, crowd simulation, serialization or debug renderer.

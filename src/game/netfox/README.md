@@ -1,0 +1,2 @@
+# Netfox TypeScript runtime
+Provides tick-based fixed-step clocking, per-player input buffers with prediction/confirmation, bounded snapshot history, rollback-and-resimulation sessions, and numeric state interpolation. This is a deterministic simulation foundation, not a network transport or full Netfox port: sockets, packet reliability, serialization, Godot multiplayer APIs, lag compensation, scene replication and authority/editor tooling are not included. Simulation functions should be pure/deterministic and state should be structured-cloneable.

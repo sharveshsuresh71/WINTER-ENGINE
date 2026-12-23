@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Winter third-person demo</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #87a9c9; font-family: system-ui, sans-serif; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #help { position: fixed; left: 12px; top: 10px; color: #fff; text-shadow: 0 1px 2px #000; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="help">WASD / arrows to move, Space to jump</div>
+  <script type="importmap">
+    { "imports": { "jolt-physics": "../../node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js" } }
+  </script>
+  <script type="module">
+    import { createWorld3D } from "../../src/physics/world3d.js";
+    import { HeightField } from "../../dist/game/terrain3d/index.js";
+    import { createThirdPersonScene } from "../../dist/render/third-person.js";
+
+    const N = 129;                       // square samples; the same grid feeds physics and rendering
+    const heights = new Float32Array(N * N);
+    for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
+      const wx = x - 64, wz = z - 64;    // world coordinates, centred on the origin
+      heights[z * N + x] = 4 * Math.sin(wx * 0.05) * Math.cos(wz * 0.04) + 2 * Math.sin((wx + wz) * 0.12);
+    }
+
+    const physics = await createWorld3D({ gravity: [0, -9.81, 0] });
+    physics.addHeightField({ heights, sampleCount: N, cellSize: 1, position: [0, 0, 0] });
+    const hero = physics.addCharacter({ position: [0, 10, 0] });
+
+    const canvas = document.getElementById("view");
+    const scene = createThirdPersonScene(canvas, {
+      field: new HeightField(N, N, heights, 1),
+      grassCount: 2500,
+      grassSeed: 7,
+    });
+
+    const keys = new Set();
+    window.addEventListener("keydown", e => { keys.add(e.code); if (e.code === "Space") e.preventDefault(); });
+    window.addEventListener("keyup", e => keys.delete(e.code));
+    window.addEventListener("blur", () => keys.clear());
+
+    let yaw = 0;
+    const FIXED = 1 / 60;
+    let acc = 0, last = performance.now();
+
+    function frame(now) {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      acc += dt;
+
+      // Input in world space: W is -z, S is +z, A is -x, D is +x.
+      const dx = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
+      const dz = (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
+      if (dx || dz) yaw = Math.atan2(dx, dz);   // hero faces its movement direction
+      const jump = keys.has("Space");
+
+      while (acc >= FIXED) {
+        physics.moveCharacter(hero, { direction: [dx, dz], speed: 5, jump });
+        physics.step(FIXED);
+        acc -= FIXED;
+      }
+      const s = physics.characterState(hero);
+      scene.renderFrame({ position: s.position, yaw }, dt);
+      requestAnimationFrame(frame);
+    }
+
+    const field = new HeightField(N, N, heights, 1);
+    window.thirdPerson = {
+      state: () => physics.characterState(hero),
+      // Terrain height at a world (x, z), from the same grid the physics collider uses.
+      groundAt: (x, z) => field.sample(x + 64, z + 64),
+      stats: () => scene.stats(),
+      cameraPosition: () => [...scene.camera.position],
+      keys,
+    };
+    canvas.focus();
+    requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+    window.winterReady = true;
+  </script>
+</body>
+</html>

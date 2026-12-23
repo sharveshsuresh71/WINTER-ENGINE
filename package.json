@@ -1,0 +1,26 @@
+{
+  "name": "winter-engine",
+  "version": "0.3.0",
+  "description": "Winter Engine: an AI-driven game engine CLI that connects Claude Desktop, ChatGPT and local OpenCode models.",
+  "type": "module",
+  "bin": {
+    "winter": "bin/winter.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js",
+    "test:render": "npm run build && node --test test/render.browser.test.mjs test/water-sky.browser.test.mjs test/third-person.browser.test.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "jolt-physics": "^1.1.2"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^131.0.1",
+    "puppeteer-core": "^23.11.1",
+    "typescript": "^5.9.3"
+  }
+}
