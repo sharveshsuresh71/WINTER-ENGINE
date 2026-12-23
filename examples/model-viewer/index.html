@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Winter model viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #202632; overflow: hidden; font-family: system-ui, sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: grab; }
+    #info { position: fixed; left: 12px; top: 10px; color: #dfe6f0; font-size: 13px; text-shadow: 0 1px 2px #000; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="info">Loading model...</div>
+  <script type="module">
+    import { Renderer } from "../../dist/render/renderer.js";
+    import { PerspectiveCamera } from "../../dist/render/camera.js";
+    import { parseGltf } from "../../dist/render/gltf.js";
+    import { uploadModel } from "../../dist/render/model.js";
+    import { identity } from "../../dist/render/math.js";
+
+    const MODEL_URL = "../../test/fixtures/two-tris.glb";
+    const canvas = document.getElementById("view");
+    const info = document.getElementById("info");
+    const renderer = new Renderer(canvas);
+    const camera = new PerspectiveCamera();
+    const textureCache = new Map();
+
+    const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
+
+    // Orbit camera around the model's centre. Drag with the mouse to move it.
+    let yaw = 0.0, pitch = 0.25, distance = 6;
+    let centre = [0.75, 0.1, 0];
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener("pointerdown", e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener("pointerup", () => { dragging = false; });
+    canvas.addEventListener("pointermove", e => {
+      if (!dragging) return;
+      yaw -= (e.clientX - lastX) * 0.01;
+      pitch = Math.max(-1.3, Math.min(1.3, pitch + (e.clientY - lastY) * 0.01));
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    canvas.addEventListener("wheel", e => { distance = Math.max(2, Math.min(30, distance * (1 + e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+
+    function updateCamera() {
+      camera.aspect = canvas.width / Math.max(1, canvas.height);
+      camera.position = [
+        centre[0] + distance * Math.cos(pitch) * Math.sin(yaw),
+        centre[1] + distance * Math.sin(pitch),
+        centre[2] + distance * Math.cos(pitch) * Math.cos(yaw),
+      ];
+      camera.target = centre;
+      camera.update();
+    }
+
+    const response = await fetch(MODEL_URL);
+    if (!response.ok) throw new Error(`model fetch failed: ${response.status}`);
+    const model = parseGltf(await response.arrayBuffer());
+    const gpu = await uploadModel(renderer.gl, model, textureCache);
+    centre = [(model.min[0] + model.max[0]) / 2, (model.min[1] + model.max[1]) / 2, (model.min[2] + model.max[2]) / 2];
+
+    let last = { drawn: 0, culled: 0 };
+    function renderOnce() {
+      renderer.resize();
+      updateCamera();
+      renderer.beginFrame(camera, light);
+      for (const p of gpu.primitives) {
+        renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture });
+      }
+      last = renderer.endFrame();
+    }
+
+    function loop() { renderOnce(); requestAnimationFrame(loop); }
+    renderOnce();
+    info.textContent = `${gpu.primitives.length} primitives, drag to orbit, wheel to zoom`;
+
+    window.modelViewer = {
+      renderOnce,
+      primitives: () => gpu.primitives.map(p => ({ name: p.name, color: p.color, textured: !!p.texture })),
+      warnings: () => [...gpu.warnings],
+      stats: () => ({ ...last }),
+      cameraPosition: () => [...camera.position],
+      // Reads the whole canvas right after drawing, so colours can be counted.
+      pixels: () => {
+        renderOnce();
+        const w = canvas.width, h = canvas.height;
+        const px = new Uint8Array(w * h * 4);
+        renderer.gl.readPixels(0, 0, w, h, renderer.gl.RGBA, renderer.gl.UNSIGNED_BYTE, px);
+        return { w, h, data: Array.from(px) };
+      },
+      dispose: () => gpu.dispose(),
+    };
+    window.winterReady = true;
+    loop();
+  </script>
+</body>
+</html>
