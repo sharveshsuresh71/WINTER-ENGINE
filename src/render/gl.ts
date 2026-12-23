@@ -65,6 +65,14 @@ export function createMesh(gl: WebGL2RenderingContext, data: MeshData): Mesh {
     if (!data.joints || !data.weights || data.joints.length !== data.positions.length / 3 * 4 || data.weights.length !== data.joints.length) throw new RangeError("Skinned meshes need four joint indices and weights per vertex");
     const jointBuffer = gl.createBuffer(); if (!jointBuffer) throw new Error("gl.createBuffer failed"); buffers.push(jointBuffer); gl.bindBuffer(gl.ARRAY_BUFFER, jointBuffer); gl.bufferData(gl.ARRAY_BUFFER, data.joints, gl.STATIC_DRAW); gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 4, gl.UNSIGNED_SHORT, 0, 0);
     attrib(5, data.weights, 4);
+  } else {
+    // The shader declares aJoints as an integer uvec4. Without an enabled array the
+    // default is a float vec4, which fails at draw time (GL_INVALID_OPERATION).
+    // Give unskinned meshes an integer constant (all joints 0) and weight 1.
+    gl.disableVertexAttribArray(4);
+    gl.vertexAttribI4ui(4, 0, 0, 0, 0);
+    gl.disableVertexAttribArray(5);
+    gl.vertexAttrib4f(5, 1, 0, 0, 0);
   }
   const ib = gl.createBuffer();
   if (!ib) throw new Error("gl.createBuffer failed");

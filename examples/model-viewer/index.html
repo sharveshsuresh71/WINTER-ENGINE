@@ -60,11 +60,14 @@
     centre = [(model.min[0] + model.max[0]) / 2, (model.min[1] + model.max[1]) / 2, (model.min[2] + model.max[2]) / 2];
 
     let last = { drawn: 0, culled: 0 };
+    // Test hook: draw only the named primitive (null draws all). Used to measure each material alone.
+    let onlyName = null;
     function renderOnce() {
       renderer.resize();
       updateCamera();
       renderer.beginFrame(camera, light);
       for (const p of gpu.primitives) {
+        if (onlyName && p.name !== onlyName) continue;
         renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture, normalTexture: p.normalTexture, metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture, metallic: p.metallic, roughness: p.roughness, emissive: p.emissive });
       }
       last = renderer.endFrame();
@@ -88,6 +91,7 @@
         renderer.gl.readPixels(0, 0, w, h, renderer.gl.RGBA, renderer.gl.UNSIGNED_BYTE, px);
         return { w, h, data: Array.from(px) };
       },
+      setOnly: (name) => { onlyName = name; },
       dispose: () => gpu.dispose(),
     };
     window.winterReady = true;

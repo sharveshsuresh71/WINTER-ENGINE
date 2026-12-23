@@ -67,7 +67,7 @@ test("GLB model renders in the Winter scene with materials, hierarchy and camera
     const r = frame.data[i], g = frame.data[i + 1], b = frame.data[i + 2];
     const x = (i / 4) % frame.w;
     if (r > g + 60 && r > b + 60) { redCount++; redX += x; }
-    else if (b > r + 100 && g > 55) { blueCount++; blueX += x; }
+    else if (b > r + 80 && b > g + 60) { blueCount++; blueX += x; } // dim, mostly-ambient blue; sky (133,184,230) is excluded
   }
   // Checker texture colours (cream and dark blue-ish) must appear in the frame.
   let cream = 0;
@@ -78,7 +78,26 @@ test("GLB model renders in the Winter scene with materials, hierarchy and camera
   assert.ok(cream > 200, `checker texture pixels ${cream}`);
   assert.ok(redCount > 500, `red pixels ${redCount}`);
   assert.ok(blueCount > 500, `blue pixels ${blueCount}`);
-  assert.ok(blueX / blueCount > redX / redCount, "child (blue) is drawn to the right of its parent (red)");
+  // The textured quad is dark blue on the left and would bias the blue centroid, so measure each
+  // material alone. Parent (red) sits at x=0, child (blue) at x=+1.5, so blue must be further right.
+  const centroid = async (name, isBlue) => {
+    await page.evaluate(n => window.modelViewer.setOnly(n), name);
+    const f = await page.evaluate(() => window.modelViewer.pixels());
+    // Drawn alone, every pixel that is not the sky clear colour belongs to this primitive.
+    // (isBlue is kept for readability of the call sites; the sky test is what matters here.)
+    let n = 0, sx = 0;
+    for (let i = 0; i < f.data.length; i += 4) {
+      const r = f.data[i], g = f.data[i + 1], b = f.data[i + 2];
+      const sky = Math.abs(r - 133) < 8 && Math.abs(g - 184) < 8 && Math.abs(b - 230) < 8;
+      if (!sky) { n++; sx += (i / 4) % f.w; }
+    }
+    return { n, mean: n ? sx / n : 0 };
+  };
+  const redOnly = await centroid("root", false);
+  const blueOnly = await centroid("tri-b", true);
+  await page.evaluate(() => window.modelViewer.setOnly(null));
+  assert.ok(redOnly.n > 500 && blueOnly.n > 500, `isolated pixels red ${redOnly.n} blue ${blueOnly.n}`);
+  assert.ok(blueOnly.mean > redOnly.mean, `child (blue, x=${blueOnly.mean.toFixed(0)}) is drawn right of parent (red, x=${redOnly.mean.toFixed(0)})`);
 
   // Mouse drag orbits the camera.
   const before = await page.evaluate(() => window.modelViewer.cameraPosition());

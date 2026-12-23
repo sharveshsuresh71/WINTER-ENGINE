@@ -119,3 +119,11 @@ Still missing from the list above: skinned glTF import into the renderer (use oz
 - `tsc` covers `src/cli`, `src/core`, `src/physics`, `src/render`, `src/game`. The CLI is TypeScript and compiles to `dist/cli`; `bin/winter.js` is a launcher.
 - `npm run build` clean. `npm test` (non-browser): 82/82 pass.
 - Still open: Effekseer C++ core for wasm32 (needs thread shim and WebGL render bridge); browser/WebGL tests not run (no GPU here); skinned glTF import (use `gltf2ozz` for rigged characters); `make-the-film-typescript` and `GameFactory-TypeScript` not integrated.
+
+## Browser render fixes (2026-12-23, verified in headless Chromium via SwiftShader)
+
+`npm run test:render`: 4/4 pass.
+- Unskinned meshes now bind a valid integer joint attribute (`src/render/gl.ts`). The shader declares `aJoints` as `uvec4`, and the missing attribute caused GL_INVALID_OPERATION on every draw.
+- The third-person page imported the old `src/physics/world3d.js`. It now uses `dist/physics/world3d.js`.
+- The model-viewer test measures each primitive alone (`setOnly`) so the textured quad's dark-blue checker no longer biases the colour classifier. Renderer behaviour is unchanged.
+- Effekseer: unchanged. The upload has only the C++ source; no web runtime or WASM build exists yet.
