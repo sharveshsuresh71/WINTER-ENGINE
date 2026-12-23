@@ -1,0 +1,2 @@
+# Phantom Camera TypeScript runtime
+`PhantomCamera2D.update(target, deltaSeconds)` follows a target with exponential smoothing, optional dead-zone, offset and bounds. `PhantomCamera3D` provides 3D position smoothing. `CameraManager` selects the enabled camera with highest priority. Godot editor dock, gizmos, path-following and Godot Camera2D/3D integration are not included.

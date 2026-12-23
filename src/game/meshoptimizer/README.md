@@ -1,0 +1,2 @@
+# meshoptimizer TypeScript subset
+Provides validated vertex deduplication/remapping (including normals/UVs), a greedy post-transform vertex-cache triangle reorder, a simple depth-based triangle reorder, and per-axis position quantization. It is a usable pure-TypeScript subset, not a port of the full high-performance C++ meshoptimizer (no mesh simplification, meshlets, encoding/decoding, clusterization or production-grade cache optimizer).

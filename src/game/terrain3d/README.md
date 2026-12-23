@@ -1,0 +1,2 @@
+# Terrain3D TypeScript core
+Portable heightfield with clamped sampling, bilinear interpolation, normals, stepped ray intersection and grid mesh generation. It does not replace the original native Terrain3D GDExtension: editor sculpt/paint tools, texture/material system, region streaming, collision backend, instancing and Godot rendering integration are not implemented.

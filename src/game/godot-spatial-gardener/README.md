@@ -1,0 +1,2 @@
+# Spatial Gardener TypeScript runtime
+A standalone surface-scatter engine: deterministic seeded placement, slope filtering, minimum spacing, normal alignment, per-instance scale/yaw, bounded sampling and a simple brush session with undo/clear. Supply a `sample(x,z)` callback backed by your terrain/mesh raycaster. This does not include Godot editor docks, multimesh rendering, octree internals or direct scene editing.

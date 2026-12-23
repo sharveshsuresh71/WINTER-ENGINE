@@ -1,0 +1,2 @@
+# GodotGrass TypeScript core
+Deterministic procedural placement with optional height/normal samplers, slope rejection, scale/yaw variation and spatial chunking. It produces instance transforms; rendering, shader materials, ImGui tooling, player scripts and Godot scene integration remain host responsibilities.

@@ -1,0 +1,72 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>water-sky</title></head>
+<body style="margin:0"><canvas id="c" width="320" height="180"></canvas>
+<script type="module">
+import { PerspectiveCamera } from "../../dist/render/camera.js";
+import { Ocean } from "../../dist/render/ocean.js";
+import { CloudLayer } from "../../dist/render/clouds.js";
+
+const canvas = document.getElementById("c");
+const gl = canvas.getContext("webgl2", { antialias: false, depth: true });
+const result = { ok: false, errors: [] };
+try {
+  if (!gl) throw new Error("no webgl2");
+  const ocean = new Ocean(gl, { size: 600, resolution: 96 });
+  const clouds = new CloudLayer(gl, { baseY: 120, topY: 260, coverage: 0.45, density: 0.08 });
+  const cam = new PerspectiveCamera();
+  cam.position = [0, 12, 0];
+  cam.target = [0, 6, -200];
+  cam.fovy = Math.PI / 3;
+  cam.aspect = canvas.width / canvas.height;
+  cam.near = 0.5; cam.far = 3000;
+  cam.update();
+  const fwd = [0, 6 - 12, -200]; // unnormalised; normalise below
+  const n = (v) => { const l = Math.hypot(...v); return v.map(x => x / l); };
+  const forward = n(fwd);
+  const right = n([forward[2] * 0 - 0, 0, 0]); // placeholder, replaced below
+  const worldUp = [0, 1, 0];
+  const r = n([forward[1] * 0 - forward[2] * 0, forward[2] * 1 - forward[0] * 0, forward[0] * 0 - forward[1] * 1]);
+  // right = normalize(cross(forward, worldUp)); cross(a,b) = (ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx)
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const rightV = n(cross(forward, worldUp));
+  const upV = cross(rightV, forward);
+  const sun = [-0.4, -0.6, -0.5];
+  const horizon = [0.75, 0.85, 0.95], zenith = [0.3, 0.55, 0.9];
+
+  const draw = (withClouds) => {
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(...horizon, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (withClouds) clouds.draw({ eye: cam.position, forward, right: rightV, up: upV, fovy: cam.fovy, aspect: cam.aspect }, sun, [1, 0.97, 0.9], horizon);
+    ocean.draw(cam.viewProjection, cam.position, sun, [1, 0.97, 0.9], horizon, zenith);
+  };
+  ocean.update(1.5, 0, -40);
+  draw(false);
+  const noClouds = new Uint8Array(canvas.width * canvas.height * 4);
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, noClouds);
+  draw(true);
+  const withClouds = new Uint8Array(canvas.width * canvas.height * 4);
+  gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, withClouds);
+  // Pixel readback is bottom-up. Count sky pixels (top quarter) that changed when clouds were drawn.
+  let changed = 0, skyPixels = 0;
+  const w = canvas.width;
+  for (let y = Math.floor(canvas.height * 0.5); y < canvas.height; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; skyPixels++;
+    if (Math.abs(withClouds[i] - noClouds[i]) + Math.abs(withClouds[i+1] - noClouds[i+1]) + Math.abs(withClouds[i+2] - noClouds[i+2]) > 12) changed++;
+  }
+  // Ocean pixels: bottom quarter. Blue-dominant water with some sky reflection.
+  let oceanBlue = 0, oceanTotal = 0;
+  for (let y = 0; y < Math.floor(canvas.height * 0.3); y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; oceanTotal++;
+    if (withClouds[i + 2] > withClouds[i]) oceanBlue++;
+  }
+  result.changedSkyFraction = changed / skyPixels;
+  result.oceanBlueFraction = oceanBlue / oceanTotal;
+  result.glError = gl.getError();
+  result.waveHeightAtOrigin = ocean.heightAt(0, -40);
+  result.ok = result.glError === 0;
+} catch (e) {
+  result.errors.push(String(e && e.message || e));
+}
+window.__result = result;
+</script></body></html>

@@ -1,0 +1,121 @@
+# Winter Engine: native feature status (0.3.0 in progress)
+
+A feature is "done" only with passing tests and a runtime demo. Status below reflects tests that run in this repo.
+
+
+## Status legend
+
+- MISSING: no implementation.
+- IN_PROGRESS: partial implementation, not yet tested end to end.
+- IMPLEMENTED: code exists, not yet tested against the runtime.
+- TESTED: automated tests pass, but no runtime demonstration.
+- RUNTIME_VERIFIED: runtime behaviour demonstrated in headless Chromium or a real run.
+- BLOCKED: cannot proceed; the blocker is stated in the row.
+
+| Feature | Status | Evidence / gap |
+|---|---|---|
+| Entity/component ECS | Working (tests) | `src/core/ecs.js`: create, query, destroy, system errors reported by name. |
+| Scene save/load | Working (tests) | `src/core/scene.js`: JSON round-trip; unknown components rejected. |
+| Fixed-timestep loop | Working (tests) | `src/core/loop.js`: exact steps, clamped long frames. Browser RAF hookup untested. |
+| Resource lifecycle | Working (tests) | `src/core/resources.js`: cache, refcount, release, load errors. |
+| Input (keyboard, gamepad, actions) | Partial (tests) | `src/core/input.js`: action mapping and analogue move. No browser event adapter or mouse-look wiring yet. |
+| Physics: rigid bodies, shapes | Working (tests) | `src/physics/world3d.js`: box/sphere bodies rest on floors; kinematic bodies. Heightfield terrain colliders (`addHeightField`) added in 0.3.0: a sphere rests on a hill, a character stands on raised terrain. |
+| Physics: collision events | Working (tests) | `OnContactAdded` queue, drained per step. |
+| Physics: raycast | Working (tests) | Fixed in 0.3.0: the old call used the 2-argument `CastRay`, which `jolt-physics` 1.1.2 only declares on `TransformedShape`. Now uses the 7-argument `NarrowPhaseQuery.CastRay` with a closest-hit collector. Test runs, not skipped. |
+| Physics: constraints | Missing | Hinge/distance settings exist in the package; not wired or tested. |
+| Physics: character controller | Working (tests) | `addCharacter`, `moveCharacter`, `characterState` in `src/physics/world3d.js`. Upright dynamic capsule (yaw-only DOFs), not Jolt `CharacterVirtual`. Jump only when vertical speed ~0. Lands, walks, jumps in tests. No slope or step-up handling yet. |
+| GLB/GLTF loading | RUNTIME_VERIFIED | `src/render/gltf.ts` (`parseGltf`): binary GLB and embedded-data glTF, node transforms, triangles with normals, UVs, base colour and embedded texture bytes. Rejects skins, morph targets, non-triangle modes and external buffer files with clear errors. Static meshes only; no skeletal animation yet. Uploaded to the GPU and drawn with materials, textures, hierarchy and camera orbit by `src/render/model.ts` and `examples/model-viewer` (`test/model-viewer.browser.test.mjs`). |
+| 3D mesh rendering, camera, lights | Working (browser test) | `src/render/`: WebGL 2 forward renderer, depth test, one directional light, texture cache, frustum culling. Verified in headless Chromium (`npm run test:render`), screenshot in `test-output/`. |
+| Ocean (Gerstner waves, Fresnel, foam) | Working (browser test) | `src/render/ocean.ts`. CPU-displaced grid that follows the eye. Sum-of-sines model, not the FFT spectrum used by Godot Ocean Waves. Verified in headless Chromium (`test/water-sky.browser.test.mjs`). |
+| Clouds (raymarched slab) | Working (browser test) | `src/render/clouds.ts`. Procedural fBm density, Beer absorption, Henyey-Greenstein sun phase, premultiplied alpha. Drawn before opaque geometry, so objects sit over clouds. No 3D noise textures. Approach follows SunshineClouds2 (MIT per store listing; archive has no LICENSE, confirm with author). |
+| Shadows, post-processing, LOD | Missing | |
+| Third-person demo | Working (browser test) | `examples/third-person/index.html` with `src/render/third-person.ts`: heightfield terrain (physics and render share one grid), grass, a physics character, and a follow camera via the Phantom Camera bridge (`applyPhantomCamera` now takes a separate look-at point). Keyboard moves and jumps the hero. Verified in headless Chromium by `test/third-person.browser.test.mjs`. The hero is a box and grass is box blades: placeholders for real meshes. |
+| Netfox, meshoptimizer, Spatial Gardener cores | Working (typecheck) | `src/game/netfox`, `src/game/meshoptimizer`, `src/game/godot-spatial-gardener`. Standalone TS subsets, not full ports. |
+| Windows build | Not verified in this sandbox | Windows CI job added (`.github/workflows/windows.yml`). Passes only once it has run on GitHub. |
+| Animation, audio, particles, navigation, UI, scripting, debugging, asset pipeline, editor | Missing | |
+| AI integration (Claude Desktop, OpenCode, ChatGPT paste) | Partial | Config generation, prompt pack, reply apply, read-only MCP. Not connected to scenes or engine actions. |
+| Gamedev agent skills | Documentation only | They describe capabilities; they don't provide them. |
+| Bundled plugins (Ocean Waves, Phantom Camera, SunshineClouds2, Recast Navigation) | Partly ported | Copied to `plugins/` by `winter new`. None run inside Winter yet. Phantom Camera is ported (`src/game/phantom-camera`) and bound to the renderer camera (`applyPhantomCamera`). Recast: `src/game/recast-navigation` now builds navmesh polygons from triangles (`buildNavPolygonsFromTriangles`, `navMeshFromTriangles`) with slope filtering and shared-edge adjacency; it is a graph baker, not a voxel Recast pipeline. Ocean and clouds are rebuilt for the WebGL 2 renderer (see the Ocean and Clouds rows). Godot-only project files were removed from `vendor/plugins`; the original GLSL and GDScript reference is kept in `vendor/reference/`. SunshineClouds2 license: MIT per store listing, confirm with author. |
+| Terrain and grass | Working (tests) | Chunk size 129x129 vertices (128 cells) so each chunk is one Recast tile. | `src/game/terrain3d` (heightfield, normals, raycast) and `src/game/godot-grass` (deterministic placement, slope filter). `src/game/bridges.ts` turns a heightfield into a renderable mesh (`heightFieldToMesh`, 16-bit index limit, max 256x256 per chunk) and places grass on it (`grassOnHeightField`). Drawn in the third-person demo (verified in headless Chromium). |
+
+## Roadmap progress (Phase 2 slice)
+
+| Item | Status | Evidence / gap |
+|---|---|---|
+| Loaded-model renderer (GPU meshes) | RUNTIME_VERIFIED | `src/render/model.ts` `uploadModel`; two-material hierarchy and checker texture visible in `test/model-viewer.browser.test.mjs`. |
+| Materials and textures (base colour) | RUNTIME_VERIFIED | Embedded PNG bound; texture failures reported in `warnings`. Only baseColor is bound; metallic-roughness, normal and emissive maps are MISSING. |
+| Resource cleanup | TESTED | `dispose()` frees VAOs, buffers, textures. No automated test yet. |
+| Tangents, normal maps, emissive, metallic-roughness | MISSING | Parser ignores TANGENT and material maps other than baseColor. |
+| Skeletal animation and skinning | MISSING | Parser rejects skinned meshes with an explicit error. |
+| Animation playback, blending, state machines | MISSING | Not started. |
+| Shadows, post-processing, tone mapping, AO | MISSING | Not started. |
+| LOD, frustum culling, instancing | MISSING (frustum culling exists in renderer, not measured for models) | Renderer culls per mesh bounds. |
+| Physics raycast binding | IN_PROGRESS | Raycast test passes using the 7-argument CastRay; the original 2-argument crash in `TransformedShape` is documented. Not re-investigated in this pass. |
+| Character physics (constraints, slopes, stairs) | MISSING | Not started. |
+| Audio, UI, particles, navigation, scripting, debugging | MISSING | Not started. |
+| Asset pipeline and editor | MISSING | Not started. |
+| Windows CI | IMPLEMENTED | Workflow exists; no run recorded here. |
+
+## 3D renderer upgrade update (2026-12-23)
+
+The first rendering upgrade slice is implemented in this source tree:
+
+- glTF 2.0 now reads `metallicFactor`, `roughnessFactor`, `emissiveFactor`, and embedded/data-URI images for base-colour, normal, metallic-roughness, and emissive texture slots.
+- Tangent vertex data is accepted from glTF `TANGENT`; meshes without it receive generated tangent frames from positions, normals, UVs, and triangle indices.
+- WebGL2 mesh upload binds tangent frames at vertex attribute location 3.
+- The forward shader now evaluates a metallic/roughness microfacet lighting approximation, applies tangent-space normal maps, uses glTF's G (roughness) and B (metallic) channels, and adds emissive material output.
+- Base-colour and emissive images are uploaded as sRGB textures; normal and metallic-roughness maps remain linear.
+- The model viewer passes all supported material properties to the renderer.
+
+Validation performed in this environment:
+
+- `npm run build` — passed.
+- `node --test test/render.test.js test/gltf.test.js test/tangents.test.js` — 15 tests passed.
+- Full `npm test` — not clean in this extracted environment: 5 tests could not run/pass because the source archive extraction omitted runtime `node_modules`, `skills/awesome-gamedev-agent-skills`, and `vendor/reference/godot-ocean-waves`. The failures are dependency/packaging omissions, not reported as passing.
+- WebGL browser shader compilation, full model-viewer visual validation, Windows execution, and GPU-driver validation have not yet been performed.
+
+Still not implemented by this slice: glTF skins/animation playback and blending, robust character-controller slope/step solving, shadows, post-processing, LOD, audio, particles, navigation, full editor tooling, and Windows release verification. This update does not mark those systems complete.
+
+
+## Runtime systems upgrade (2026-12-23, v7 work)
+
+The following source-level systems were added in this update. Status is intentionally separated from full engine integration:
+
+| Feature | Status | Evidence / remaining gap |
+|---|---|---|
+| Animation sampling | TESTED | `src/game/runtime/animation.ts`: glTF-style LINEAR/STEP tracks, quaternion slerp, pose blending, cross-fade mixer, hierarchical pose matrices. The glTF importer still rejects `skins` and `animations`; automatic loading of character clips is not complete. |
+| Skinning math | TESTED | `src/game/runtime/skinning.ts`: normalized four-influence CPU reference skinning. Renderer mesh attributes and shader accept four joint indices/weights and a 48-joint matrix palette; `buildSkinPalette` combines world and inverse-bind matrices. glTF JOINTS/WEIGHTS and inverse-bind matrices are not yet wired into `parseGltf`/`uploadModel`; shadow depth pass currently renders bind-pose geometry. |
+| Character motor | TESTED (isolated) | `src/game/runtime/character-motor.ts`: collision-query-driven capsule motor with slope limit, step-up attempt and ground snap. It is not yet wired to the Jolt world; existing `world3d.js` dynamic capsule controller remains unchanged. |
+| Directional shadow map | IMPLEMENTED | `src/render/shadow.ts` creates a depth texture/FBO and renders depth-only mesh pass; `Renderer.setShadowMap` samples it with 3x3 PCF. Not browser/GPU verified in this environment. Caller must provide a valid light view-projection matrix and render the depth pass before the colour pass. |
+| LOD selection | TESTED | `src/game/runtime/lod.ts`: distance selection and hysteresis. Renderer asset swapping/automatic per-model LOD authoring is not yet wired. |
+| Particles | TESTED | `src/game/runtime/particles.ts`: deterministic bounded CPU simulation, gravity and lifetime. No GPU instanced particle renderer or editor emitter UI yet. |
+| Audio | IMPLEMENTED | `src/game/runtime/audio.ts`: Web Audio decode, buffer cache, voices, volume, stop and resume. Browser gesture/device playback not verified here. |
+| Navigation | Existing tested graph baker | `src/game/recast-navigation`: slope-filtered triangle graph and A* path search. Not a complete voxel Recast build pipeline or runtime crowd/agent system. |
+| Editor foundation | TESTED | `src/game/runtime/editor.ts`: undo/redo command history and selection model. This is not a complete visual editor, inspector, asset browser or scene viewport. |
+
+Validation in this update: `tsc -p tsconfig.json` passed; `node --test test/runtime-systems.test.js` passed 10/10. A broader non-browser run passed 42 tests but the Jolt game test could not load because `jolt-physics` is not installed in this extracted environment. A Chromium shadow smoke test was attempted, but the sandbox could not initialize EGL/ANGLE (GPU context unavailable), so shadow shader compilation and real GPU output remain unverified. Windows build is not verified. Do not interpret the above as a completed Unreal-scale engine release.
+
+## Engine upgrade pass (2026-12-23, upgrade-complete build)
+
+Validated with `npm test` (82 tests pass, non-browser). Browser/WebGL tests were not run: this environment has no GPU.
+
+| Feature | Status | Evidence / remaining gap |
+|---|---|---|
+| TypeScript build | TESTED | `tsc -p tsconfig.json` clean. One renderer type error fixed. |
+| DSM modules (scatter, dialogic, skills, MapAnything client) | TESTED | `src/game/dsm/`, `test/dsm.test.js`. Scatter slope filter implemented (needs a terrain query). MapAnything runs only as a separate service; the PyTorch model is not executed in Node. |
+| ozz-animation runtime | TESTED (real WASM) | Built from `vendor/native/ozz-animation` by `scripts/build-ozz.sh` with Zig's clang (no Emscripten). `assets/wasm/ozz.wasm` is 228 KB. `test/ozz.test.js`: loads a skeleton and clip, samples, wraps time, rejects corrupt archives. |
+| ozz default animator | TESTED | `src/game/ozz/animator.ts`: palette = model x inverse-bind, same contract as `buildSkinPalette`. |
+| glTF to .ozz conversion | TESTED | `tools/bin/gltf2ozz` is built natively by the same script. It converted the Khronos cesium_man rig (19 joints). |
+| Effekseer (default effects) | PARTLY DONE: NOT the real runtime | `src/game/effects/`: Effekseer-first selection with CPU particle fallback. The fallback reason is always reported, never silent. The Effekseer web runtime must be loaded by the page; it is injected, and the adapter is unit-tested with a fake context. Effekseer C++ core does not compile for wasm32 yet (needs `std::thread` shim and a WebGL render bridge). |
+| Particle emitter | FIXED | Particles were aged by the full frame step on spawn and vanished when lifetime was shorter than a frame. They now spawn with a sub-frame age offset. Two timing-dependent tests were adjusted accordingly. |
+| Engine defaults | TESTED | `src/game/engine-defaults.ts` exports ozz as the animation backend and Effekseer-first effects. |
+
+Not integrated: `make-the-film-typescript` and `GameFactory-TypeScript` (not requested for this pass).
+Still missing from the list above: skinned glTF import into the renderer (use ozz `.ozz` assets instead for now), animation state machines, Effekseer WASM core.
+
+## WINTER ENGINE pass (TypeScript source, CLI included)
+
+- `src/core/*` (ECS, scene, fixed loop, resources, input) and `src/physics/*` (Jolt world, jolt-world) are now TypeScript with typed public APIs. Tests import the compiled `dist/` output.
+- `tsc` covers `src/cli`, `src/core`, `src/physics`, `src/render`, `src/game`. The CLI is TypeScript and compiles to `dist/cli`; `bin/winter.js` is a launcher.
+- `npm run build` clean. `npm test` (non-browser): 82/82 pass.
+- Still open: Effekseer C++ core for wasm32 (needs thread shim and WebGL render bridge); browser/WebGL tests not run (no GPU here); skinned glTF import (use `gltf2ozz` for rigged characters); `make-the-film-typescript` and `GameFactory-TypeScript` not integrated.

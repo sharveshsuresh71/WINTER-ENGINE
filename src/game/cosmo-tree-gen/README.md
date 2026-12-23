@@ -1,0 +1,2 @@
+# Cosmo Tree Generator TypeScript core
+Seeded procedural tree geometry generator returning trunk/branch triangle data and foliage point positions. Tune height, radius, branch levels/count/length and foliage density. Original Godot editor plugin, preset resources, LOD/impostor baking, collision and mesh export are not ported.

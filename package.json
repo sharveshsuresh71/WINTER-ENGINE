@@ -1,0 +1,27 @@
+{
+  "name": "winter-engine",
+  "version": "0.3.0",
+  "description": "WINTER ENGINE 0.3.0: an AI-driven game engine CLI and TypeScript engine core.",
+  "type": "module",
+  "bin": {
+    "winter": "bin/winter.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js test/tangents.test.js test/runtime-systems.test.js test/dsm.test.js test/ozz.test.js test/engine-defaults.test.js",
+    "test:render": "npm run build && node --test test/render.browser.test.mjs test/water-sky.browser.test.mjs test/third-person.browser.test.mjs test/model-viewer.browser.test.mjs"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "jolt-physics": "^1.1.2"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^131.0.1",
+    "@types/node": "^20.19.43",
+    "puppeteer-core": "^23.11.1",
+    "typescript": "^5.9.3"
+  }
+}
