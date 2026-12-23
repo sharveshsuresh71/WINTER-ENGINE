@@ -65,7 +65,7 @@
       updateCamera();
       renderer.beginFrame(camera, light);
       for (const p of gpu.primitives) {
-        renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture });
+        renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture, normalTexture: p.normalTexture, metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture, metallic: p.metallic, roughness: p.roughness, emissive: p.emissive });
       }
       last = renderer.endFrame();
     }

@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { World } from "../src/core/ecs.js";
-import { FixedLoop } from "../src/core/loop.js";
-import { ResourceManager } from "../src/core/resources.js";
-import { InputState } from "../src/core/input.js";
-import { serializeWorld, loadWorldFromScene } from "../src/core/scene.js";
+import { World } from "../dist/core/ecs.js";
+import { FixedLoop } from "../dist/core/loop.js";
+import { ResourceManager } from "../dist/core/resources.js";
+import { InputState } from "../dist/core/input.js";
+import { serializeWorld, loadWorldFromScene } from "../dist/core/scene.js";
 
 test("ECS: create, query, destroy", () => {
   const w = new World();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createWorld3D } from "../src/physics/world3d.js";
+import { createWorld3D } from "../dist/physics/world3d.js";
 import { HeightField } from "../dist/game/terrain3d/index.js";
 import { generateGrass } from "../dist/game/godot-grass/index.js";
 import { navMeshFromTriangles, buildNavPolygonsFromTriangles } from "../dist/game/recast-navigation/index.js";

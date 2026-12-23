@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createWorld3D } from "../src/physics/world3d.js";
+import { createWorld3D } from "../dist/physics/world3d.js";
 
 test("sphere falls onto a static box and rests on it", async () => {
   const w = await createWorld3D();

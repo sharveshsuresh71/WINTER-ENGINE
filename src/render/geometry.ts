@@ -3,6 +3,11 @@ export interface MeshData {
   positions: Float32Array;
   normals: Float32Array;
   uvs: Float32Array;
+  /** Optional tangent frame (xyz tangent, w handedness). */
+  tangents?: Float32Array;
+  /** Optional four-joint indices and normalized weights for GPU skinning. */
+  joints?: Uint16Array;
+  weights?: Float32Array;
   indices: Uint16Array;
 }
 

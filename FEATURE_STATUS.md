@@ -55,3 +55,67 @@ A feature is "done" only with passing tests and a runtime demo. Status below ref
 | Audio, UI, particles, navigation, scripting, debugging | MISSING | Not started. |
 | Asset pipeline and editor | MISSING | Not started. |
 | Windows CI | IMPLEMENTED | Workflow exists; no run recorded here. |
+
+## 3D renderer upgrade update (2026-12-23)
+
+The first rendering upgrade slice is implemented in this source tree:
+
+- glTF 2.0 now reads `metallicFactor`, `roughnessFactor`, `emissiveFactor`, and embedded/data-URI images for base-colour, normal, metallic-roughness, and emissive texture slots.
+- Tangent vertex data is accepted from glTF `TANGENT`; meshes without it receive generated tangent frames from positions, normals, UVs, and triangle indices.
+- WebGL2 mesh upload binds tangent frames at vertex attribute location 3.
+- The forward shader now evaluates a metallic/roughness microfacet lighting approximation, applies tangent-space normal maps, uses glTF's G (roughness) and B (metallic) channels, and adds emissive material output.
+- Base-colour and emissive images are uploaded as sRGB textures; normal and metallic-roughness maps remain linear.
+- The model viewer passes all supported material properties to the renderer.
+
+Validation performed in this environment:
+
+- `npm run build` — passed.
+- `node --test test/render.test.js test/gltf.test.js test/tangents.test.js` — 15 tests passed.
+- Full `npm test` — not clean in this extracted environment: 5 tests could not run/pass because the source archive extraction omitted runtime `node_modules`, `skills/awesome-gamedev-agent-skills`, and `vendor/reference/godot-ocean-waves`. The failures are dependency/packaging omissions, not reported as passing.
+- WebGL browser shader compilation, full model-viewer visual validation, Windows execution, and GPU-driver validation have not yet been performed.
+
+Still not implemented by this slice: glTF skins/animation playback and blending, robust character-controller slope/step solving, shadows, post-processing, LOD, audio, particles, navigation, full editor tooling, and Windows release verification. This update does not mark those systems complete.
+
+
+## Runtime systems upgrade (2026-12-23, v7 work)
+
+The following source-level systems were added in this update. Status is intentionally separated from full engine integration:
+
+| Feature | Status | Evidence / remaining gap |
+|---|---|---|
+| Animation sampling | TESTED | `src/game/runtime/animation.ts`: glTF-style LINEAR/STEP tracks, quaternion slerp, pose blending, cross-fade mixer, hierarchical pose matrices. The glTF importer still rejects `skins` and `animations`; automatic loading of character clips is not complete. |
+| Skinning math | TESTED | `src/game/runtime/skinning.ts`: normalized four-influence CPU reference skinning. Renderer mesh attributes and shader accept four joint indices/weights and a 48-joint matrix palette; `buildSkinPalette` combines world and inverse-bind matrices. glTF JOINTS/WEIGHTS and inverse-bind matrices are not yet wired into `parseGltf`/`uploadModel`; shadow depth pass currently renders bind-pose geometry. |
+| Character motor | TESTED (isolated) | `src/game/runtime/character-motor.ts`: collision-query-driven capsule motor with slope limit, step-up attempt and ground snap. It is not yet wired to the Jolt world; existing `world3d.js` dynamic capsule controller remains unchanged. |
+| Directional shadow map | IMPLEMENTED | `src/render/shadow.ts` creates a depth texture/FBO and renders depth-only mesh pass; `Renderer.setShadowMap` samples it with 3x3 PCF. Not browser/GPU verified in this environment. Caller must provide a valid light view-projection matrix and render the depth pass before the colour pass. |
+| LOD selection | TESTED | `src/game/runtime/lod.ts`: distance selection and hysteresis. Renderer asset swapping/automatic per-model LOD authoring is not yet wired. |
+| Particles | TESTED | `src/game/runtime/particles.ts`: deterministic bounded CPU simulation, gravity and lifetime. No GPU instanced particle renderer or editor emitter UI yet. |
+| Audio | IMPLEMENTED | `src/game/runtime/audio.ts`: Web Audio decode, buffer cache, voices, volume, stop and resume. Browser gesture/device playback not verified here. |
+| Navigation | Existing tested graph baker | `src/game/recast-navigation`: slope-filtered triangle graph and A* path search. Not a complete voxel Recast build pipeline or runtime crowd/agent system. |
+| Editor foundation | TESTED | `src/game/runtime/editor.ts`: undo/redo command history and selection model. This is not a complete visual editor, inspector, asset browser or scene viewport. |
+
+Validation in this update: `tsc -p tsconfig.json` passed; `node --test test/runtime-systems.test.js` passed 10/10. A broader non-browser run passed 42 tests but the Jolt game test could not load because `jolt-physics` is not installed in this extracted environment. A Chromium shadow smoke test was attempted, but the sandbox could not initialize EGL/ANGLE (GPU context unavailable), so shadow shader compilation and real GPU output remain unverified. Windows build is not verified. Do not interpret the above as a completed Unreal-scale engine release.
+
+## Engine upgrade pass (2026-12-23, upgrade-complete build)
+
+Validated with `npm test` (82 tests pass, non-browser). Browser/WebGL tests were not run: this environment has no GPU.
+
+| Feature | Status | Evidence / remaining gap |
+|---|---|---|
+| TypeScript build | TESTED | `tsc -p tsconfig.json` clean. One renderer type error fixed. |
+| DSM modules (scatter, dialogic, skills, MapAnything client) | TESTED | `src/game/dsm/`, `test/dsm.test.js`. Scatter slope filter implemented (needs a terrain query). MapAnything runs only as a separate service; the PyTorch model is not executed in Node. |
+| ozz-animation runtime | TESTED (real WASM) | Built from `vendor/native/ozz-animation` by `scripts/build-ozz.sh` with Zig's clang (no Emscripten). `assets/wasm/ozz.wasm` is 228 KB. `test/ozz.test.js`: loads a skeleton and clip, samples, wraps time, rejects corrupt archives. |
+| ozz default animator | TESTED | `src/game/ozz/animator.ts`: palette = model x inverse-bind, same contract as `buildSkinPalette`. |
+| glTF to .ozz conversion | TESTED | `tools/bin/gltf2ozz` is built natively by the same script. It converted the Khronos cesium_man rig (19 joints). |
+| Effekseer (default effects) | PARTLY DONE: NOT the real runtime | `src/game/effects/`: Effekseer-first selection with CPU particle fallback. The fallback reason is always reported, never silent. The Effekseer web runtime must be loaded by the page; it is injected, and the adapter is unit-tested with a fake context. Effekseer C++ core does not compile for wasm32 yet (needs `std::thread` shim and a WebGL render bridge). |
+| Particle emitter | FIXED | Particles were aged by the full frame step on spawn and vanished when lifetime was shorter than a frame. They now spawn with a sub-frame age offset. Two timing-dependent tests were adjusted accordingly. |
+| Engine defaults | TESTED | `src/game/engine-defaults.ts` exports ozz as the animation backend and Effekseer-first effects. |
+
+Not integrated: `make-the-film-typescript` and `GameFactory-TypeScript` (not requested for this pass).
+Still missing from the list above: skinned glTF import into the renderer (use ozz `.ozz` assets instead for now), animation state machines, Effekseer WASM core.
+
+## WINTER ENGINE pass (TypeScript source, CLI included)
+
+- `src/core/*` (ECS, scene, fixed loop, resources, input) and `src/physics/*` (Jolt world, jolt-world) are now TypeScript with typed public APIs. Tests import the compiled `dist/` output.
+- `tsc` covers `src/cli`, `src/core`, `src/physics`, `src/render`, `src/game`. The CLI is TypeScript and compiles to `dist/cli`; `bin/winter.js` is a launcher.
+- `npm run build` clean. `npm test` (non-browser): 82/82 pass.
+- Still open: Effekseer C++ core for wasm32 (needs thread shim and WebGL render bridge); browser/WebGL tests not run (no GPU here); skinned glTF import (use `gltf2ozz` for rigged characters); `make-the-film-typescript` and `GameFactory-TypeScript` not integrated.

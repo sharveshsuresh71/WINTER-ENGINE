@@ -100,3 +100,31 @@ test("rejects external buffer files and bad GLB versions", () => {
   new DataView(glb.buffer).setUint32(4, 1, true);
   assert.throws(() => parseGltf(glb), /unsupported GLB version/);
 });
+
+test("reads core glTF metallic-roughness and emissive material factors", () => {
+  const json = triangleJson({ materials: [{
+    pbrMetallicRoughness: { baseColorFactor: [0.1, 0.2, 0.3, 1], metallicFactor: 0.65, roughnessFactor: 0.28 },
+    emissiveFactor: [0.05, 0.1, 0.2],
+  }] });
+  const p = parseGltf(buildGlb(json, triangleBin())).primitives[0];
+  assert.equal(p.metallicFactor, 0.65);
+  assert.equal(p.roughnessFactor, 0.28);
+  assert.deepEqual(p.emissiveFactor, [0.05, 0.1, 0.2]);
+});
+
+test("loads embedded glTF PBR texture slots from buffer views", () => {
+  const original = triangleBin();
+  const bin = new Uint8Array(original.length + 4); bin.set(original); bin.set([1,2,3,4], original.length);
+  const base = triangleJson({
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [...triangleJson().bufferViews, { buffer: 0, byteOffset: original.length, byteLength: 4 }],
+    images: [{ bufferView: 4, mimeType: "image/png" }],
+    textures: [{source:0}],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: {index:0}, metallicRoughnessTexture: {index:0} }, normalTexture: {index:0}, emissiveTexture: {index:0} }],
+  });
+  const p = parseGltf(buildGlb(base, bin)).primitives[0];
+  for (const map of [p.textureImage, p.normalTextureImage, p.metallicRoughnessTextureImage, p.emissiveTextureImage]) {
+    assert.ok(map);
+    assert.deepEqual([...map.bytes], [1,2,3,4]);
+  }
+});

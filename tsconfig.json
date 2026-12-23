@@ -9,7 +9,8 @@
     "outDir": "dist",
     "rootDir": "src",
     "skipLibCheck": true,
+    "types": ["node"],
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/render/**/*.ts", "src/game/**/*.ts"]
+  "include": ["src/cli/**/*.ts", "src/core/**/*.ts", "src/physics/**/*.ts", "src/render/**/*.ts", "src/game/**/*.ts"]
 }

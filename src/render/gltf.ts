@@ -10,6 +10,12 @@ export interface LoadedPrimitive {
   mesh: MeshData;                     // positions/normals already transformed to model space
   baseColor: [number, number, number, number];
   textureImage?: { mimeType: string; bytes: Uint8Array };
+  normalTextureImage?: { mimeType: string; bytes: Uint8Array };
+  metallicRoughnessTextureImage?: { mimeType: string; bytes: Uint8Array };
+  emissiveTextureImage?: { mimeType: string; bytes: Uint8Array };
+  metallicFactor: number;
+  roughnessFactor: number;
+  emissiveFactor: [number, number, number];
 }
 
 export interface LoadedModel {
@@ -123,6 +129,8 @@ export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
       const count = pos.count;
       const positions = new Float32Array(count * 3);
       const normals = new Float32Array(count * 3);
+      const tangents = new Float32Array(count * 4);
+      const uvTangents = prim.attributes.TANGENT !== undefined ? readAccessor(prim.attributes.TANGENT) : null;
       const uvs = new Float32Array(count * 2);
       const nrm = prim.attributes.NORMAL !== undefined ? readAccessor(prim.attributes.NORMAL) : null;
       const uv = prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null;
@@ -146,6 +154,12 @@ export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
           normals.set([0, 1, 0], i * 3);
         }
         if (uv) uvs.set([uv.data[i * 2], uv.data[i * 2 + 1]], i * 2);
+        if (uvTangents) {
+          const tx=uvTangents.data[i*4], ty=uvTangents.data[i*4+1], tz=uvTangents.data[i*4+2];
+          const qx=m[0]*tx+m[4]*ty+m[8]*tz, qy=m[1]*tx+m[5]*ty+m[9]*tz, qz=m[2]*tx+m[6]*ty+m[10]*tz;
+          const l=Math.hypot(qx,qy,qz)||1;
+          tangents.set([qx/l,qy/l,qz/l,uvTangents.data[i*4+3]],i*4);
+        }
       }
       let indices: Uint16Array;
       if (prim.indices !== undefined) {
@@ -165,20 +179,28 @@ export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
       const mat = prim.material !== undefined ? json.materials?.[prim.material] : undefined;
       const pbr = mat?.pbrMetallicRoughness ?? {};
       const baseColor = (pbr.baseColorFactor ?? [1, 1, 1, 1]) as [number, number, number, number];
-      let textureImage: LoadedPrimitive["textureImage"];
-      const texRef = pbr.baseColorTexture?.index;
-      if (texRef !== undefined) {
-        const img = images[textures[texRef]?.source];
-        if (img?.bufferView !== undefined) {
-          const view = json.bufferViews[img.bufferView];
-          const buf = buffers[view.buffer];
-          textureImage = {
-            mimeType: img.mimeType ?? "image/png",
-            bytes: buf.slice(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength),
-          };
+      const readTextureImage = (textureIndex: number | undefined): LoadedPrimitive["textureImage"] => {
+        if (textureIndex === undefined) return undefined;
+        const img = images[textures[textureIndex]?.source];
+        if (!img) return undefined;
+        if (img.bufferView !== undefined) {
+          const view = json.bufferViews[img.bufferView]; const buf = buffers[view.buffer];
+          return { mimeType: img.mimeType ?? "image/png", bytes: buf.slice(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength) };
         }
-      }
-      primitives.push({ name, mesh: { positions, normals, uvs, indices }, baseColor, textureImage });
+        if (typeof img.uri === "string" && img.uri.startsWith("data:")) {
+          const comma=img.uri.indexOf(","), meta=img.uri.slice(5,comma);
+          return { mimeType: meta.split(";")[0] || "image/png", bytes: Uint8Array.from(atob(img.uri.slice(comma+1)), c=>c.charCodeAt(0)) };
+        }
+        return undefined;
+      };
+      const textureImage = readTextureImage(pbr.baseColorTexture?.index);
+      const normalTextureImage = readTextureImage(mat?.normalTexture?.index);
+      const metallicRoughnessTextureImage = readTextureImage(pbr.metallicRoughnessTexture?.index);
+      const emissiveTextureImage = readTextureImage(mat?.emissiveTexture?.index);
+      const emissive = (mat?.emissiveFactor ?? [0,0,0]) as [number,number,number];
+      const metallicFactor = pbr.metallicFactor ?? 1;
+      const roughnessFactor = pbr.roughnessFactor ?? 1;
+      primitives.push({ name, mesh: { positions, normals, uvs, tangents: uvTangents ? tangents : undefined, indices }, baseColor, textureImage, normalTextureImage, metallicRoughnessTextureImage, emissiveTextureImage, metallicFactor, roughnessFactor, emissiveFactor: emissive });
     }
   }
 

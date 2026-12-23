@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReply, safeTarget, applyFiles } from "../src/apply.js";
-import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack } from "../src/configs.js";
-import { getProvider } from "../src/providers.js";
-import { callTool } from "../src/mcp.js";
+import { parseReply, safeTarget, applyFiles } from "../dist/cli/apply.js";
+import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack } from "../dist/cli/configs.js";
+import { getProvider } from "../dist/cli/providers.js";
+import { callTool } from "../dist/cli/mcp.js";
 
 test("all three providers are registered", () => {
   for (const id of ["claude-desktop", "opencode", "chatgpt-web"]) assert.ok(getProvider(id));
@@ -63,7 +63,7 @@ test("MCP read_file refuses paths outside the project", async () => {
 });
 
 test("new projects include the gamedev skills by default and record them", async () => {
-  const { createProject } = await import("../src/project.js");
+  const { createProject } = await import("../dist/cli/project.js");
   const { existsSync } = await import("node:fs");
   const dir = join(await mkdtemp(join(tmpdir(), "winter-new-")), "game");
   const m = await createProject(dir, { name: "demo" });
@@ -73,7 +73,7 @@ test("new projects include the gamedev skills by default and record them", async
 });
 
 test("--no-skills creates a project without the skills folder", async () => {
-  const { createProject } = await import("../src/project.js");
+  const { createProject } = await import("../dist/cli/project.js");
   const { existsSync } = await import("node:fs");
   const dir = join(await mkdtemp(join(tmpdir(), "winter-new-")), "game");
   const m = await createProject(dir, { withSkills: false });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPhysicsWorld } from "../src/physics/jolt-world.js";
+import { createPhysicsWorld } from "../dist/physics/jolt-world.js";
 
 test("a dynamic sphere falls and rests on a static floor", async () => {
   const world = await createPhysicsWorld();

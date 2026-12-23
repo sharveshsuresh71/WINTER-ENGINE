@@ -25,3 +25,12 @@ npm test
 - `apply` only writes inside the project folder. Absolute paths and `..` escapes are rejected.
 - The MCP tools are read-only (`winter_project_info`, `winter_read_file`).
 - Zero runtime dependencies. Requires Node 18 or newer.
+
+
+## Upgrade pass: bundled runtimes
+
+- **ozz-animation** (default skeletal animation): `scripts/build-ozz.sh` builds `assets/wasm/ozz.wasm` and `tools/bin/gltf2ozz`. Convert a glTF rig with `tools/bin/gltf2ozz --file=character.gltf`, then load the `.ozz` files with `OzzRuntime` from `src/game/ozz`.
+- **Effekseer** (default effects): `chooseEffectBackend` in `src/game/effects` uses Effekseer when the official web runtime is supplied, otherwise CPU particles with a reported reason.
+- **DSM** TypeScript modules: `src/game/dsm` (scatter, dialogic, skills, MapAnything client).
+
+Requirements for the build script: Node 18+ and Python 3 with `pip install ziglang`. Set `OZZ_SRC` to point at a different ozz-animation checkout.
