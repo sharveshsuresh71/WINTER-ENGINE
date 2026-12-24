@@ -11,8 +11,26 @@ import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
-const $ = (id) => document.getElementById(id);
+const $$ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
+
+// ---- Tauri file dialog helpers -------------------------------------------------------------------
+async function showOpenFolderDialog() {
+  try {
+    // Tauri 2.x uses window.__TAURI__.dialog for file operations
+    // Fallback to prompt if dialog not available
+    const result = await window.__TAURI__.dialog.showOpenDialog({
+      properties: ['openDirectory'],
+      title: 'Select Project Folder'
+    });
+    if result.canceled return null;
+    return result.filePaths[0];
+  } catch (e) {
+    // Fallback: simple prompt
+    const path = prompt('Enter project folder path:', '');
+    return path ? path : null;
+  }
+}
 
 // ---- state -------------------------------------------------------------------------------------
 const state = {
@@ -780,7 +798,46 @@ function run(fn) {
   };
 }
 $("btnNew").addEventListener("click", run(createProject));
-$("btnOpen").addEventListener("click", run(() => openRoot($("projPath").value.trim())));
+$("btnOpen").addEventListener("click", async () => {
+  const folder = await showOpenFolderDialog();
+  if (!folder) return;
+  $("projPath").value = folder.trim();
+  openRoot($("projPath").value.trim());
+});
+
+// Drag-and-drop project folder support
+const acceptedExtensions = ['.project', '.json', '.zip'];
+function handleDragOver(e) { e.preventDefault(); }
+$("projPath").addEventListener("dragenter", handleDragOver);
+$("projPath").addEventListener("dragover", handleDragOver);
+$("projPath").addEventListener("dragleave", handleDragOver);
+$("projPath").addEventListener("drop", (e) => {
+  e.preventDefault();
+  const dt = e.dataTransfer;
+  const files = dt.files;
+  if (files && files[0]) {
+    const ext = `.${files[0].name.split('.').pop()}`;
+    if (acceptedExtensions.includes(ext)) {
+      $("projPath").value = files[0].path;
+      $("projPath").dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+});
+// Allow whole-window drag-and-drop of project folders
+window.addEventListener("dragenter", (e) => e.preventDefault());
+window.addEventListener("dragover", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  const dt = e.dataTransfer;
+  const files = dt.files;
+  if (files && files[0]) {
+    const ext = `.${files[0].name.split('.').pop()}`;
+    if (acceptedExtensions.includes(ext)) {
+      $("projPath").value = files[0].path;
+      $("projPath").dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+});
 $("btnImport").addEventListener("click", run(importAsset));
 $("btnSave").addEventListener("click", run(saveScene));
 $("btnAdd").addEventListener("click", run(() => addEntity(null)));
