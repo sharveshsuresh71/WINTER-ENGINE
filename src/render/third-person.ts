@@ -26,6 +26,11 @@ export interface ThirdPersonScene {
   renderFrame(hero: HeroPose, dt: number): void;
   camera: PerspectiveCamera;
   stats(): { grass: number; drawCalls: number };
+  /**
+   * Draws one frame and reads the colour buffer in the same task. A screenshot taken later can come
+   * back blank on some drivers, so this is the reliable way to check what was drawn.
+   */
+  frameStats(pose: HeroPose, dt: number): { total: number; sky: number; hero: number; grass: number; ground: number };
   /** Frees the GPU meshes and the renderer. Idempotent. The scene cannot render afterwards. */
   dispose(): void;
 }
@@ -100,6 +105,23 @@ export function createThirdPersonScene(canvas: HTMLCanvasElement, opts: ThirdPer
 
   return {
     renderFrame,
+    frameStats(pose: HeroPose, dt: number) {
+      renderFrame(pose, dt);
+      const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+      const px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      // Classes by colour: sky is the renderer clear colour (0.52, 0.72, 0.9); the hero box is red-brown;
+      // grass blades are green and darker than the terrain; everything else is terrain.
+      let sky = 0, hero = 0, grass = 0, ground = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const r = px[i]!, g = px[i + 1]!, b = px[i + 2]!;
+        if (Math.abs(r - 133) < 6 && Math.abs(g - 184) < 6 && Math.abs(b - 230) < 6) sky++;
+        else if (r > 110 && r > g + 30 && r > b + 30) hero++;
+        else if (g > r + 20 && g > b + 20) grass++;
+        else ground++;
+      }
+      return { total: w * h, sky, hero, grass, ground };
+    },
     camera,
     stats: () => ({ grass: grassData.length, drawCalls }),
     dispose() {

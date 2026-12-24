@@ -85,11 +85,19 @@ test("third-person demo: character stands on terrain, camera follows, input move
   const cam = await page.evaluate(() => window.thirdPerson.cameraPosition());
   assert.ok(cam[2] > after.position[2] + 1, `camera z ${cam[2]} is not behind hero z ${after.position[2]}`);
 
-  // 4. Pixels: the frame is not blank (sky colour and terrain both present).
+  // 4. Pixels: read from the colour buffer right after drawing, not from a screenshot. A screenshot
+  // of a WebGL canvas can be blank on some Windows drivers even when the frame was drawn, which made
+  // an earlier PNG-size check fail on CI. The PNG is still saved for review.
+  const fs = await page.evaluate(() => window.thirdPerson.frameStats());
+  console.log("third-person frame pixels:", JSON.stringify(fs));
+  const share = (n) => n / fs.total;
+  assert.ok(share(fs.sky) > 0.05, `sky covers ${(100 * share(fs.sky)).toFixed(1)}% of the frame, expected > 5%`);
+  assert.ok(share(fs.hero) > 0.005, `hero covers ${(100 * share(fs.hero)).toFixed(2)}% of the frame, expected > 0.5%`);
+  assert.ok(share(fs.grass) > 0.002, `grass covers ${(100 * share(fs.grass)).toFixed(2)}% of the frame, expected > 0.2%`);
+  assert.ok(share(fs.ground) > 0.2, `terrain covers ${(100 * share(fs.ground)).toFixed(1)}% of the frame, expected > 20%`);
   const png = await page.screenshot({ type: "png" });
   await mkdir(join(root, "test-output"), { recursive: true });
   await writeFile(join(root, "test-output", "third-person.png"), png);
-  assert.ok(png.length > 20000, "screenshot is suspiciously small");
 
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
 });

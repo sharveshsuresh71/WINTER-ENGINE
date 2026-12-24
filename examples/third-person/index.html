@@ -70,6 +70,7 @@
       // Terrain height at a world (x, z), from the same grid the physics collider uses.
       groundAt: (x, z) => field.sample(x + 64, z + 64),
       stats: () => scene.stats(),
+      frameStats: () => scene.frameStats({ position: hero.getPosition(), yaw }, 0),
       cameraPosition: () => [...scene.camera.position],
       keys,
     };
