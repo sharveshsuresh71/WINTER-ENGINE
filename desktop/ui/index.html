@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <title>WINTER ENGINE</title>
+  <link rel="icon" href="favicon.png">
   <style>
     :root { color-scheme: dark; --bg:#1b1f27; --panel:#232a35; --line:#384355; --text:#dfe6f0; --muted:#8c99ab; --accent:#4f8cd9; --warn:#e7b35a; --bad:#e0686b; }
     * { box-sizing: border-box; }
@@ -48,6 +49,7 @@
 <body>
 <div id="app">
   <div id="toolbar">
+    <img src="favicon.png" alt="WINTER" style="width:24px;height:24px;flex:none">
     <input id="projPath" placeholder="Project folder, e.g. /home/you/Games/MyGame" style="width:300px">
     <input id="projName" placeholder="Project name" style="width:150px">
     <button id="btnNew">New project</button>
@@ -81,11 +83,8 @@
       <label></label><div><button id="btnResetRot" disabled>Reset rotation</button></div>
       <label>Scale</label><div class="row3"><input id="sx" type="number" step="0.1" disabled><input id="sy" type="number" step="0.1" disabled><input id="sz" type="number" step="0.1" disabled></div>
       <label>Mesh</label><select id="fMesh" disabled></select>
-<<<<<<< HEAD
       <label>Audio</label><select id="aAsset" disabled></select>
       <label>Volume, loop</label><div class="row2"><input id="aVol" type="number" step="0.05" disabled><label class="chk"><input id="aLoop" type="checkbox" disabled> loop</label></div>
-=======
->>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
       <label>Body</label><select id="bMotion" disabled><option value="">none</option><option value="static">static</option><option value="dynamic">dynamic</option><option value="kinematic">kinematic</option></select>
       <label>Shape</label><select id="bShape" disabled><option value="box">box</option><option value="sphere">sphere</option><option value="capsule">capsule</option></select>
       <label id="bLabel">Half size</label><div class="row3"><input id="b1" type="number" step="0.1" disabled><input id="b2" type="number" step="0.1" disabled><input id="b3" type="number" step="0.1" disabled></div>

@@ -1,5 +1,7 @@
 # Winter Engine
 
+<p align="center"><img src="docs/assets/winter-logo.png" alt="WINTER logo: a polar bear over the word WINTER" width="320"></p>
+
 An AI-driven game engine CLI. Winter Engine is an original project. It connects the AI tools you already use to a single project folder.
 
 | Provider | How it connects |

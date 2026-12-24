@@ -38,11 +38,7 @@ fn scene_missing_assets(path: String, scene: String) -> Result<Vec<String>, Stri
 
 #[tauri::command]
 fn asset_import(path: String, source: String) -> Result<String, String> {
-<<<<<<< HEAD
     assets::import_asset(&root(&path), Path::new(&source)).map_err(|e| e.to_string())
-=======
-    assets::import_glb(&root(&path), Path::new(&source)).map_err(|e| e.to_string())
->>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 }
 
 #[tauri::command]
