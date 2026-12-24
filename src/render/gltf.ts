@@ -2,12 +2,16 @@
 // Supports: binary .glb and .gltf with embedded (data URI) buffers, node TRS and matrix
 // transforms, triangle primitives, POSITION/NORMAL/TEXCOORD_0, baseColorFactor, and
 // embedded textures returned as raw image bytes. Not supported yet (rejected with an error
-// rather than loaded wrongly): skins, animations, morph targets, non-triangle primitives.
+// rather than loaded wrongly): animations, morph targets, non-triangle primitives.
+// Skinned meshes: JOINTS_0/WEIGHTS_0 and skins (joint nodes + inverse bind matrices) are loaded.
+// Joint matrices and the GPU skinning draw path are separate steps.
 // Indices are 32-bit when a primitive has more than 65,536 vertices.
 // KHR_draco_mesh_compression: supported when a decoder is passed in (see draco.ts). Without one,
 // a compressed primitive is rejected with an error.
 import type { MeshData } from "./geometry.js";
 import type { DracoDecodeFn, DracoMeshData } from "./draco.js";
+import { readSkinSkeleton } from "./gltf-animation.js";
+import type { AnimationClip, Skeleton } from "../game/runtime/animation.js";
 
 export interface LoadedPrimitive {
   name: string;
@@ -20,10 +24,22 @@ export interface LoadedPrimitive {
   metallicFactor: number;
   roughnessFactor: number;
   emissiveFactor: [number, number, number];
+  /** Index into LoadedModel.skins for skinned primitives. */
+  skin?: number;
+}
+
+export interface LoadedSkin {
+  name: string;
+  joints: number[];                  // glTF node indices, in joint order
+  inverseBindMatrices: Float32Array; // 16 floats per joint, column-major
+  skeleton: Skeleton;                // joint nodes in joint order (parents resolved)
+  clips: AnimationClip[];            // animations that move this skin's joints
+  rootTransform: Float32Array;       // static transforms above the skeleton root (column-major)
 }
 
 export interface LoadedModel {
   primitives: LoadedPrimitive[];
+  skins?: LoadedSkin[];
   min: [number, number, number];
   max: [number, number, number];
 }
@@ -134,12 +150,20 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
   const bmin: [number, number, number] = [Infinity, Infinity, Infinity];
   const bmax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
 
-  function addMesh(meshIndex: number, world: number[], name: string) {
+  // Skinned primitives keep their bind-pose positions: glTF ignores the skinned node's own
+  // transform, and the joint matrices move the vertices at draw time.
+  const IDENTITY_MATRIX = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  function addMesh(meshIndex: number, world: number[], name: string, skinIndex?: number) {
     const mesh = json.meshes[meshIndex];
+    const skinned = skinIndex !== undefined;
+    const m = skinned ? IDENTITY_MATRIX : world;
     for (const prim of mesh.primitives) {
       if ((prim.mode ?? 4) !== 4) throw new Error(`primitive mode ${prim.mode} is not supported (triangles only)`);
-      if (prim.attributes.JOINTS_0 !== undefined || json.skins?.length) throw new Error("skinned meshes are not supported yet");
       if (prim.targets) throw new Error("morph targets are not supported yet");
+      if (skinned !== (prim.attributes.JOINTS_0 !== undefined)) {
+        throw new Error(`mesh "${name}": a skinned node needs JOINTS_0 on its primitives (and only then)`);
+      }
+      if (skinned && prim.attributes.WEIGHTS_0 === undefined) throw new Error(`mesh "${name}": JOINTS_0 without WEIGHTS_0`);
       // KHR_draco_mesh_compression: the attributes come from the decoder, not from accessors.
       const dracoExt = prim.extensions?.KHR_draco_mesh_compression;
       let decoded: DracoMeshData | null = null;
@@ -165,7 +189,6 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
       const uv = decoded
         ? (decoded.uvs ? { data: decoded.uvs } : null)
         : (prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null);
-      const m = world;
       for (let i = 0; i < count; i++) {
         const x = pos.data[i * 3], y = pos.data[i * 3 + 1], z = pos.data[i * 3 + 2];
         const px = m[0] * x + m[4] * y + m[8] * z + m[12];
@@ -226,7 +249,21 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
       const emissive = (mat?.emissiveFactor ?? [0,0,0]) as [number,number,number];
       const metallicFactor = pbr.metallicFactor ?? 1;
       const roughnessFactor = pbr.roughnessFactor ?? 1;
-      primitives.push({ name, mesh: { positions, normals, uvs, tangents: uvTangents ? tangents : undefined, indices }, baseColor, textureImage, normalTextureImage, metallicRoughnessTextureImage, emissiveTextureImage, metallicFactor, roughnessFactor, emissiveFactor: emissive });
+      let joints: Uint16Array | undefined, weights: Float32Array | undefined;
+      if (skinned) {
+        const j = readAccessor(prim.attributes.JOINTS_0), w = readAccessor(prim.attributes.WEIGHTS_0);
+        if (j.count !== count || w.count !== count || j.components !== 4 || w.components !== 4) {
+          throw new Error(`mesh "${name}": JOINTS_0 and WEIGHTS_0 must be VEC4 with one entry per vertex`);
+        }
+        joints = Uint16Array.from(j.data);
+        weights = Float32Array.from(w.data);
+      }
+      primitives.push({
+        name,
+        mesh: { positions, normals, uvs, tangents: uvTangents ? tangents : undefined, indices, joints, weights },
+        baseColor, textureImage, normalTextureImage, metallicRoughnessTextureImage, emissiveTextureImage,
+        metallicFactor, roughnessFactor, emissiveFactor: emissive, skin: skinIndex,
+      });
     }
   }
 
@@ -234,9 +271,8 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
     if (seen.has(nodeIndex)) throw new Error("glTF node cycle");
     seen.add(nodeIndex);
     const node = json.nodes[nodeIndex];
-    if (node.skin !== undefined) throw new Error("skinned meshes are not supported yet");
     const world = mul(parent, nodeMatrix(node));
-    if (node.mesh !== undefined) addMesh(node.mesh, world, node.name ?? `node${nodeIndex}`);
+    if (node.mesh !== undefined) addMesh(node.mesh, world, node.name ?? `node${nodeIndex}`, node.skin);
     for (const c of node.children ?? []) visit(c, world, seen);
   }
 
@@ -246,7 +282,25 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
   const seen = new Set<number>();
   for (const r of roots) visit(r, identity, seen);
   if (primitives.length === 0) throw new Error("glTF contains no mesh primitives");
-  return { primitives, min: bmin, max: bmax };
+  const skins: LoadedSkin[] = (json.skins ?? []).map((sk: any, i: number) => {
+    const joints: number[] = sk.joints ?? [];
+    if (joints.length === 0) throw new Error(`skin ${i} has no joints`);
+    for (const j of joints) if (!json.nodes?.[j]) throw new Error(`skin ${i} references missing node ${j}`);
+    let ibm: Float32Array;
+    if (sk.inverseBindMatrices !== undefined) {
+      const acc = readAccessor(sk.inverseBindMatrices);
+      if (acc.components !== 16 || acc.count !== joints.length) {
+        throw new Error(`skin ${i}: inverseBindMatrices must be MAT4 with one entry per joint`);
+      }
+      ibm = Float32Array.from(acc.data);
+    } else {
+      ibm = new Float32Array(joints.length * 16);
+      for (let k = 0; k < joints.length; k++) ibm.set(IDENTITY_MATRIX, k * 16);
+    }
+    const { skeleton, clips, rootTransform } = readSkinSkeleton(json, i, readAccessor);
+    return { name: sk.name ?? `skin${i}`, joints, inverseBindMatrices: ibm, skeleton, clips, rootTransform };
+  });
+  return { primitives, min: bmin, max: bmax, skins };
 }
 
 function maxNorm(componentType: number): number {

@@ -8,8 +8,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js test/tangents.test.js test/runtime-systems.test.js test/dsm.test.js test/ozz.test.js test/engine-defaults.test.js test/draco.test.js test/math.test.js test/large-mesh.test.js",
-    "test:render": "npm run build && node --test test/render.browser.test.mjs test/water-sky.browser.test.mjs test/third-person.browser.test.mjs test/model-viewer.browser.test.mjs test/draco.browser.test.mjs test/large-mesh.browser.test.mjs"
+    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js test/tangents.test.js test/runtime-systems.test.js test/dsm.test.js test/ozz.test.js test/engine-defaults.test.js test/draco.test.js test/math.test.js test/large-mesh.test.js test/skinning.test.js test/character.test.js test/character-controller.test.js test/character-api.test.js test/engine.test.js",
+    "test:render": "npm run build && node --test test/render.browser.test.mjs test/water-sky.browser.test.mjs test/third-person.browser.test.mjs test/model-viewer.browser.test.mjs test/draco.browser.test.mjs test/large-mesh.browser.test.mjs test/character.browser.test.mjs test/character-api.browser.test.mjs test/engine.browser.test.mjs"
   },
   "license": "MIT",
   "engines": {

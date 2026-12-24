@@ -82,9 +82,10 @@ test("glTF (JSON with data-URI buffer) loads the same triangle", () => {
   assert.deepEqual([...model.primitives[0].mesh.positions.slice(0, 3)], [5, 0, -2]);
 });
 
-test("rejects skinned meshes instead of loading them wrongly", () => {
+test("a skinned node whose primitive has no JOINTS_0 is rejected", () => {
   const json = triangleJson({ skins: [{ joints: [0] }] });
-  assert.throws(() => parseGltf(buildGlb(json, triangleBin())), /skinned meshes are not supported/);
+  json.nodes[0].skin = 0;
+  assert.throws(() => parseGltf(buildGlb(json, triangleBin())), /needs JOINTS_0/);
 });
 
 test("rejects non-triangle primitives", () => {

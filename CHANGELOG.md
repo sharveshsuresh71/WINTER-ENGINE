@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added (character animation, milestone 2)
+- GPU-skinned animated character: CesiumMan (Khronos sample, CC-BY 4.0) plays through Ozz, with the joint palette uploaded to the WebGL2 skinning shader each frame.
+- glTF skeletons and animation clips read into the engine's animation types (`src/render/gltf-animation.ts`), including static ancestors above the skeleton root.
+- Joint matching between Ozz and glTF skin order by pose (`src/game/ozz/joint-map.ts`).
+- Playback controller (`CharacterPlayer`): play, pause, stop, seek, speed, loop, current time, and a reused palette.
+- Asset build from glTF to Ozz (`scripts/build-character-assets.mjs`), with keyframe optimization disabled.
+- Demo `examples/character/index.html`; tests `test/character.test.js` and `test/character.browser.test.mjs`.
+
+### Fixed (character animation)
+- The skin index was dropped when uploading a model, so no primitive received a palette.
+- Skeletons lost their static root ancestors (`Z_UP`, `Armature`), so characters rendered lying on their side.
+- The demo loop crashed on its first frame because `dt` could be negative.
+
+### Added
+- Skinned glTF loading: JOINTS_0 and WEIGHTS_0 per primitive, `skins` (joint nodes and inverse bind matrices). Skinned primitives keep bind-pose positions. Test fixture: `test/fixtures/two-bone-column.glb`.
+- Audit and planning documents: `docs/ENGINE_AUDIT.md`, `docs/IMPLEMENTATION_ROADMAP.md`, `docs/INTEGRATION_MATRIX.md`.
+
+### Changed
+- Skinned nodes and skins are no longer rejected. The old "skinned meshes are not supported" error is removed.
+
+### Known limits (unchanged or new)
+- Joint matrices are not yet computed or uploaded: skinned models render in bind pose.
+- Audio, editor, animation and Ozz have tests but no runtime use yet.
+
 ## 0.4.0
 
 ### Added

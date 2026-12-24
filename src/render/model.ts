@@ -5,6 +5,8 @@ import { createMesh, loadTexture, Mesh } from "./gl.js";
 export interface GpuPrimitive {
   name: string;
   mesh: Mesh;
+  /** Skin index into the source model's skins, for skinned primitives. */
+  skin?: number;
   color: [number, number, number];
   texture: WebGLTexture | null;
   normalTexture: WebGLTexture | null;
@@ -46,7 +48,7 @@ export async function uploadModel(gl: WebGL2RenderingContext, model: LoadedModel
       upload(p, "base-color", p.textureImage, true), upload(p, "normal", p.normalTextureImage),
       upload(p, "metallic-roughness", p.metallicRoughnessTextureImage), upload(p, "emissive", p.emissiveTextureImage, true),
     ]);
-    primitives.push({ name:p.name, mesh, color:[p.baseColor[0],p.baseColor[1],p.baseColor[2]], texture, normalTexture,
+    primitives.push({ name:p.name, mesh, skin:p.skin, color:[p.baseColor[0],p.baseColor[1],p.baseColor[2]], texture, normalTexture,
       metallicRoughnessTexture, emissiveTexture, metallic:p.metallicFactor, roughness:p.roughnessFactor, emissive:p.emissiveFactor });
   }
   let disposed = false;

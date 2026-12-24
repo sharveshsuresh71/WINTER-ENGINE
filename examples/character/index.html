@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <title>WINTER skinned character (Khronos CesiumMan)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #202632; overflow: hidden; font-family: system-ui, sans-serif; color: #dfe6f0; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #panel { position: fixed; left: 12px; top: 10px; font-size: 13px; text-shadow: 0 1px 2px #000; }
+    #panel button { margin-right: 6px; font: inherit; }
+    #credit { position: fixed; right: 12px; bottom: 8px; font-size: 11px; opacity: 0.7; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="panel">
+    <div id="status">Loading character...</div>
+    <div style="margin-top:6px">
+      <button id="play">Play</button><button id="pause">Pause</button><button id="stop">Stop</button>
+      <button id="loop">Loop: on</button>
+      <label> speed <input id="speed" type="range" min="0" max="2" step="0.1" value="1" style="vertical-align:middle;width:120px"></label>
+    </div>
+  </div>
+  <div id="credit">Character: Khronos glTF-Sample-Assets, CesiumMan (CC-BY 4.0)</div>
+  <script type="module">
+    import { Renderer } from "../../dist/render/renderer.js";
+    import { PerspectiveCamera } from "../../dist/render/camera.js";
+    import { parseGltf } from "../../dist/render/gltf.js";
+    import { uploadModel } from "../../dist/render/model.js";
+    import { identity } from "../../dist/render/math.js";
+    import { OzzRuntime, OzzAnimator, CharacterPlayer, matchJointOrder, referencePose, checkSkinIndices } from "../../dist/game/ozz/index.js";
+
+    const ASSET = "../../assets/characters/CesiumMan";
+    const canvas = document.getElementById("view");
+    const status = document.getElementById("status");
+    const renderer = new Renderer(canvas);
+    const camera = new PerspectiveCamera();
+    const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
+
+    async function fetchBytes(url) {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`fetch ${url} failed: ${r.status}`);
+      return new Uint8Array(await r.arrayBuffer());
+    }
+
+    // 1. glTF: mesh, skin (joints, inverse bind matrices) and the skeleton used for the joint match.
+    const model = parseGltf(await fetchBytes(`${ASSET}/CesiumMan.glb`));
+    const skin = model.skins[0];
+    for (const p of model.primitives) if (p.skin !== undefined) checkSkinIndices(p.mesh.joints, p.mesh.weights, model.skins[p.skin].joints.length);
+
+    // 2. Ozz: runtime, skeleton, clip, and the joint match against the glTF reference at time 0.
+    const rt = await OzzRuntime.create(await fetchBytes("../../assets/wasm/ozz.wasm"));
+    const skel = rt.loadSkeleton(await fetchBytes(`${ASSET}/skeleton.ozz`));
+    const clip = rt.loadAnimation(await fetchBytes(`${ASSET}/clip_animation_0.ozz`));
+    const sampler = rt.createSampler(skel, clip);
+    const ozzToSkin = matchJointOrder(referencePose(skin.skeleton, skin.clips[0], 0), sampler.sample(0));
+    const inverseBind = Array.from({ length: skin.joints.length }, (_, k) => skin.inverseBindMatrices.subarray(k * 16, k * 16 + 16));
+    const animator = new OzzAnimator(rt, skel, clip, { inverseBind, ozzToSkin, rootTransform: skin.rootTransform });
+    const player = new CharacterPlayer(animator);
+
+    // 3. GPU upload. Skinned primitives carry JOINTS_0 and WEIGHTS_0 in the mesh.
+    const textureCache = new Map();
+    const gpu = await uploadModel(renderer.gl, model, textureCache);
+    const bindPalette = new Float32Array(skin.joints.length * 16);
+    for (let k = 0; k < skin.joints.length; k++) bindPalette.set(identity(), k * 16);
+
+    // Camera framed on the bind-pose bounds.
+    const centre = [0, 1, 2].map(i => (model.min[i] + model.max[i]) / 2);
+    const size = Math.max(...[0, 1, 2].map(i => model.max[i] - model.min[i]));
+    function updateCamera() {
+      camera.aspect = canvas.width / Math.max(1, canvas.height);
+      camera.position = [centre[0] + size * 0.9, centre[1] + size * 0.25, centre[2] + size * 1.3];
+      camera.target = centre;
+      camera.update();
+    }
+
+    // Draw mode: "animated" uses the Ozz palette, "bind" uses identity palette, "unskinned" ignores JOINTS_0.
+    // "offset" is a negative control: it shifts every joint, so a working skinning path must change the image.
+    const offsetPalette = new Float32Array(bindPalette.length);
+    for (let k = 0; k < skin.joints.length; k++) { offsetPalette.set(identity(), k * 16); offsetPalette[k * 16 + 12] = 0.5; }
+    let mode = "animated";
+    let realtime = true;   // when false, only the explicit advance() hook moves the clock
+    function drawFrame() {
+      renderer.resize();
+      updateCamera();
+      renderer.beginFrame(camera, light);
+      for (const p of gpu.primitives) {
+        const bones = p.skin === undefined || mode === "unskinned" ? undefined
+          : mode === "bind" ? bindPalette : mode === "offset" ? offsetPalette : player.palette;
+        renderer.drawMesh(p.mesh, identity(), {
+          color: p.color, texture: p.texture, normalTexture: p.normalTexture, metallicRoughnessTexture: p.metallicRoughnessTexture,
+          emissiveTexture: p.emissiveTexture, metallic: p.metallic, roughness: p.roughness, emissive: p.emissive, boneMatrices: bones,
+        });
+      }
+      renderer.endFrame();
+    }
+
+    // Controls.
+    const $ = id => document.getElementById(id);
+    $("play").onclick = () => player.play();
+    $("pause").onclick = () => player.pause();
+    $("stop").onclick = () => player.stop();
+    $("loop").onclick = () => { player.loop = !player.loop; $("loop").textContent = `Loop: ${player.loop ? "on" : "off"}`; };
+    $("speed").oninput = e => { player.speed = Number(e.target.value); };
+    window.addEventListener("keydown", e => {
+      if (e.code === "Space") { player.playing ? player.pause() : player.play(); e.preventDefault(); }
+      if (e.code === "KeyR") player.stop();
+    });
+    player.play();
+
+    // The rAF timestamp can precede any earlier performance.now() reading, so the first frame has no
+    // reliable previous time. dt starts at zero and is clamped to [0, 0.1] s on every frame.
+    let last = null;
+    function frame(now) {
+      const dt = last === null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
+      last = now;
+      if (mode === "animated" && realtime) player.update(dt);
+      drawFrame();
+      status.textContent = `CesiumMan: ${skin.joints.length} joints, clip ${player.duration.toFixed(2)} s, t = ${player.time.toFixed(2)} s, ${player.playing ? "playing" : "paused"}`;
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    // Test hooks (also useful for debugging). They read state; they do not change timing except via the same API.
+    window.character = {
+      stats: () => ({ joints: skin.joints.length, duration: player.duration, time: player.time, playing: player.playing, loop: player.loop, glErrors: [] }),
+      setMode: m => { mode = m; },
+      seek: t => player.seek(t),
+      // Deterministic clock step for tests: advances the same player the animation loop drives.
+      advance: dt => { player.update(dt); return player.time; },
+      setRealtime: on => { realtime = on; },
+      pause: () => player.pause(),
+      play: () => player.play(),
+      renderNow: () => { drawFrame(); const e = renderer.gl.getError(); return e; },
+      pixels: () => {
+        drawFrame();
+        const w = canvas.width, h = canvas.height;
+        const px = new Uint8Array(w * h * 4);
+        renderer.gl.readPixels(0, 0, w, h, renderer.gl.RGBA, renderer.gl.UNSIGNED_BYTE, px);
+        return { w, h, data: Array.from(px) };
+      },
+    };
+    window.winterReady = true;
+  </script>
+</body>
+</html>
