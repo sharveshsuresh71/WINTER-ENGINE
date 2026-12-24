@@ -88,6 +88,19 @@ pub struct Entity {
     pub body: Option<BodyDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<CharacterDef>,
+    /// Audio source played on Play start. The asset is a project-relative audio path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioDef>,
+}
+
+/// Looping or one-shot sound, played when Play starts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioDef {
+    pub asset: String,
+    pub volume: f64,
+    #[serde(default)]
+    pub looped: bool,
 }
 
 /// Checks the physics components of one entity. Called from validate_scene.
@@ -95,6 +108,14 @@ pub fn validate_physics(e: &Entity) -> Result<(), ProjectError> {
     let bad = |m: String| Err(ProjectError::Invalid(format!("entity {}: {m}", e.id)));
     if e.body.is_some() && e.character.is_some() {
         return bad("an entity cannot have both a body and a character".into());
+    }
+    if let Some(a) = &e.audio {
+        if !crate::assets::is_audio_path(&a.asset) || !a.asset.starts_with("assets/") {
+            return bad(format!("audio asset {} must be an assets/ .wav, .ogg or .mp3 file", a.asset));
+        }
+        if !(a.volume.is_finite() && (0.0..=1.0).contains(&a.volume)) {
+            return bad("audio volume must be between 0 and 1".into());
+        }
     }
     if (e.body.is_some() || e.character.is_some()) && e.parent.is_some() {
         return bad("physics entities must be at the root of the hierarchy".into());
@@ -353,10 +374,10 @@ pub fn save_scene(root: &Path, rel: &str, scene: &Scene) -> Result<(), ProjectEr
 pub fn missing_assets(root: &Path, scene: &Scene) -> Vec<String> {
     let mut out = Vec::new();
     for e in &scene.entities {
-        if let Some(m) = &e.mesh {
-            match resolve_in_project(root, m) {
+        for asset in e.mesh.iter().chain(e.audio.iter().map(|a| &a.asset)) {
+            match resolve_in_project(root, asset) {
                 Ok(p) if p.is_file() => {}
-                _ => out.push(m.clone()),
+                _ => out.push(asset.clone()),
             }
         }
     }
@@ -375,7 +396,7 @@ mod tests {
     }
 
     fn ent(id: u64, parent: Option<u64>) -> Entity {
-        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None }
+        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None, audio: None }
     }
 
     fn scene(entities: Vec<Entity>) -> Scene {
@@ -401,6 +422,23 @@ mod tests {
 
     fn body(motion: &str, shape: &str) -> BodyDef {
         BodyDef { motion: motion.into(), shape: shape.into(), half_extents: Some([1.0, 0.5, 1.0]), radius: None, half_height: None, mass: None }
+    }
+
+    #[test]
+    fn audio_component_round_trips_and_validates() {
+        let mut e = ent(1, None);
+        e.audio = Some(AudioDef { asset: "assets/bell.ogg".into(), volume: 0.5, looped: true });
+        let sc = scene(vec![e.clone()]);
+        assert_eq!(parse_scene(&serialize_scene(&sc).unwrap()).unwrap(), sc);
+        let mut loud = ent(1, None);
+        loud.audio = Some(AudioDef { asset: "assets/bell.ogg".into(), volume: 2.0, looped: false });
+        assert!(validate_scene(&scene(vec![loud])).is_err());
+        let mut outside = ent(1, None);
+        outside.audio = Some(AudioDef { asset: "/etc/bell.ogg".into(), volume: 1.0, looped: false });
+        assert!(validate_scene(&scene(vec![outside])).is_err());
+        let mut not_audio = ent(1, None);
+        not_audio.audio = Some(AudioDef { asset: "assets/model.glb".into(), volume: 1.0, looped: false });
+        assert!(validate_scene(&scene(vec![not_audio])).is_err());
     }
 
     #[test]

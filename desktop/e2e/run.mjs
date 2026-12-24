@@ -16,6 +16,18 @@ const fail = (msg) => { throw new Error(msg); };
 const check = (cond, msg) => { if (!cond) fail(`FAILED: ${msg}`); console.log(`ok  ${msg}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// A real 1-second 440 Hz mono WAV (8 kHz, 16-bit), written so the import path sees a valid file.
+function makeWav() {
+  const rate = 8000, n = rate, data = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) data.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / rate) * 12000), i * 2);
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + data.length, 4); h.write("WAVE", 8);
+  h.write("fmt ", 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22);
+  h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write("data", 36); h.writeUInt32LE(data.length, 40);
+  return Buffer.concat([h, data]);
+}
+
 async function call(method, path, body) {
   const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
@@ -49,6 +61,11 @@ class Page {
       { type: "keyDown", value: key }, { type: "pause", duration: ms }, { type: "keyUp", value: key }] }] });
   }
   async tapKey(key) { await this.keyHold(key, 10); }
+  async chord(modifier, key) {
+    await call("POST", `${this.s}/actions`, { actions: [{ type: "key", id: "kb", actions: [
+      { type: "keyDown", value: modifier }, { type: "keyDown", value: key },
+      { type: "keyUp", value: key }, { type: "keyUp", value: modifier }] }] });
+  }
   async js(script, args = []) { return call("POST", `${this.s}/execute/sync`, { script, args }); }
   async waitFor(script, args = [], ms = 60000) {
     const start = Date.now();
@@ -141,11 +158,22 @@ async function main() {
     await p.type("#px", "-3"); await p.type("#py", "2");
     await p.click("#cOn");
     await p.waitFor("return document.getElementById('cR').value === '0.4'");
+
+    // Audio: import a real WAV through the import field; it becomes an entity with an audio component.
+    const wavPath = join(work, "tone.wav");
+    await writeFile(wavPath, makeWav());
+    await p.type("#importPath", wavPath);
+    await p.click("#btnImport");
+    await p.waitFor("return document.querySelectorAll('#tree li').length === 5");
+    check(existsSync(join(projectDir, "assets", "tone.wav")), "WAV copied into project assets");
+    check((await p.js("return document.getElementById('aAsset').value")) === "assets/tone.wav", "imported sound is set on its entity");
     await p.click("#btnSave");
     await p.waitFor("return document.getElementById('sDirty').textContent === 'Saved'");
 
     await p.click("#btnPlay");
     await p.waitFor("return document.body.dataset.mode === 'play'", [], 60000);
+    const audioNow = await p.js("return window.winterEditor.audio()");
+    check(audioNow.voices.length === 1 && audioNow.voices[0].asset === "assets/tone.wav", `Play starts the sound (voices: ${audioNow.voices.length}, context: ${audioNow.contextState})`);
     await sleep(3500);
     let st = await p.js("return window.winterEditor.playState()");
     const crateY = st.bodies.Crate[1];
@@ -171,12 +199,50 @@ async function main() {
     await p.tapKey("\uE00C"); // Escape
     await p.waitFor("return document.body.dataset.mode === 'edit'");
     const restored = await p.js("return document.querySelectorAll('#tree li').length");
-    check(restored === 4, "Stop restores all four entities");
+    check(restored === 5, "Stop restores all five entities");
+    check((await p.js("return window.winterEditor.audio().voices.length")) === 0, "Stop releases the sound");
     await pick("Crate");
     check((await p.js("return document.getElementById('py').value")) === "4", "Stop restores the crate to its saved y=4");
     const onDisk = JSON.parse(await readFile(join(projectDir, "scenes", "main.scene.json"), "utf8"));
     check(onDisk.entities.some((e) => e.name === "Hero" && e.character), "scene on disk keeps the character component");
     await p.shot("after-stop.png");
+
+    // Repeated Play/Stop cycles: each Play must start with exactly the scene's physics bodies (floor,
+    // crate and hero's controller = 3), each Stop must release all of them, and the scene must come back.
+    const heapSamples = [];
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      await p.click("#btnPlay");
+      await p.waitFor("return document.body.dataset.mode === 'play'", [], 60000);
+      await sleep(2500);
+      const live = await p.js("return window.winterEditor.bodies()");
+      check(live === 3, `cycle ${cycle}: Play has exactly 3 physics bodies (got ${live})`);
+      const cs = await p.js("return window.winterEditor.playState()");
+      check(Math.abs(cs.bodies.Crate[1] - 1.0) < 0.1, `cycle ${cycle}: crate settled on the floor`);
+      check(cs.grounded === true, `cycle ${cycle}: hero grounded`);
+      heapSamples.push(await p.js("return window.winterEditor.wasmHeapBytes()"));
+      await p.tapKey("\uE00C");
+      await p.waitFor("return document.body.dataset.mode === 'edit'");
+      check((await p.js("return window.winterEditor.bodies()")) === 0, `cycle ${cycle}: Stop leaves no physics bodies`);
+      check((await p.js("return window.winterEditor.audio().voices.length")) === 0, `cycle ${cycle}: Stop leaves no sound voices`);
+      check((await p.js("return document.querySelectorAll('#tree li').length")) === 5, `cycle ${cycle}: scene restored to five entities`);
+    }
+    console.log(`wasm heap bytes per Play cycle: ${heapSamples.join(", ")}`);
+    check(heapSamples.every((h) => h > 0), "WASM heap was in use during every Play");
+
+    // Undo and redo with real Ctrl+Z / Ctrl+Y. Focus must be off the inputs so the app handles the keys.
+    await pick("Hero");
+    await p.type("#px", "-1");
+    await p.js("document.activeElement.blur()");
+    await sleep(200);
+    check((await p.js("return document.getElementById('px').value")) === "-1", "Hero x edited to -1");
+    await p.chord("\uE009", "z");
+    await sleep(300);
+    check((await p.js("return document.getElementById('px').value")) === "-3", "Ctrl+Z restores Hero x to -3");
+    await p.chord("\uE009", "y");
+    await sleep(300);
+    check((await p.js("return document.getElementById('px').value")) === "-1", "Ctrl+Y redoes the edit (x=-1)");
+    await p.chord("\uE009", "z");
+    await sleep(300);
 
     const errors = await p.js("return document.getElementById('console').textContent");
     check(!/Unexpected error|Could not load/.test(errors), "console has no errors");

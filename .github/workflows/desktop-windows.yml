@@ -1,0 +1,37 @@
+# Builds the WINTER ENGINE desktop editor for Windows: runs the engine and Rust backend tests, builds
+# the Tauri app with the NSIS installer, and uploads the installer. The end-to-end WebDriver suite
+# (desktop/e2e) is Linux-only for now. A green run here proves the installer builds on Windows; it does
+# not prove the app launches there. That needs a runtime launch step, which is not in this workflow.
+name: desktop-windows
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci
+      - name: Build the engine into the editor UI
+        run: npm run desktop:ui
+      - name: Engine unit tests (Node)
+        run: npm test
+      - name: Rust backend tests
+        run: cargo test --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Build the NSIS installer
+        working-directory: desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winter-engine-installer
+          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error

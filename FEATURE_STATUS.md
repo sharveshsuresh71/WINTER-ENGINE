@@ -3,6 +3,27 @@
 A feature is "done" only with passing tests and a runtime demo. Status below reflects tests that run in this repo.
 
 
+## Desktop editor (Tauri, `desktop/`)
+
+Four separate claims per feature: IMPLEMENTED (code exists), TESTED (automated test passes),
+RUNTIME_VERIFIED (the real desktop binary ran it on Linux under Xvfb, driven by WebDriver), and
+BLOCKED (cannot be verified here; reason given). Nothing below claims Windows runtime behaviour.
+
+| Feature | IMPLEMENTED | TESTED | RUNTIME_VERIFIED | Notes |
+|---|---|---|---|---|
+| Project create, open, save (versioned JSON, atomic writes, non-empty folder refused) | yes | Rust: 21 tests | Linux e2e | `desktop/src-tauri/src/project.rs` |
+| GLB, WAV, OGG, MP3 import with header checks, no overwrite, symlinks refused | yes | Rust tests | Linux e2e (GLB, WAV) | `assets.rs`. OGG and MP3 are header-checked only; not played in e2e. |
+| Viewport rendering of imported models (engine renderer) | yes | engine browser test | Linux e2e (screenshot) | Same `Renderer` the engine tests cover. |
+| Inspector: name, transform, mesh, body, character, audio | yes | Rust validation tests | Linux e2e (keyboard and typed input) | Dropdowns set with keyboard input. |
+| Undo and redo (engine `CommandHistory`) | yes | none in Node | Linux e2e (Ctrl+Z, Ctrl+Y) | Snapshot per edit. |
+| Play and Stop with Jolt physics (box, sphere, capsule, static, dynamic, kinematic) | yes | engine physics tests | Linux e2e: crate lands at y=0.98, 3 cycles, bodies released each Stop | Physics entities must be at the root of the hierarchy. |
+| Character controller in Play (WASD, Space) | yes | engine character tests | Linux e2e: moves, jumps, grounded | Capsule centre at rest 1.80 over a floor top at 0.5. |
+| Audio playback on Play (engine `AudioEngine`) | yes | none in Node | Linux e2e: voice starts, context running, released on Stop | Counts voices we started; does not measure sound output. Linux test machine has no audio device. |
+| WASM heap across Play cycles | yes | n/a | Linux e2e: 128 MiB at each of 3 cycles | Measures WASM heap only, not total process memory. |
+| Particles, navigation, terrain, AI in the editor | no | engine core tests exist | no | Cores exist in `src/game/`; not wired to the editor. |
+| Debugger, sample game, export | no | no | no | Not started. |
+| Windows desktop build and NSIS installer | BLOCKED | none | BLOCKED | CI job `.github/workflows/desktop-windows.yml` builds on `windows-latest`. Not run yet. Installer launch on Windows: not verified. No Windows machine available. |
+
 ## Status legend
 
 - MISSING: no implementation.
@@ -31,8 +52,8 @@ A feature is "done" only with passing tests and a runtime demo. Status below ref
 | Shadows, post-processing, LOD | Missing | |
 | Third-person demo | Working (browser test) | `examples/third-person/index.html` with `src/render/third-person.ts`: heightfield terrain (physics and render share one grid), grass, a physics character, and a follow camera via the Phantom Camera bridge (`applyPhantomCamera` now takes a separate look-at point). Keyboard moves and jumps the hero. Verified in headless Chromium by `test/third-person.browser.test.mjs`. The hero is a box and grass is box blades: placeholders for real meshes. |
 | Netfox, meshoptimizer, Spatial Gardener cores | Working (typecheck) | `src/game/netfox`, `src/game/meshoptimizer`, `src/game/godot-spatial-gardener`. Standalone TS subsets, not full ports. |
-| Windows build | Not verified in this sandbox | Windows CI job added (`.github/workflows/windows.yml`). Passes only once it has run on GitHub. |
-| Animation, audio, particles, navigation, UI, scripting, debugging, asset pipeline, editor | Missing | |
+| Windows build | BLOCKED here | `.github/workflows/windows.yml` runs the engine tests and WebGL test on Windows. Passes only once it has run on GitHub. The desktop installer job is in `desktop-windows.yml`. |
+| Animation, particles, navigation, UI, scripting, debugging, asset pipeline | Missing | Audio is wired into the desktop editor (see Desktop section); the engine's `src/game/runtime/audio.ts` has no separate scene component. |
 | AI integration (Claude Desktop, OpenCode, ChatGPT paste) | Partial | Config generation, prompt pack, reply apply, read-only MCP. Not connected to scenes or engine actions. |
 | Gamedev agent skills | Documentation only | They describe capabilities; they don't provide them. |
 | Bundled plugins (Ocean Waves, Phantom Camera, SunshineClouds2, Recast Navigation) | Partly ported | Copied to `plugins/` by `winter new`. None run inside Winter yet. Phantom Camera is ported (`src/game/phantom-camera`) and bound to the renderer camera (`applyPhantomCamera`). Recast: `src/game/recast-navigation` now builds navmesh polygons from triangles (`buildNavPolygonsFromTriangles`, `navMeshFromTriangles`) with slope filtering and shared-edge adjacency; it is a graph baker, not a voxel Recast pipeline. Ocean and clouds are rebuilt for the WebGL 2 renderer (see the Ocean and Clouds rows). Godot-only project files were removed from `vendor/plugins`; the original GLSL and GDScript reference is kept in `vendor/reference/`. SunshineClouds2 license: MIT per store listing, confirm with author. |

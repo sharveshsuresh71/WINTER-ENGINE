@@ -7,6 +7,8 @@ import { parseGltf } from "./engine/render/gltf.js";
 import { uploadModel } from "./engine/render/model.js";
 import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
+import { CommandHistory } from "./engine/game/runtime/editor.js";
+import { AudioEngine } from "./engine/game/runtime/audio.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
@@ -26,7 +28,13 @@ const play = {
   active: false, world: null, bodies: new Map(), scales: new Map(), overrides: new Map(),
   controller: null, charId: null, moveSpeed: 4, jumpSpeed: 6, snapshot: null,
   keys: new Set(), last: 0, grounded: false,
+  audio: null,      // AudioEngine while playing
+  voices: [],       // one entry per sound started by Play
 };
+
+// Undo and redo. Each committed edit stores a snapshot of the scene before and after it.
+const history = new CommandHistory(200);
+let lastCommitted = null; // scene snapshot after the most recent committed edit
 
 // Rendering is on demand: the frame loop draws only when something changed.
 let needsRender = true;
@@ -52,9 +60,36 @@ function refreshStatus() {
   $("sDirty").textContent = play.active ? "PLAYING" : state.dirty ? "Unsaved changes" : (state.scene ? "Saved" : "");
 }
 
-function markDirty() {
+function markDirty(label = "Edit") {
+  if (lastCommitted && state.scene) {
+    const before = lastCommitted;
+    const after = structuredClone(state.scene);
+    history.execute({
+      label,
+      execute() { state.scene = structuredClone(after); state.worldDirty = true; },
+      undo() { state.scene = structuredClone(before); state.worldDirty = true; },
+    });
+    lastCommitted = after;
+  }
   state.dirty = true;
   state.worldDirty = true;
+  refreshAll();
+}
+
+function resetHistory() {
+  history.clear();
+  lastCommitted = state.scene ? structuredClone(state.scene) : null;
+}
+
+// Undo or redo one edit. Keeps the selection only if the entity still exists.
+function stepHistory(direction) {
+  if (play.active) return;
+  const moved = direction === "undo" ? history.undo() : history.redo();
+  if (!moved) { log(direction === "undo" ? "Nothing to undo" : "Nothing to redo"); return; }
+  lastCommitted = structuredClone(state.scene);
+  if (!state.scene.entities.some((e) => e.id === state.selected)) state.selected = null;
+  state.dirty = true;
+  log(direction === "undo" ? "Undid last edit" : "Redid edit");
   refreshAll();
 }
 
@@ -238,7 +273,8 @@ async function startPlay() {
     world.destroy();
     throw err;
   }
-  Object.assign(play, { active: true, world, bodies, scales, overrides: new Map(), controller, charId, moveSpeed, jumpSpeed, snapshot, keys: new Set(), last: performance.now(), grounded: false });
+  const audioEngine = await startAudio();
+  Object.assign(play, { active: true, world, bodies, scales, overrides: new Map(), controller, charId, moveSpeed, jumpSpeed, snapshot, keys: new Set(), last: performance.now(), grounded: false, audio: audioEngine });
   document.body.dataset.mode = "play";
   document.activeElement?.blur(); // keep Space from activating the focused toolbar button
   log(`Play started: ${phys.length} physics entit${phys.length === 1 ? "y" : "ies"}. Esc stops.`);
@@ -246,9 +282,47 @@ async function startPlay() {
   requestAnimationFrame(playTick);
 }
 
+// Loads every sound in the scene and starts it. Without Web Audio the scene still plays, silently.
+async function startAudio() {
+  const sounds = state.scene.entities.filter((e) => e.audio);
+  if (sounds.length === 0) return null;
+  let engine;
+  try {
+    engine = new AudioEngine();
+    await engine.resume();
+  } catch (err) {
+    log(`Audio unavailable, playing silently: ${errText(err)}`, "warn");
+    return null;
+  }
+  try {
+    for (const e of sounds) {
+      if (!engine.buffers?.has(e.audio.asset)) {
+        const bytes = await invoke("asset_read", { path: state.root, asset: e.audio.asset });
+        await engine.load(e.audio.asset, bytes);
+      }
+    }
+    for (const e of sounds) {
+      const node = engine.play(e.audio.asset, { volume: e.audio.volume, loop: e.audio.looped });
+      play.voices.push({ entity: e.name, asset: e.audio.asset, node });
+    }
+    log(`Started ${sounds.length} sound${sounds.length === 1 ? "" : "s"}`);
+    return engine;
+  } catch (err) {
+    engine.dispose();
+    throw err;
+  }
+}
+
+function stopAudio() {
+  for (const v of play.voices) { try { v.node.stop(); } catch { /* already ended */ } }
+  play.voices = [];
+  if (play.audio) { play.audio.dispose(); play.audio = null; }
+}
+
 function stopPlay() {
   if (!play.active) return;
   play.active = false;
+  stopAudio();
   play.world.destroy();
   state.scene = play.snapshot;
   play.snapshot = null; play.world = null; play.controller = null; play.bodies = new Map(); play.overrides = new Map(); play.keys = new Set();
@@ -292,6 +366,9 @@ function playTick(now) {
 // Read-only hook for the end-to-end test: current simulated positions, not the stored scene.
 window.winterEditor = {
   mode: () => (play.active ? "play" : "edit"),
+  bodies: () => (play.world ? play.world.bodyCount() : 0),
+  wasmHeapBytes: () => (play.world ? play.world.memoryStats().wasmHeapBytes : 0),
+  audio: () => ({ voices: play.voices.map((v) => ({ entity: v.entity, asset: v.asset })), contextState: play.audio?.context?.state ?? null }),
   scene: () => structuredClone(state.scene),
   playState: () => {
     const named = {};
@@ -314,6 +391,7 @@ function closeProject() {
   textureCache.clear();
   state.root = null; state.manifest = null; state.scenePath = null; state.scene = null;
   state.selected = null; state.dirty = false; state.assets = []; state.worldDirty = true;
+  resetHistory();
 }
 
 function requireProject() {
@@ -333,6 +411,7 @@ async function openRoot(path) {
   state.manifest = manifest;
   state.scenePath = manifest.defaultScene;
   state.scene = scene;
+  resetHistory();
   state.assets = await invoke("asset_list", { path });
   const missing = await invoke("scene_missing_assets", { path, scene: manifest.defaultScene });
   for (const m of missing) log(`Missing asset referenced by scene: ${m}`, "warn");
@@ -368,15 +447,15 @@ async function importAsset() {
   if (!source) throw new Error("type the path of a .glb file first");
   const rel = await invoke("asset_import", { path: state.root, source });
   state.assets = await invoke("asset_list", { path: state.root });
-  const base = rel.split("/").pop().replace(/\.glb$/i, "");
+  const base = rel.split("/").pop().replace(/\.[^.]+$/, "");
   const e = newEntity(base, null);
-  e.mesh = rel;
+  if (rel.toLowerCase().endsWith(".glb")) e.mesh = rel;
+  else e.audio = { asset: rel, volume: 1, looped: true };
   state.scene.entities.push(e);
   state.selected = e.id;
   markDirty();
   log(`Imported ${rel} and placed it as "${e.name}"`);
-  await loadAsset(rel);
-  frameScene();
+  if (e.mesh) { await loadAsset(rel); frameScene(); }
 }
 
 // ---- scene editing -----------------------------------------------------------------------------
@@ -442,13 +521,25 @@ function refreshTree() {
   visit(null, 0);
 }
 
+const isModel = (p) => p.toLowerCase().endsWith(".glb");
+const isSound = (p) => /\.(wav|ogg|mp3)$/i.test(p);
+
 function refreshMeshOptions(e) {
   const sel = $("fMesh");
   sel.textContent = "";
   sel.appendChild(new Option("(none)", ""));
-  for (const a of state.assets) sel.appendChild(new Option(a, a));
+  for (const a of state.assets.filter(isModel)) sel.appendChild(new Option(a, a));
   if (e?.mesh && !state.assets.includes(e.mesh)) sel.appendChild(new Option(`${e.mesh} (missing)`, e.mesh));
   sel.value = e?.mesh ?? "";
+}
+
+function refreshAudioOptions(e) {
+  const sel = $("aAsset");
+  sel.textContent = "";
+  sel.appendChild(new Option("(none)", ""));
+  for (const a of state.assets.filter(isSound)) sel.appendChild(new Option(a, a));
+  if (e?.audio && !state.assets.includes(e.audio.asset)) sel.appendChild(new Option(`${e.audio.asset} (missing)`, e.audio.asset));
+  sel.value = e?.audio?.asset ?? "";
 }
 
 const SHAPE_FIELDS = {
@@ -468,7 +559,7 @@ function bodyValues(b) {
 function refreshInspector() {
   const e = selectedEntity();
   const on = !!e && !play.active;
-  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ"];
+  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop"];
   for (const id of editable) $(id).disabled = !on;
   $("btnAddChild").disabled = !on;
   $("btnDelete").disabled = !on;
@@ -480,6 +571,7 @@ function refreshInspector() {
   if (!on) {
     for (const id of ["fName", "px", "py", "pz", "sx", "sy", "sz", "b1", "b2", "b3", "cR", "cH", "cS", "cJ"]) $(id).value = "";
     $("bMotion").value = ""; $("bShape").value = "box"; $("cOn").checked = false;
+    $("aVol").value = ""; $("aLoop").checked = false; $("aAsset").textContent = "";
     $("fParent").textContent = "none";
     $("fRot").textContent = "";
     $("fMesh").textContent = "";
@@ -494,6 +586,9 @@ function refreshInspector() {
   [$("sx").value, $("sy").value, $("sz").value] = e.transform.scale;
   $("fRot").textContent = e.transform.rotation.map((v) => v.toFixed(3)).join(", ") + " (x, y, z, w)";
   refreshMeshOptions(e);
+  refreshAudioOptions(e);
+  $("aVol").value = e.audio ? e.audio.volume : "";
+  $("aLoop").checked = !!e.audio?.looped;
 
   $("bMotion").value = e.body ? e.body.motion : "";
   const shape = e.body ? e.body.shape : "box";
@@ -609,6 +704,29 @@ $("fName").addEventListener("change", () => {
   markDirty();
 });
 
+$("aAsset").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e) return;
+  const asset = $("aAsset").value;
+  e.audio = asset ? { asset, volume: e.audio?.volume ?? 1, looped: e.audio?.looped ?? false } : null;
+  markDirty();
+});
+
+$("aVol").addEventListener("change", () => {
+  const e = selectedEntity();
+  const v = Number($("aVol").value);
+  if (!e?.audio || $("aVol").value.trim() === "" || !(v >= 0 && v <= 1)) { refreshInspector(); log("Volume must be between 0 and 1", "warn"); return; }
+  e.audio.volume = v;
+  markDirty();
+});
+
+$("aLoop").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e?.audio) { refreshInspector(); return; }
+  e.audio.looped = $("aLoop").checked;
+  markDirty();
+});
+
 $("fMesh").addEventListener("change", () => {
   const e = selectedEntity();
   if (!e) return;
@@ -658,6 +776,10 @@ window.addEventListener("keydown", (ev) => {
   if ((ev.ctrlKey || ev.metaKey) && k === "s") {
     ev.preventDefault();
     run(saveScene)();
+  } else if ((ev.ctrlKey || ev.metaKey) && !typing() && (k === "z" || k === "y")) {
+    ev.preventDefault();
+    const redo = k === "y" || ev.shiftKey;
+    stepHistory(redo ? "redo" : "undo");
   } else if (!typing() && (ev.key === "Delete" || ev.key === "Backspace") && state.selected != null) {
     ev.preventDefault();
     run(deleteSelected)();
