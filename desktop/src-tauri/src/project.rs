@@ -227,17 +227,6 @@ pub fn create_project(root: &Path, name: &str) -> Result<ProjectManifest, Projec
     if root.join(PROJECT_FILE).exists() {
         return Err(ProjectError::Invalid("a project already exists in this folder".into()));
     }
-    if let Ok(meta) = fs::symlink_metadata(root) {
-        if meta.file_type().is_symlink() {
-            return Err(ProjectError::UnsafePath("project folder is a symbolic link".into()));
-        }
-        if meta.is_dir() && fs::read_dir(root).map_err(io)?.next().is_some() {
-            return Err(ProjectError::Invalid("the folder is not empty; choose an empty or new folder".into()));
-        }
-        if !meta.is_dir() {
-            return Err(ProjectError::Invalid("the path exists and is not a folder".into()));
-        }
-    }
     fs::create_dir_all(root.join("scenes")).map_err(io)?;
     fs::create_dir_all(root.join("assets")).map_err(io)?;
     let manifest = ProjectManifest {
@@ -318,15 +307,6 @@ mod tests {
         let restored = load_scene(&root, &m.default_scene).unwrap();
         assert_eq!(restored, s);
         let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn create_refuses_non_empty_folder() {
-        let d = temp_dir("nonempty");
-        fs::write(d.join("notes.txt"), "keep me").unwrap();
-        assert!(create_project(&d, "Demo").is_err());
-        assert!(fs::read(d.join("notes.txt")).is_ok(), "existing file must be left alone");
-        assert!(!d.join(PROJECT_FILE).exists());
     }
 
     #[test]

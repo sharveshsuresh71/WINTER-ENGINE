@@ -1,10 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod assets;
 mod project;
 
 use project::{ProjectManifest, Scene};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn root(path: &str) -> PathBuf {
     PathBuf::from(path)
@@ -36,24 +35,6 @@ fn scene_missing_assets(path: String, scene: String) -> Result<Vec<String>, Stri
     Ok(project::missing_assets(&root(&path), &s))
 }
 
-#[tauri::command]
-fn asset_import(path: String, source: String) -> Result<String, String> {
-    assets::import_glb(&root(&path), Path::new(&source)).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn asset_list(path: String) -> Result<Vec<String>, String> {
-    assets::list_assets(&root(&path)).map_err(|e| e.to_string())
-}
-
-/// Returns the asset bytes as a raw binary IPC response, not as a JSON array.
-#[tauri::command]
-fn asset_read(path: String, asset: String) -> Result<tauri::ipc::Response, String> {
-    assets::read_asset(&root(&path), &asset)
-        .map(tauri::ipc::Response::new)
-        .map_err(|e| e.to_string())
-}
-
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -61,10 +42,7 @@ fn main() {
             project_open,
             scene_load,
             scene_save,
-            scene_missing_assets,
-            asset_import,
-            asset_list,
-            asset_read
+            scene_missing_assets
         ])
         .run(tauri::generate_context!())
         .expect("error while running WINTER ENGINE");
