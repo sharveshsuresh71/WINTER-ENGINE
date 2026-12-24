@@ -25,45 +25,47 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_BUILDER_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_BUILDER_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_
 
 #include "ozz/animation/offline/export.h"
-#include "ozz/base/memory/unique_ptr.h"
+#include "ozz/base/platform.h"
 
 namespace ozz {
 namespace animation {
-
-// Forward declares the runtime animation type.
-class Animation;
-
 namespace offline {
 
-// Forward declares the offline animation type.
-struct RawAnimation;
+// Forward declare offline track types.
+struct RawFloatTrack;
+struct RawFloat2Track;
+struct RawFloat3Track;
+struct RawFloat4Track;
+struct RawQuaternionTrack;
 
-// Defines the class responsible of building runtime animation instances from
-// offline raw animations.
-// No optimization at all is performed on the raw animation.
-class OZZ_ANIMOFFLINE_DLL AnimationBuilder {
+// TrackOptimizer is responsible for optimizing an offline raw track instance.
+// Optimization is a keyframe reduction process. Redundant and interpolable
+// keyframes (within a tolerance value) are removed from the track. Default
+// optimization tolerances are set in order to favor quality over runtime
+// performances and memory footprint.
+class OZZ_ANIMOFFLINE_DLL TrackOptimizer {
  public:
-  // Creates an Animation based on _raw_animation and *this builder parameters.
-  // Returns a valid Animation on success.
-  // See RawAnimation::Validate() for more details about failure reasons.
-  // The animation is returned as an unique_ptr as ownership is given back to
-  // the caller.
-  unique_ptr<Animation> operator()(const RawAnimation& _raw_animation) const;
+  // Optimizes _input using *this parameters.
+  // Returns true on success and fills _output track with the optimized
+  // version of _input track.
+  // *_output must be a valid Raw*Track instance.
+  // Returns false on failure and resets _output to an empty track.
+  // See Raw*Track::Validate() for more details about failure reasons.
+  bool operator()(const RawFloatTrack& _input, RawFloatTrack* _output) const;
+  bool operator()(const RawFloat2Track& _input, RawFloat2Track* _output) const;
+  bool operator()(const RawFloat3Track& _input, RawFloat3Track* _output) const;
+  bool operator()(const RawFloat4Track& _input, RawFloat4Track* _output) const;
+  bool operator()(const RawQuaternionTrack& _input,
+                  RawQuaternionTrack* _output) const;
 
-  // IFrames allow the sampler to instantly seek to a point in time in the
-  // animation. If no iframe is available, the sampler needs to read
-  // sequentially forward or backward to reach a point. So that's useful for
-  // long animations, if they are accessed randomly, or if sampling starts from
-  // the end. A 0 interval means no iframe is generated. Any positive number is
-  // the interval between iframes, with a guaranteed one at the end of the
-  // animation (even if interval is smaller than animation duration).
-  float iframe_interval = 0.f;
+  // Optimization tolerance. Default tolerance favors quality.
+  float tolerance = 1e-3f;  // 1mm
 };
 }  // namespace offline
 }  // namespace animation
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_BUILDER_H_
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_

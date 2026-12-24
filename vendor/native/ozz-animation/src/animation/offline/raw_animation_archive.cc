@@ -25,149 +25,120 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/raw_animation.h"
+#ifndef OZZ_ANIMATION_OFFLINE_DECIMATE_H_
+#define OZZ_ANIMATION_OFFLINE_DECIMATE_H_
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/maths/math_archive.h"
+#ifndef OZZ_INCLUDE_PRIVATE_HEADER
+#error "This header is private, it cannot be included from public headers."
+#endif  // OZZ_INCLUDE_PRIVATE_HEADER
 
-#include "ozz/base/containers/string_archive.h"
-#include "ozz/base/containers/vector_archive.h"
-#include "ozz/base/log.h"
+#include <cassert>
+
+#include "ozz/base/containers/stack.h"
+#include "ozz/base/containers/vector.h"
 
 namespace ozz {
-namespace io {
+namespace animation {
+namespace offline {
 
-void Extern<animation::offline::RawAnimation>::Save(
-    OArchive& _archive, const animation::offline::RawAnimation* _animations,
-    size_t _count) {
-  for (size_t i = 0; i < _count; ++i) {
-    const animation::offline::RawAnimation& animation = _animations[i];
-    _archive << animation.duration;
-    _archive << animation.tracks;
-    _archive << animation.name;
+// Decimation algorithm based on Ramer-Douglas-Peucker.
+// https://en.wikipedia.org/wiki/Ramer%E2%80%93Douglas%E2%80%93Peucker_algorithm
+// _Track must have std::vector interface.
+// Adapter must have the following interface:
+// struct Adapter {
+//  bool Decimable(const Key&) const;
+//  Key Lerp(const Key& _left, const Key& _right, const Key& _ref) const;
+//  float Distance(const Value& _a, const Value& _b) const;
+// };
+template <typename _Track, typename _Adapter>
+_Track Decimate(const _Track& _src, const _Adapter& _adapter,
+                float _tolerance) {
+  _Track output;
+  if (_src.size() < 2) {  // Nothing to decimate.
+    output = _src;
+  } else {
+    // Stack of segments to process.
+    typedef std::pair<size_t, size_t> Segment;
+    ozz::stack<Segment> segments;
+
+    // Bit vector of all points to included.
+    ozz::vector<bool> included(_src.size(), false);
+
+    // Pushes segment made from first and last points.
+    segments.push(Segment(0, _src.size() - 1));
+    included[0] = true;
+    included[_src.size() - 1] = true;
+
+    // Empties segments stack.
+    while (!segments.empty()) {
+      // Pops next segment to process.
+      const Segment segment = segments.top();
+      segments.pop();
+
+      // Looks for the furthest point from the segment.
+      float max = -1.f;
+      size_t candidate = segment.first;
+      typename _Track::const_reference left = _src[segment.first];
+      typename _Track::const_reference right = _src[segment.second];
+      for (size_t i = segment.first + 1; i < segment.second; ++i) {
+        assert(!included[i] &&
+               "Included points should be processed once only.");
+        typename _Track::const_reference test = _src[i];
+        if (!_adapter.Decimable(test)) {
+          candidate = i;
+          break;
+        } else {
+          const float distance = _adapter.Distance(
+              _adapter.Lerp(left, right, test).value, test.value);
+          if (distance > _tolerance && distance > max) {
+            max = distance;
+            candidate = i;
+          }
+        }
+      }
+
+      // If found, include the point and pushes the 2 new segments (before and
+      // after the new point).
+      if (candidate != segment.first) {
+        included[candidate] = true;
+        if (candidate - segment.first > 1) {
+          segments.push(Segment(segment.first, candidate));
+        }
+        if (segment.second - candidate > 1) {
+          segments.push(Segment(candidate, segment.second));
+        }
+      }
+    }
+
+    // Copy all included points.
+    for (size_t i = 0; i < _src.size(); ++i) {
+      if (included[i]) {
+        output.push_back(_src[i]);
+      }
+    }
   }
+
+  // RDP algo ends with a minimum of 2 points (first and last).
+  // Removes last keys if track is constant or identity.
+  while (!output.empty()) {
+    const bool last_key = output.size() == 1;
+    typename _Track::const_reference back = output.back();
+    if (!last_key && !_adapter.Decimable(back)) {
+      break;  // Not allowed, only meaningful if not last key
+    }
+    const auto& penultimate =
+        last_key ? _Adapter::identity() : output[output.size() - 2].value;
+    const float distance = _adapter.Distance(penultimate, back.value);
+    if (distance > _tolerance) {
+      break;  // Too far, not decimable
+    }
+    // Decimation is possible, remove last key.
+    output.pop_back();
+  }
+
+  return output;
 }
-
-void Extern<animation::offline::RawAnimation>::Load(
-    IArchive& _archive, animation::offline::RawAnimation* _animations,
-    size_t _count, uint32_t _version) {
-  if (_version < 3) {
-    log::Err() << "Unsupported RawAnimation version " << _version << "."
-               << std::endl;
-    return;
-  }
-  for (size_t i = 0; i < _count; ++i) {
-    animation::offline::RawAnimation& animation = _animations[i];
-    _archive >> animation.duration;
-    _archive >> animation.tracks;
-    _archive >> animation.name;
-  }
-}
-
-// RawAnimation::*Keys' version can be declared locally as it will be saved from
-// this cpp file only.
-
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawAnimation::JointTrack)
-
-template <>
-struct Extern<animation::offline::RawAnimation::JointTrack> {
-  static void Save(OArchive& _archive,
-                   const animation::offline::RawAnimation::JointTrack* _tracks,
-                   size_t _count) {
-    for (size_t i = 0; i < _count; ++i) {
-      const animation::offline::RawAnimation::JointTrack& track = _tracks[i];
-      _archive << track.translations;
-      _archive << track.rotations;
-      _archive << track.scales;
-    }
-  }
-  static void Load(IArchive& _archive,
-                   animation::offline::RawAnimation::JointTrack* _tracks,
-                   size_t _count, uint32_t _version) {
-    (void)_version;
-    for (size_t i = 0; i < _count; ++i) {
-      animation::offline::RawAnimation::JointTrack& track = _tracks[i];
-      _archive >> track.translations;
-      _archive >> track.rotations;
-      _archive >> track.scales;
-    }
-  }
-};
-
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawAnimation::TranslationKey)
-
-template <>
-struct Extern<animation::offline::RawAnimation::TranslationKey> {
-  static void Save(
-      OArchive& _archive,
-      const animation::offline::RawAnimation::TranslationKey* _keys,
-      size_t _count) {
-    for (size_t i = 0; i < _count; ++i) {
-      const animation::offline::RawAnimation::TranslationKey& key = _keys[i];
-      _archive << key.time;
-      _archive << key.value;
-    }
-  }
-  static void Load(IArchive& _archive,
-                   animation::offline::RawAnimation::TranslationKey* _keys,
-                   size_t _count, uint32_t _version) {
-    (void)_version;
-    for (size_t i = 0; i < _count; ++i) {
-      animation::offline::RawAnimation::TranslationKey& key = _keys[i];
-      _archive >> key.time;
-      _archive >> key.value;
-    }
-  }
-};
-
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawAnimation::RotationKey)
-
-template <>
-struct Extern<animation::offline::RawAnimation::RotationKey> {
-  static void Save(OArchive& _archive,
-                   const animation::offline::RawAnimation::RotationKey* _keys,
-                   size_t _count) {
-    for (size_t i = 0; i < _count; ++i) {
-      const animation::offline::RawAnimation::RotationKey& key = _keys[i];
-      _archive << key.time;
-      _archive << key.value;
-    }
-  }
-  static void Load(IArchive& _archive,
-                   animation::offline::RawAnimation::RotationKey* _keys,
-                   size_t _count, uint32_t _version) {
-    (void)_version;
-    for (size_t i = 0; i < _count; ++i) {
-      animation::offline::RawAnimation::RotationKey& key = _keys[i];
-      _archive >> key.time;
-      _archive >> key.value;
-    }
-  }
-};
-
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawAnimation::ScaleKey)
-
-template <>
-struct Extern<animation::offline::RawAnimation::ScaleKey> {
-  static void Save(OArchive& _archive,
-                   const animation::offline::RawAnimation::ScaleKey* _keys,
-                   size_t _count) {
-    for (size_t i = 0; i < _count; ++i) {
-      const animation::offline::RawAnimation::ScaleKey& key = _keys[i];
-      _archive << key.time;
-      _archive << key.value;
-    }
-  }
-  static void Load(IArchive& _archive,
-                   animation::offline::RawAnimation::ScaleKey* _keys,
-                   size_t _count, uint32_t _version) {
-    (void)_version;
-    for (size_t i = 0; i < _count; ++i) {
-      animation::offline::RawAnimation::ScaleKey& key = _keys[i];
-      _archive >> key.time;
-      _archive >> key.value;
-    }
-  }
-};
-}  // namespace io
+}  // namespace offline
+}  // namespace animation
 }  // namespace ozz
+#endif  // OZZ_ANIMATION_OFFLINE_DECIMATE_H_

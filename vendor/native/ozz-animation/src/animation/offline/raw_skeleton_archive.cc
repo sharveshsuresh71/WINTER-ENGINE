@@ -1,86 +1,54 @@
-//----------------------------------------------------------------------------//
-//                                                                            //
-// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
-// and distributed under the MIT License (MIT).                               //
-//                                                                            //
-// Copyright (c) Guillaume Blanc                                              //
-//                                                                            //
-// Permission is hereby granted, free of charge, to any person obtaining a    //
-// copy of this software and associated documentation files (the "Software"), //
-// to deal in the Software without restriction, including without limitation  //
-// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
-// and/or sell copies of the Software, and to permit persons to whom the      //
-// Software is furnished to do so, subject to the following conditions:       //
-//                                                                            //
-// The above copyright notice and this permission notice shall be included in //
-// all copies or substantial portions of the Software.                        //
-//                                                                            //
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
-// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
-// DEALINGS IN THE SOFTWARE.                                                  //
-//                                                                            //
-//----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/raw_skeleton.h"
+add_library(ozz_animation_offline
+  decimate.h
+  raw_animation.cc
+  raw_animation_archive.cc
+  raw_animation_utils.cc
+  animation_builder.cc
+  animation_optimizer.cc
+  additive_animation_builder.cc
+  motion_extractor.cc
+  raw_skeleton.cc
+  raw_skeleton_archive.cc
+  skeleton_builder.cc
+  raw_track.cc
+  raw_track_utils.cc
+  track_builder.cc
+  track_optimizer.cc)
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/maths/math_archive.h"
+target_sources(ozz_animation_offline PUBLIC
+  FILE_SET HEADERS
+  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
+  FILES
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/export.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_animation.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_animation_utils.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/animation_builder.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/animation_optimizer.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/additive_animation_builder.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/motion_extractor.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_skeleton.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/skeleton_builder.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_track.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_track_utils.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/track_builder.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/track_optimizer.h)
 
-#include "ozz/base/containers/string_archive.h"
-#include "ozz/base/containers/vector_archive.h"
+target_compile_definitions(ozz_animation_offline PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_ANIMOFFLINE_LIB>)
 
-namespace ozz {
-namespace io {
+target_include_directories(ozz_animation_offline PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
-void Extern<animation::offline::RawSkeleton>::Save(
-    OArchive& _archive, const animation::offline::RawSkeleton* _skeletons,
-    size_t _count) {
-  for (size_t i = 0; i < _count; ++i) {
-    const animation::offline::RawSkeleton& skeleton = _skeletons[i];
-    _archive << skeleton.roots;
-  }
-}
-void Extern<animation::offline::RawSkeleton>::Load(
-    IArchive& _archive, animation::offline::RawSkeleton* _skeletons,
-    size_t _count, uint32_t _version) {
-  (void)_version;
-  for (size_t i = 0; i < _count; ++i) {
-    animation::offline::RawSkeleton& skeleton = _skeletons[i];
-    _archive >> skeleton.roots;
-  }
-}
+target_link_libraries(ozz_animation_offline PUBLIC ozz_animation)
 
-// RawSkeleton::Joint' version can be declared locally as it will be saved from
-// this cpp file only.
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawSkeleton::Joint)
+set_target_properties(ozz_animation_offline PROPERTIES FOLDER "ozz")
 
-template <>
-struct Extern<animation::offline::RawSkeleton::Joint> {
-  static void Save(OArchive& _archive,
-                   const animation::offline::RawSkeleton::Joint* _joints,
-                   size_t _count) {
-    for (size_t i = 0; i < _count; ++i) {
-      const animation::offline::RawSkeleton::Joint& joint = _joints[i];
-      _archive << joint.name;
-      _archive << joint.transform;
-      _archive << joint.children;
-    }
-  }
-  static void Load(IArchive& _archive,
-                   animation::offline::RawSkeleton::Joint* _joints,
-                   size_t _count, uint32_t _version) {
-    (void)_version;
-    for (size_t i = 0; i < _count; ++i) {
-      animation::offline::RawSkeleton::Joint& joint = _joints[i];
-      _archive >> joint.name;
-      _archive >> joint.transform;
-      _archive >> joint.children;
-    }
-  }
-};
-}  // namespace io
-}  // namespace ozz
+install(TARGETS ozz_animation_offline
+  DESTINATION lib
+  FILE_SET HEADERS DESTINATION include)
+
+fuse_target("ozz_animation_offline")
+
+add_subdirectory(tools) # tools target need to be defined before other targets that uses them
+add_subdirectory(fbx)
+add_subdirectory(gltf)
+

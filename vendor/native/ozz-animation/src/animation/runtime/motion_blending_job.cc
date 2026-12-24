@@ -25,72 +25,76 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/motion_blending_job.h"
+#include "ozz/animation/runtime/track_sampling_job.h"
 
-#include "ozz/base/maths/transform.h"
+#include <algorithm>
+#include <cassert>
+
+#include "ozz/animation/runtime/track.h"
+#include "ozz/base/maths/math_ex.h"
 
 namespace ozz {
 namespace animation {
+namespace internal {
 
-bool MotionBlendingJob::Validate() const {
-  bool valid = true;
-
-  valid &= output != nullptr;
-
-  // Validates layers.
-  for (const Layer& layer : layers) {
-    valid &= layer.delta != nullptr;
-  }
-
-  return valid;
+template <typename _Track>
+bool TrackSamplingJob<_Track>::Validate() const {
+  bool success = true;
+  success &= result != nullptr;
+  success &= track != nullptr;
+  return success;
 }
 
-bool MotionBlendingJob::Run() const {
+template <typename _Track>
+bool TrackSamplingJob<_Track>::Run() const {
   if (!Validate()) {
     return false;
   }
 
-  // Lerp each layer's transform according to its weight.
-  float acc_weight = 0.f;  // Accumulates weights for normalization.
-  float dl = 0.f;          // Weighted translation lengths.
-  ozz::math::Float3 dt = {0.f, 0.f, 0.f};  // Weighted translations directions.
-  ozz::math::Quaternion dr = {0.f, 0.f, 0.f, 0.f};  // Weighted rotations.
+  // Search keyframes to interpolate.
+  const span<const float> ratios = track->ratios();
+  const span<const ValueType> values = track->values();
+  assert(ratios.size() == values.size() &&
+         track->steps().size() * 8 >= values.size());
 
-  for (const auto& layer : layers) {
-    const float weight = layer.weight;
-    if (weight <= 0.f) {  // Negative weights are considered O.
-      continue;
+  if (ratios.size() == 0) {  // Default (empty) track returns identity.
+    *result = internal::TrackPolicy<ValueType>::identity();
+  } else if (ratios.size() == 1 || ratio <= 0.f) {
+    *result = values.front();
+  } else if (ratio >= 1.f) {
+    *result = values.back();
+  } else {
+    // Search for the first key frame with a ratio value greater than input
+    // ratio. Our ratio is between this one and the previous one.
+    const float* ptk1 = std::upper_bound(ratios.begin(), ratios.end(), ratio);
+
+    // Deduce keys indices.
+    const size_t id1 = ptk1 - ratios.begin();
+    const size_t id0 = id1 - 1;
+
+    const bool id0step = (track->steps()[id0 / 8] & (1 << (id0 & 7))) != 0;
+    if (id0step || ptk1 == ratios.end()) {
+      *result = values[id0];
+    } else {
+      // Lerp relevant keys.
+      const float tk0 = ratios[id0];
+      const float tk1 = ratios[id1];
+      assert(ratio >= tk0 && ratio < tk1 && tk0 != tk1);
+      const float alpha = (ratio - tk0) / (tk1 - tk0);
+      const ValueType& vk0 = values[id0];
+      const ValueType& vk1 = values[id1];
+      *result = internal::TrackPolicy<ValueType>::Lerp(vk0, vk1, alpha);
     }
-    acc_weight += weight;
-
-    // Decomposes translation into a normalized vector and a length, to limit
-    // lerp error while interpolating vector length.
-    const float len = Length(layer.delta->translation);
-    dl = dl + len * weight;
-    const float denom = (len == 0.f) ? 0.f : weight / len;
-    dt = dt + layer.delta->translation * denom;
-
-    // Accumulates weighted rotation (NLerp). Makes sure quaternions are on the
-    // same hemisphere to lerp the shortest arc (using -Q otherwise).
-    const float signed_weight =
-        std::copysign(weight, Dot(dr, layer.delta->rotation));
-    dr = dr + layer.delta->rotation * signed_weight;
   }
-
-  // Normalizes (weights) and fills output.
-
-  // Normalizes translation and re-applies interpolated length.
-  const float denom = Length(dt) * acc_weight;
-  const float norm = (denom == 0.f) ? 0.f : dl / denom;
-  output->translation = dt * norm;
-
-  // Normalizes rotation (doesn't need acc_weight).
-  output->rotation = NormalizeSafe(dr, ozz::math::Quaternion::identity());
-
-  // No scale.
-  output->scale = {1.f, 1.f, 1.f};
-
   return true;
 }
+
+// Explicitly instantiate supported tracks.
+template struct TrackSamplingJob<FloatTrack>;
+template struct TrackSamplingJob<Float2Track>;
+template struct TrackSamplingJob<Float3Track>;
+template struct TrackSamplingJob<Float4Track>;
+template struct TrackSamplingJob<QuaternionTrack>;
+}  // namespace internal
 }  // namespace animation
 }  // namespace ozz

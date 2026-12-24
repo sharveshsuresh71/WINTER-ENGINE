@@ -1,481 +1,387 @@
-//========================================================================
-// This is an example program for the GLFW library
-//
-// The program uses a "split window" view, rendering four views of the
-// same scene in one window (e.g. useful for 3D modelling software). This
-// demo uses scissors to separate the four different rendering areas from
-// each other.
-//
-// (If the code seems a little bit strange here and there, it may be
-//  because I am not a friend of orthogonal projections)
-//========================================================================
-
-#define GLAD_GL_IMPLEMENTATION
-#include <glad/gl.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+/*****************************************************************************
+ * Wave Simulation in OpenGL
+ * (C) 2002 Jakob Thomsen
+ * http://home.in.tum.de/~thomsen
+ * Modified for GLFW by Sylvain Hellegouarch - sh@programmationworld.com
+ * Modified for variable frame rate by Marcus Geelnard
+ * 2003-Jan-31: Minor cleanups and speedups / MG
+ * 2010-10-24: Formatting and cleanup - Camilla Löwy
+ *****************************************************************************/
 
 #if defined(_MSC_VER)
  // Make MS math.h define M_PI
  #define _USE_MATH_DEFINES
 #endif
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
+
+#define GLAD_GL_IMPLEMENTATION
+#include <glad/gl.h>
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
 
 #include <linmath.h>
 
+// Maximum delta T to allow for differential calculations
+#define MAX_DELTA_T 0.01
 
-//========================================================================
-// Global variables
-//========================================================================
+// Animation speed (10.0 looks good)
+#define ANIMATION_SPEED 10.0
 
-// Mouse position
-static double xpos = 0, ypos = 0;
+GLfloat alpha = 210.f, beta = -70.f;
+GLfloat zoom = 2.f;
 
-// Window size
-static int width, height;
+double cursorX;
+double cursorY;
 
-// Active view: 0 = none, 1 = upper left, 2 = upper right, 3 = lower left,
-// 4 = lower right
-static int active_view = 0;
-
-// Rotation around each axis
-static int rot_x = 0, rot_y = 0, rot_z = 0;
-
-// Do redraw?
-static int do_redraw = 1;
-
-
-//========================================================================
-// Draw a solid torus (use a display list for the model)
-//========================================================================
-
-#define TORUS_MAJOR     1.5
-#define TORUS_MINOR     0.5
-#define TORUS_MAJOR_RES 32
-#define TORUS_MINOR_RES 32
-
-static void drawTorus(void)
+struct Vertex
 {
-    static GLuint torus_list = 0;
-    int    i, j, k;
-    double s, t, x, y, z, nx, ny, nz, scale, twopi;
+    GLfloat x, y, z;
+    GLfloat r, g, b;
+};
 
-    if (!torus_list)
+#define GRIDW 50
+#define GRIDH 50
+#define VERTEXNUM (GRIDW*GRIDH)
+
+#define QUADW (GRIDW - 1)
+#define QUADH (GRIDH - 1)
+#define QUADNUM (QUADW*QUADH)
+
+GLuint quad[4 * QUADNUM];
+struct Vertex vertex[VERTEXNUM];
+
+/* The grid will look like this:
+ *
+ *      3   4   5
+ *      *---*---*
+ *      |   |   |
+ *      | 0 | 1 |
+ *      |   |   |
+ *      *---*---*
+ *      0   1   2
+ */
+
+//========================================================================
+// Initialize grid geometry
+//========================================================================
+
+void init_vertices(void)
+{
+    int x, y, p;
+
+    // Place the vertices in a grid
+    for (y = 0;  y < GRIDH;  y++)
     {
-        // Start recording displaylist
-        torus_list = glGenLists(1);
-        glNewList(torus_list, GL_COMPILE_AND_EXECUTE);
-
-        // Draw torus
-        twopi = 2.0 * M_PI;
-        for (i = 0;  i < TORUS_MINOR_RES;  i++)
+        for (x = 0;  x < GRIDW;  x++)
         {
-            glBegin(GL_QUAD_STRIP);
-            for (j = 0;  j <= TORUS_MAJOR_RES;  j++)
-            {
-                for (k = 1;  k >= 0;  k--)
-                {
-                    s = (i + k) % TORUS_MINOR_RES + 0.5;
-                    t = j % TORUS_MAJOR_RES;
+            p = y * GRIDW + x;
 
-                    // Calculate point on surface
-                    x = (TORUS_MAJOR + TORUS_MINOR * cos(s * twopi / TORUS_MINOR_RES)) * cos(t * twopi / TORUS_MAJOR_RES);
-                    y = TORUS_MINOR * sin(s * twopi / TORUS_MINOR_RES);
-                    z = (TORUS_MAJOR + TORUS_MINOR * cos(s * twopi / TORUS_MINOR_RES)) * sin(t * twopi / TORUS_MAJOR_RES);
+            vertex[p].x = (GLfloat) (x - GRIDW / 2) / (GLfloat) (GRIDW / 2);
+            vertex[p].y = (GLfloat) (y - GRIDH / 2) / (GLfloat) (GRIDH / 2);
+            vertex[p].z = 0;
 
-                    // Calculate surface normal
-                    nx = x - TORUS_MAJOR * cos(t * twopi / TORUS_MAJOR_RES);
-                    ny = y;
-                    nz = z - TORUS_MAJOR * sin(t * twopi / TORUS_MAJOR_RES);
-                    scale = 1.0 / sqrt(nx*nx + ny*ny + nz*nz);
-                    nx *= scale;
-                    ny *= scale;
-                    nz *= scale;
+            if ((x % 4 < 2) ^ (y % 4 < 2))
+                vertex[p].r = 0.0;
+            else
+                vertex[p].r = 1.0;
 
-                    glNormal3f((float) nx, (float) ny, (float) nz);
-                    glVertex3f((float) x, (float) y, (float) z);
-                }
-            }
-
-            glEnd();
+            vertex[p].g = (GLfloat) y / (GLfloat) GRIDH;
+            vertex[p].b = 1.f - ((GLfloat) x / (GLfloat) GRIDW + (GLfloat) y / (GLfloat) GRIDH) / 2.f;
         }
-
-        // Stop recording displaylist
-        glEndList();
     }
-    else
+
+    for (y = 0;  y < QUADH;  y++)
     {
-        // Playback displaylist
-        glCallList(torus_list);
+        for (x = 0;  x < QUADW;  x++)
+        {
+            p = 4 * (y * QUADW + x);
+
+            quad[p + 0] = y       * GRIDW + x;     // Some point
+            quad[p + 1] = y       * GRIDW + x + 1; // Neighbor at the right side
+            quad[p + 2] = (y + 1) * GRIDW + x + 1; // Upper right neighbor
+            quad[p + 3] = (y + 1) * GRIDW + x;     // Upper neighbor
+        }
+    }
+}
+
+double dt;
+double p[GRIDW][GRIDH];
+double vx[GRIDW][GRIDH], vy[GRIDW][GRIDH];
+double ax[GRIDW][GRIDH], ay[GRIDW][GRIDH];
+
+//========================================================================
+// Initialize grid
+//========================================================================
+
+void init_grid(void)
+{
+    int x, y;
+    double dx, dy, d;
+
+    for (y = 0; y < GRIDH;  y++)
+    {
+        for (x = 0; x < GRIDW;  x++)
+        {
+            dx = (double) (x - GRIDW / 2);
+            dy = (double) (y - GRIDH / 2);
+            d = sqrt(dx * dx + dy * dy);
+            if (d < 0.1 * (double) (GRIDW / 2))
+            {
+                d = d * 10.0;
+                p[x][y] = -cos(d * (M_PI / (double)(GRIDW * 4))) * 100.0;
+            }
+            else
+                p[x][y] = 0.0;
+
+            vx[x][y] = 0.0;
+            vy[x][y] = 0.0;
+        }
     }
 }
 
 
 //========================================================================
-// Draw the scene (a rotating torus)
+// Draw scene
 //========================================================================
 
-static void drawScene(void)
+void draw_scene(GLFWwindow* window)
 {
-    const GLfloat model_diffuse[4]  = {1.0f, 0.8f, 0.8f, 1.0f};
-    const GLfloat model_specular[4] = {0.6f, 0.6f, 0.6f, 1.0f};
-    const GLfloat model_shininess   = 20.0f;
-
-    glPushMatrix();
-
-    // Rotate the object
-    glRotatef((GLfloat) rot_x * 0.5f, 1.0f, 0.0f, 0.0f);
-    glRotatef((GLfloat) rot_y * 0.5f, 0.0f, 1.0f, 0.0f);
-    glRotatef((GLfloat) rot_z * 0.5f, 0.0f, 0.0f, 1.0f);
-
-    // Set model color (used for orthogonal views, lighting disabled)
-    glColor4fv(model_diffuse);
-
-    // Set model material (used for perspective view, lighting enabled)
-    glMaterialfv(GL_FRONT, GL_DIFFUSE, model_diffuse);
-    glMaterialfv(GL_FRONT, GL_SPECULAR, model_specular);
-    glMaterialf(GL_FRONT, GL_SHININESS, model_shininess);
-
-    // Draw torus
-    drawTorus();
-
-    glPopMatrix();
-}
-
-
-//========================================================================
-// Draw a 2D grid (used for orthogonal views)
-//========================================================================
-
-static void drawGrid(float scale, int steps)
-{
-    int i;
-    float x, y;
-    mat4x4 view;
-
-    glPushMatrix();
-
-    // Set background to some dark bluish grey
-    glClearColor(0.05f, 0.05f, 0.2f, 0.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    // Setup modelview matrix (flat XY view)
-    {
-        vec3 eye = { 0.f, 0.f, 1.f };
-        vec3 center = { 0.f, 0.f, 0.f };
-        vec3 up = { 0.f, 1.f, 0.f };
-        mat4x4_look_at(view, eye, center, up);
-    }
-    glLoadMatrixf((const GLfloat*) view);
-
-    // We don't want to update the Z-buffer
-    glDepthMask(GL_FALSE);
-
-    // Set grid color
-    glColor3f(0.0f, 0.5f, 0.5f);
-
-    glBegin(GL_LINES);
-
-    // Horizontal lines
-    x = scale * 0.5f * (float) (steps - 1);
-    y = -scale * 0.5f * (float) (steps - 1);
-    for (i = 0;  i < steps;  i++)
-    {
-        glVertex3f(-x, y, 0.0f);
-        glVertex3f(x, y, 0.0f);
-        y += scale;
-    }
-
-    // Vertical lines
-    x = -scale * 0.5f * (float) (steps - 1);
-    y = scale * 0.5f * (float) (steps - 1);
-    for (i = 0;  i < steps;  i++)
-    {
-        glVertex3f(x, -y, 0.0f);
-        glVertex3f(x, y, 0.0f);
-        x += scale;
-    }
-
-    glEnd();
-
-    // Enable Z-buffer writing again
-    glDepthMask(GL_TRUE);
-
-    glPopMatrix();
-}
-
-
-//========================================================================
-// Draw all views
-//========================================================================
-
-static void drawAllViews(void)
-{
-    const GLfloat light_position[4] = {0.0f, 8.0f, 8.0f, 1.0f};
-    const GLfloat light_diffuse[4]  = {1.0f, 1.0f, 1.0f, 1.0f};
-    const GLfloat light_specular[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    const GLfloat light_ambient[4]  = {0.2f, 0.2f, 0.3f, 1.0f};
-    float aspect;
-    mat4x4 view, projection;
-
-    // Calculate aspect of window
-    if (height > 0)
-        aspect = (float) width / (float) height;
-    else
-        aspect = 1.f;
-
-    // Clear screen
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    // Clear the color and depth buffers
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-    // Enable scissor test
-    glEnable(GL_SCISSOR_TEST);
-
-    // Enable depth test
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LEQUAL);
-
-    // ** ORTHOGONAL VIEWS **
-
-    // For orthogonal views, use wireframe rendering
-    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
-
-    // Enable line anti-aliasing
-    glEnable(GL_LINE_SMOOTH);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    // Setup orthogonal projection matrix
-    glMatrixMode(GL_PROJECTION);
+    // We don't want to modify the projection matrix
+    glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
-    glOrtho(-3.0 * aspect, 3.0 * aspect, -3.0, 3.0, 1.0, 50.0);
 
-    // Upper left view (TOP VIEW)
-    glViewport(0, height / 2, width / 2, height / 2);
-    glScissor(0, height / 2, width / 2, height / 2);
-    glMatrixMode(GL_MODELVIEW);
-    {
-        vec3 eye = { 0.f, 10.f, 1e-3f };
-        vec3 center = { 0.f, 0.f, 0.f };
-        vec3 up = { 0.f, 1.f, 0.f };
-        mat4x4_look_at( view, eye, center, up );
-    }
-    glLoadMatrixf((const GLfloat*) view);
-    drawGrid(0.5, 12);
-    drawScene();
+    // Move back
+    glTranslatef(0.0, 0.0, -zoom);
+    // Rotate the view
+    glRotatef(beta, 1.0, 0.0, 0.0);
+    glRotatef(alpha, 0.0, 0.0, 1.0);
 
-    // Lower left view (FRONT VIEW)
-    glViewport(0, 0, width / 2, height / 2);
-    glScissor(0, 0, width / 2, height / 2);
-    glMatrixMode(GL_MODELVIEW);
-    {
-        vec3 eye = { 0.f, 0.f, 10.f };
-        vec3 center = { 0.f, 0.f, 0.f };
-        vec3 up = { 0.f, 1.f, 0.f };
-        mat4x4_look_at( view, eye, center, up );
-    }
-    glLoadMatrixf((const GLfloat*) view);
-    drawGrid(0.5, 12);
-    drawScene();
+    glDrawElements(GL_QUADS, 4 * QUADNUM, GL_UNSIGNED_INT, quad);
 
-    // Lower right view (SIDE VIEW)
-    glViewport(width / 2, 0, width / 2, height / 2);
-    glScissor(width / 2, 0, width / 2, height / 2);
-    glMatrixMode(GL_MODELVIEW);
-    {
-        vec3 eye = { 10.f, 0.f, 0.f };
-        vec3 center = { 0.f, 0.f, 0.f };
-        vec3 up = { 0.f, 1.f, 0.f };
-        mat4x4_look_at( view, eye, center, up );
-    }
-    glLoadMatrixf((const GLfloat*) view);
-    drawGrid(0.5, 12);
-    drawScene();
-
-    // Disable line anti-aliasing
-    glDisable(GL_LINE_SMOOTH);
-    glDisable(GL_BLEND);
-
-    // ** PERSPECTIVE VIEW **
-
-    // For perspective view, use solid rendering
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-
-    // Enable face culling (faster rendering)
-    glEnable(GL_CULL_FACE);
-    glCullFace(GL_BACK);
-    glFrontFace(GL_CW);
-
-    // Setup perspective projection matrix
-    glMatrixMode(GL_PROJECTION);
-    mat4x4_perspective(projection,
-                       65.f * (float) M_PI / 180.f,
-                       aspect,
-                       1.f, 50.f);
-    glLoadMatrixf((const GLfloat*) projection);
-
-    // Upper right view (PERSPECTIVE VIEW)
-    glViewport(width / 2, height / 2, width / 2, height / 2);
-    glScissor(width / 2, height / 2, width / 2, height / 2);
-    glMatrixMode(GL_MODELVIEW);
-    {
-        vec3 eye = { 3.f, 1.5f, 3.f };
-        vec3 center = { 0.f, 0.f, 0.f };
-        vec3 up = { 0.f, 1.f, 0.f };
-        mat4x4_look_at( view, eye, center, up );
-    }
-    glLoadMatrixf((const GLfloat*) view);
-
-    // Configure and enable light source 1
-    glLightfv(GL_LIGHT1, GL_POSITION, light_position);
-    glLightfv(GL_LIGHT1, GL_AMBIENT, light_ambient);
-    glLightfv(GL_LIGHT1, GL_DIFFUSE, light_diffuse);
-    glLightfv(GL_LIGHT1, GL_SPECULAR, light_specular);
-    glEnable(GL_LIGHT1);
-    glEnable(GL_LIGHTING);
-
-    // Draw scene
-    drawScene();
-
-    // Disable lighting
-    glDisable(GL_LIGHTING);
-
-    // Disable face culling
-    glDisable(GL_CULL_FACE);
-
-    // Disable depth test
-    glDisable(GL_DEPTH_TEST);
-
-    // Disable scissor test
-    glDisable(GL_SCISSOR_TEST);
-
-    // Draw a border around the active view
-    if (active_view > 0 && active_view != 2)
-    {
-        glViewport(0, 0, width, height);
-
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        glOrtho(0.0, 2.0, 0.0, 2.0, 0.0, 1.0);
-
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
-        glTranslatef((GLfloat) ((active_view - 1) & 1), (GLfloat) (1 - (active_view - 1) / 2), 0.0f);
-
-        glColor3f(1.0f, 1.0f, 0.6f);
-
-        glBegin(GL_LINE_STRIP);
-        glVertex2i(0, 0);
-        glVertex2i(1, 0);
-        glVertex2i(1, 1);
-        glVertex2i(0, 1);
-        glVertex2i(0, 0);
-        glEnd();
-    }
-}
-
-
-//========================================================================
-// Framebuffer size callback function
-//========================================================================
-
-static void framebufferSizeFun(GLFWwindow* window, int w, int h)
-{
-    width  = w;
-    height = h > 0 ? h : 1;
-    do_redraw = 1;
-}
-
-
-//========================================================================
-// Window refresh callback function
-//========================================================================
-
-static void windowRefreshFun(GLFWwindow* window)
-{
-    drawAllViews();
     glfwSwapBuffers(window);
-    do_redraw = 0;
 }
 
 
 //========================================================================
-// Mouse position callback function
+// Initialize Miscellaneous OpenGL state
 //========================================================================
 
-static void cursorPosFun(GLFWwindow* window, double x, double y)
+void init_opengl(void)
 {
-    int wnd_width, wnd_height, fb_width, fb_height;
-    double scale;
+    // Use Gouraud (smooth) shading
+    glShadeModel(GL_SMOOTH);
 
-    glfwGetWindowSize(window, &wnd_width, &wnd_height);
-    glfwGetFramebufferSize(window, &fb_width, &fb_height);
+    // Switch on the z-buffer
+    glEnable(GL_DEPTH_TEST);
 
-    scale = (double) fb_width / (double) wnd_width;
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+    glVertexPointer(3, GL_FLOAT, sizeof(struct Vertex), vertex);
+    glColorPointer(3, GL_FLOAT, sizeof(struct Vertex), &vertex[0].r); // Pointer to the first color
 
-    x *= scale;
-    y *= scale;
+    glPointSize(2.0);
 
-    // Depending on which view was selected, rotate around different axes
-    switch (active_view)
+    // Background color is black
+    glClearColor(0, 0, 0, 0);
+}
+
+
+//========================================================================
+// Modify the height of each vertex according to the pressure
+//========================================================================
+
+void adjust_grid(void)
+{
+    int pos;
+    int x, y;
+
+    for (y = 0; y < GRIDH;  y++)
     {
-        case 1:
-            rot_x += (int) (y - ypos);
-            rot_z += (int) (x - xpos);
-            do_redraw = 1;
+        for (x = 0;  x < GRIDW;  x++)
+        {
+            pos = y * GRIDW + x;
+            vertex[pos].z = (float) (p[x][y] * (1.0 / 50.0));
+        }
+    }
+}
+
+
+//========================================================================
+// Calculate wave propagation
+//========================================================================
+
+void calc_grid(void)
+{
+    int x, y, x2, y2;
+    double time_step = dt * ANIMATION_SPEED;
+
+    // Compute accelerations
+    for (x = 0;  x < GRIDW;  x++)
+    {
+        x2 = (x + 1) % GRIDW;
+        for(y = 0; y < GRIDH; y++)
+            ax[x][y] = p[x][y] - p[x2][y];
+    }
+
+    for (y = 0;  y < GRIDH;  y++)
+    {
+        y2 = (y + 1) % GRIDH;
+        for(x = 0; x < GRIDW; x++)
+            ay[x][y] = p[x][y] - p[x][y2];
+    }
+
+    // Compute speeds
+    for (x = 0;  x < GRIDW;  x++)
+    {
+        for (y = 0;  y < GRIDH;  y++)
+        {
+            vx[x][y] = vx[x][y] + ax[x][y] * time_step;
+            vy[x][y] = vy[x][y] + ay[x][y] * time_step;
+        }
+    }
+
+    // Compute pressure
+    for (x = 1;  x < GRIDW;  x++)
+    {
+        x2 = x - 1;
+        for (y = 1;  y < GRIDH;  y++)
+        {
+            y2 = y - 1;
+            p[x][y] = p[x][y] + (vx[x2][y] - vx[x][y] + vy[x][y2] - vy[x][y]) * time_step;
+        }
+    }
+}
+
+
+//========================================================================
+// Print errors
+//========================================================================
+
+static void error_callback(int error, const char* description)
+{
+    fprintf(stderr, "Error: %s\n", description);
+}
+
+
+//========================================================================
+// Handle key strokes
+//========================================================================
+
+void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
+{
+    if (action != GLFW_PRESS)
+        return;
+
+    switch (key)
+    {
+        case GLFW_KEY_ESCAPE:
+            glfwSetWindowShouldClose(window, GLFW_TRUE);
             break;
-        case 3:
-            rot_x += (int) (y - ypos);
-            rot_y += (int) (x - xpos);
-            do_redraw = 1;
+        case GLFW_KEY_SPACE:
+            init_grid();
             break;
-        case 4:
-            rot_y += (int) (x - xpos);
-            rot_z += (int) (y - ypos);
-            do_redraw = 1;
+        case GLFW_KEY_LEFT:
+            alpha += 5;
+            break;
+        case GLFW_KEY_RIGHT:
+            alpha -= 5;
+            break;
+        case GLFW_KEY_UP:
+            beta -= 5;
+            break;
+        case GLFW_KEY_DOWN:
+            beta += 5;
+            break;
+        case GLFW_KEY_PAGE_UP:
+            zoom -= 0.25f;
+            if (zoom < 0.f)
+                zoom = 0.f;
+            break;
+        case GLFW_KEY_PAGE_DOWN:
+            zoom += 0.25f;
             break;
         default:
-            // Do nothing for perspective view, or if no view is selected
             break;
     }
-
-    // Remember cursor position
-    xpos = x;
-    ypos = y;
 }
 
 
 //========================================================================
-// Mouse button callback function
+// Callback function for mouse button events
 //========================================================================
 
-static void mouseButtonFun(GLFWwindow* window, int button, int action, int mods)
+void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 {
-    if ((button == GLFW_MOUSE_BUTTON_LEFT) && action == GLFW_PRESS)
-    {
-        // Detect which of the four views was clicked
-        active_view = 1;
-        if (xpos >= width / 2)
-            active_view += 1;
-        if (ypos >= height / 2)
-            active_view += 2;
-    }
-    else if (button == GLFW_MOUSE_BUTTON_LEFT)
-    {
-        // Deselect any previously selected view
-        active_view = 0;
-    }
+    if (button != GLFW_MOUSE_BUTTON_LEFT)
+        return;
 
-    do_redraw = 1;
+    if (action == GLFW_PRESS)
+    {
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+        glfwGetCursorPos(window, &cursorX, &cursorY);
+    }
+    else
+        glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 }
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
+
+//========================================================================
+// Callback function for cursor motion events
+//========================================================================
+
+void cursor_position_callback(GLFWwindow* window, double x, double y)
 {
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    if (glfwGetInputMode(window, GLFW_CURSOR) == GLFW_CURSOR_DISABLED)
+    {
+        alpha += (GLfloat) (x - cursorX) / 10.f;
+        beta += (GLfloat) (y - cursorY) / 10.f;
+
+        cursorX = x;
+        cursorY = y;
+    }
+}
+
+
+//========================================================================
+// Callback function for scroll events
+//========================================================================
+
+void scroll_callback(GLFWwindow* window, double x, double y)
+{
+    zoom += (float) y / 4.f;
+    if (zoom < 0)
+        zoom = 0;
+}
+
+
+//========================================================================
+// Callback function for framebuffer resize events
+//========================================================================
+
+void framebuffer_size_callback(GLFWwindow* window, int width, int height)
+{
+    float ratio = 1.f;
+    mat4x4 projection;
+
+    if (height > 0)
+        ratio = (float) width / (float) height;
+
+    // Setup viewport
+    glViewport(0, 0, width, height);
+
+    // Change to the projection matrix and set our viewing volume
+    glMatrixMode(GL_PROJECTION);
+    mat4x4_perspective(projection,
+                       60.f * (float) M_PI / 180.f,
+                       ratio,
+                       1.f, 1024.f);
+    glLoadMatrixf((const GLfloat*) projection);
 }
 
 
@@ -483,65 +389,75 @@ static void key_callback(GLFWwindow* window, int key, int scancode, int action, 
 // main
 //========================================================================
 
-int main(void)
+int main(int argc, char* argv[])
 {
     GLFWwindow* window;
+    double t, dt_total, t_old;
+    int width, height;
 
-    // Initialise GLFW
+    glfwSetErrorCallback(error_callback);
+
     if (!glfwInit())
-    {
-        fprintf(stderr, "Failed to initialize GLFW\n");
         exit(EXIT_FAILURE);
-    }
 
-    glfwWindowHint(GLFW_SAMPLES, 4);
-
-    // Open OpenGL window
-    window = glfwCreateWindow(500, 500, "Split view demo", NULL, NULL);
+    window = glfwCreateWindow(640, 480, "Wave Simulation", NULL, NULL);
     if (!window)
     {
-        fprintf(stderr, "Failed to open GLFW window\n");
-
         glfwTerminate();
         exit(EXIT_FAILURE);
     }
 
-    // Set callback functions
-    glfwSetFramebufferSizeCallback(window, framebufferSizeFun);
-    glfwSetWindowRefreshCallback(window, windowRefreshFun);
-    glfwSetCursorPosCallback(window, cursorPosFun);
-    glfwSetMouseButtonCallback(window, mouseButtonFun);
     glfwSetKeyCallback(window, key_callback);
+    glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
+    glfwSetMouseButtonCallback(window, mouse_button_callback);
+    glfwSetCursorPosCallback(window, cursor_position_callback);
+    glfwSetScrollCallback(window, scroll_callback);
 
-    // Enable vsync
     glfwMakeContextCurrent(window);
     gladLoadGL(glfwGetProcAddress);
     glfwSwapInterval(1);
 
-    if (GLAD_GL_ARB_multisample || GLAD_GL_VERSION_1_3)
-        glEnable(GL_MULTISAMPLE_ARB);
-
     glfwGetFramebufferSize(window, &width, &height);
-    framebufferSizeFun(window, width, height);
+    framebuffer_size_callback(window, width, height);
 
-    // Main loop
-    for (;;)
+    // Initialize OpenGL
+    init_opengl();
+
+    // Initialize simulation
+    init_vertices();
+    init_grid();
+    adjust_grid();
+
+    // Initialize timer
+    t_old = glfwGetTime() - 0.01;
+
+    while (!glfwWindowShouldClose(window))
     {
-        // Only redraw if we need to
-        if (do_redraw)
-            windowRefreshFun(window);
+        t = glfwGetTime();
+        dt_total = t - t_old;
+        t_old = t;
 
-        // Wait for new events
-        glfwWaitEvents();
+        // Safety - iterate if dt_total is too large
+        while (dt_total > 0.f)
+        {
+            // Select iteration time step
+            dt = dt_total > MAX_DELTA_T ? MAX_DELTA_T : dt_total;
+            dt_total -= dt;
 
-        // Check if the window should be closed
-        if (glfwWindowShouldClose(window))
-            break;
+            // Calculate wave propagation
+            calc_grid();
+        }
+
+        // Compute height of each vertex
+        adjust_grid();
+
+        // Draw wave grid to OpenGL display
+        draw_scene(window);
+
+        glfwPollEvents();
     }
 
-    // Close OpenGL window and terminate GLFW
     glfwTerminate();
-
     exit(EXIT_SUCCESS);
 }
 

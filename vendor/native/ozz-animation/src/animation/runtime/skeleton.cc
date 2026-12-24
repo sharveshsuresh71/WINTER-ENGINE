@@ -25,139 +25,67 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/skeleton.h"
+#include "ozz/animation/runtime/skeleton_utils.h"
+
+#include <assert.h>
 
 #include <cstring>
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/log.h"
-#include "ozz/base/maths/math_ex.h"
-#include "ozz/base/maths/soa_math_archive.h"
+#include "ozz/animation/runtime/local_to_model_job.h"
 #include "ozz/base/maths/soa_transform.h"
-#include "ozz/base/memory/allocator.h"
 
 namespace ozz {
 namespace animation {
 
-Skeleton::Skeleton(Skeleton&& _other) { *this = std::move(_other); }
-
-Skeleton& Skeleton::operator=(Skeleton&& _other) {
-  std::swap(allocation_, _other.allocation_);
-  std::swap(joint_rest_poses_, _other.joint_rest_poses_);
-  std::swap(joint_parents_, _other.joint_parents_);
-  std::swap(joint_names_, _other.joint_names_);
-
-  return *this;
+int FindJoint(const Skeleton& _skeleton, const char* _name) {
+  const auto& names = _skeleton.joint_names();
+  for (size_t i = 0; i < names.size(); ++i) {
+    if (std::strcmp(names[i], _name) == 0) {
+      return static_cast<int>(i);
+    }
+  }
+  return -1;
 }
 
-Skeleton::~Skeleton() { Deallocate(); }
+// Unpacks skeleton rest pose stored in soa format by the skeleton.
+ozz::math::Transform GetJointRestPoseLocalSpace(const Skeleton& _skeleton,
+                                                int _joint) {
+  assert(_joint >= 0 && _joint < _skeleton.num_joints() &&
+         "Joint index out of range.");
 
-char* Skeleton::Allocate(size_t _chars_size, size_t _num_joints) {
-  // Distributes buffer memory while ensuring proper alignment (serves larger
-  // alignment values first).
-  static_assert(alignof(math::SoaTransform) >= alignof(char*) &&
-                    alignof(char*) >= alignof(int16_t) &&
-                    alignof(int16_t) >= alignof(char),
-                "Must serve larger alignment values first)");
+  const ozz::math::SoaTransform& soa_transform =
+      _skeleton.joint_rest_poses()[_joint / 4];
 
-  assert(allocation_ == nullptr && "Already allocated");
+  // Transpose SoA data to AoS.
+  ozz::math::SimdFloat4 translations[4];
+  ozz::math::Transpose3x4(&soa_transform.translation.x, translations);
+  ozz::math::SimdFloat4 rotations[4];
+  ozz::math::Transpose4x4(&soa_transform.rotation.x, rotations);
+  ozz::math::SimdFloat4 scales[4];
+  ozz::math::Transpose3x4(&soa_transform.scale.x, scales);
 
-  // Early out if no joint.
-  if (_num_joints == 0) {
-    return nullptr;
-  }
+  // Stores to the Transform object.
+  math::Transform rest_pose;
+  const int offset = _joint % 4;
+  ozz::math::Store3PtrU(translations[offset], &rest_pose.translation.x);
+  ozz::math::StorePtrU(rotations[offset], &rest_pose.rotation.x);
+  ozz::math::Store3PtrU(scales[offset], &rest_pose.scale.x);
 
-  // Rest poses have SoA format
-  const size_t num_soa_joints = (_num_joints + 3) / 4;
-  const size_t joint_rest_poses_size =
-      num_soa_joints * sizeof(math::SoaTransform);
-  const size_t names_size = _num_joints * sizeof(char*);
-  const size_t joint_parents_size = _num_joints * sizeof(int16_t);
-  const size_t buffer_size =
-      names_size + _chars_size + joint_parents_size + joint_rest_poses_size;
-
-  // Allocates whole buffer.
-  auto* allocator = memory::default_allocator();
-  allocation_ = allocator->Allocate(buffer_size, alignof(math::SoaTransform));
-  span<byte> buffer = {static_cast<byte*>(allocation_), buffer_size};
-
-  // Serves larger alignment values first.
-  // Rest pose first, biggest alignment.
-  joint_rest_poses_ = fill_span<math::SoaTransform>(buffer, num_soa_joints);
-
-  // Then names array, second biggest alignment.
-  joint_names_ = fill_span<char*>(buffer, _num_joints);
-
-  // Parents, third biggest alignment.
-  joint_parents_ = fill_span<int16_t>(buffer, _num_joints);
-
-  // Remaining buffer will be used to store joint names.
-  assert(buffer.size_bytes() == _chars_size &&
-         "Whole buffer should be consumed");
-  return reinterpret_cast<char*>(buffer.data());
+  return rest_pose;
 }
 
-void Skeleton::Deallocate() {
-  memory::default_allocator()->Deallocate(allocation_);
-  allocation_ = nullptr;
-}
+ozz::vector<ozz::math::Float4x4> GetRestPoseModelSpace(
+    const Skeleton& _skeleton) {
+  ozz::vector<ozz::math::Float4x4> models(_skeleton.num_joints());
+  ozz::animation::LocalToModelJob ltm_job;
+  ltm_job.skeleton = &_skeleton;
+  ltm_job.input = _skeleton.joint_rest_poses();
+  ltm_job.output = make_span(models);
 
-void Skeleton::Save(ozz::io::OArchive& _archive) const {
-  const int32_t num_joints = this->num_joints();
+  [[maybe_unused]] bool valid = ltm_job.Run();
+  assert(valid && "LocalToModelJob with rest pose should be valid.");
 
-  // Early out if skeleton's empty.
-  _archive << num_joints;
-  if (!num_joints) {
-    return;
-  }
-
-  // Stores names. They are all concatenated in the same buffer, starting at
-  // joint_names_[0].
-  size_t chars_count = 0;
-  for (int i = 0; i < num_joints; ++i) {
-    chars_count += (std::strlen(joint_names_[i]) + 1) * sizeof(char);
-  }
-  _archive << static_cast<int32_t>(chars_count);
-  _archive << ozz::io::MakeArray(joint_names_[0], chars_count);
-  _archive << ozz::io::MakeArray(joint_parents_);
-  _archive << ozz::io::MakeArray(joint_rest_poses_);
-}
-
-void Skeleton::Load(ozz::io::IArchive& _archive, uint32_t _version) {
-  // Deallocate skeleton in case it was already used before.
-  Deallocate();
-
-  if (_version != 2) {
-    log::Err() << "Unsupported Skeleton version " << _version << "."
-               << std::endl;
-    return;
-  }
-
-  int32_t num_joints;
-  _archive >> num_joints;
-
-  // Early out if skeleton's empty.
-  if (!num_joints) {
-    return;
-  }
-
-  // Read names.
-  int32_t chars_count;
-  _archive >> chars_count;
-
-  // Allocates all skeleton data members.
-  char* cursor = Allocate(chars_count, num_joints);
-
-  // Reads name's buffer, they are all contiguous in the same buffer.
-  _archive >> ozz::io::MakeArray(cursor, chars_count);
-
-  // Fixes up array of pointers.
-  for (int i = 0; i < num_joints;
-       joint_names_[i] = cursor, cursor += std::strlen(cursor) + 1, ++i) {
-  }
-
-  _archive >> ozz::io::MakeArray(joint_parents_);
-  _archive >> ozz::io::MakeArray(joint_rest_poses_);
+  return models;
 }
 }  // namespace animation
 }  // namespace ozz

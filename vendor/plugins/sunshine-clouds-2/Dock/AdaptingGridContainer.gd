@@ -1,17 +1,14 @@
-@tool
-extends GridContainer
+[gd_scene load_steps=3 format=3 uid="uid://bqphpk7wftndj"]
 
-@export var TargetColumnCount : int = 1
-@export var MinimumColumnSize : float = 100.0
+[ext_resource type="Material" uid="uid://b3fgicfsq7yvh" path="res://addons/SunshineClouds2/Dock/Materials/DrawBrushToolsMaterial.tres" id="1_t2125"]
 
-func _enter_tree() -> void:
-	if (!self.resized.is_connected(OnSizeChange.bind())):
-		self.resized.connect(OnSizeChange.bind())
+[sub_resource type="PlaneMesh" id="PlaneMesh_gqrd6"]
 
-func OnSizeChange():
-	if (TargetColumnCount <= 0):
-		TargetColumnCount = 0
-	
-	var width = size.x
-	var newColumnCount : int = clamp(floor(width / MinimumColumnSize), 1, TargetColumnCount)
-	columns = newColumnCount
+[node name="DrawBrush" type="MeshInstance3D"]
+mesh = SubResource("PlaneMesh_gqrd6")
+surface_material_override/0 = ExtResource("1_t2125")
+
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+material_override = ExtResource("1_t2125")
+mesh = SubResource("PlaneMesh_gqrd6")

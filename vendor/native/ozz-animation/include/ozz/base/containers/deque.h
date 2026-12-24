@@ -25,17 +25,24 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
-#define OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
+#ifndef OZZ_OZZ_BASE_CONTAINERS_SET_H_
+#define OZZ_OZZ_BASE_CONTAINERS_SET_H_
 
-#include <deque>
+#include <set>
 
 #include "ozz/base/containers/std_allocator.h"
 
 namespace ozz {
-// Redirects std::deque to ozz::deque in order to replace std default allocator
-// by ozz::StdAllocator.
-template <class _Ty, class _Allocator = ozz::StdAllocator<_Ty>>
-using deque = std::deque<_Ty, _Allocator>;
+// Redirects std::set to ozz::set in order to replace std default allocator by
+// ozz::StdAllocator.
+template <class _Key, class _Pred = std::less<_Key>,
+          class _Allocator = ozz::StdAllocator<_Key>>
+using set = std::set<_Key, _Pred, _Allocator>;
+
+// Redirects std::multiset to ozz::multiset in order to replace std default
+// allocator by ozz::StdAllocator.
+template <class _Key, class _Pred = std::less<_Key>,
+          class _Allocator = ozz::StdAllocator<_Key>>
+using multiset = std::multiset<_Key, _Pred, _Allocator>;
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
+#endif  // OZZ_OZZ_BASE_CONTAINERS_SET_H_

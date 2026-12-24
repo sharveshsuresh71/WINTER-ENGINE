@@ -1,5 +1,5 @@
 //========================================================================
-// Window re-opener (open/close stress test)
+// Multisample anti-aliasing test
 // Copyright (c) Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
@@ -23,13 +23,9 @@
 //
 //========================================================================
 //
-// This test came about as the result of bug #1262773
-//
-// It closes and re-opens the GLFW window every five seconds, alternating
-// between windowed and full screen mode
-//
-// It also times and logs opening and closing actions and attempts to separate
-// user initiated window closing from its own
+// This test renders two high contrast, slowly rotating quads, one aliased
+// and one (hopefully) anti-aliased, thus allowing for visual verification
+// of whether MSAA is indeed enabled
 //
 //========================================================================
 
@@ -38,11 +34,25 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
-#include <time.h>
+#if defined(_MSC_VER)
+ // Make MS math.h define M_PI
+ #define _USE_MATH_DEFINES
+#endif
+
+#include "linmath.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "linmath.h"
+#include "getopt.h"
+
+static const vec2 vertices[4] =
+{
+    { -0.6f, -0.6f },
+    {  0.6f, -0.6f },
+    {  0.6f,  0.6f },
+    { -0.6f,  0.6f }
+};
 
 static const char* vertex_shader_text =
 "#version 110\n"
@@ -60,22 +70,9 @@ static const char* fragment_shader_text =
 "    gl_FragColor = vec4(1.0);\n"
 "}\n";
 
-static const vec2 vertices[4] =
-{
-    { -0.5f, -0.5f },
-    {  0.5f, -0.5f },
-    {  0.5f,  0.5f },
-    { -0.5f,  0.5f }
-};
-
 static void error_callback(int error, const char* description)
 {
     fprintf(stderr, "Error: %s\n", description);
-}
-
-static void window_close_callback(GLFWwindow* window)
-{
-    printf("Close callback triggered\n");
 }
 
 static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
@@ -85,157 +82,140 @@ static void key_callback(GLFWwindow* window, int key, int scancode, int action, 
 
     switch (key)
     {
-        case GLFW_KEY_Q:
+        case GLFW_KEY_SPACE:
+            glfwSetTime(0.0);
+            break;
         case GLFW_KEY_ESCAPE:
             glfwSetWindowShouldClose(window, GLFW_TRUE);
             break;
     }
 }
 
-static void close_window(GLFWwindow* window)
+static void usage(void)
 {
-    double base = glfwGetTime();
-    glfwDestroyWindow(window);
-    printf("Closing window took %0.3f seconds\n", glfwGetTime() - base);
+    printf("Usage: msaa [-h] [-s SAMPLES]\n");
 }
 
 int main(int argc, char** argv)
 {
-    int count = 0;
-    double base;
+    int ch, samples = 4;
     GLFWwindow* window;
+    GLuint vertex_buffer, vertex_shader, fragment_shader, program;
+    GLint mvp_location, vpos_location;
 
-    srand((unsigned int) time(NULL));
+    while ((ch = getopt(argc, argv, "hs:")) != -1)
+    {
+        switch (ch)
+        {
+            case 'h':
+                usage();
+                exit(EXIT_SUCCESS);
+            case 's':
+                samples = atoi(optarg);
+                break;
+            default:
+                usage();
+                exit(EXIT_FAILURE);
+        }
+    }
 
     glfwSetErrorCallback(error_callback);
 
     if (!glfwInit())
         exit(EXIT_FAILURE);
 
+    if (samples)
+        printf("Requesting MSAA with %i samples\n", samples);
+    else
+        printf("Requesting that MSAA not be available\n");
+
+    glfwWindowHint(GLFW_SAMPLES, samples);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
 
-    for (;;)
+    window = glfwCreateWindow(800, 400, "Aliasing Detector", NULL, NULL);
+    if (!window)
     {
-        int width, height;
-        GLFWmonitor* monitor = NULL;
-        GLuint vertex_shader, fragment_shader, program, vertex_buffer;
-        GLint mvp_location, vpos_location;
-
-        if (count & 1)
-        {
-            int monitorCount;
-            GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
-            monitor = monitors[rand() % monitorCount];
-        }
-
-        if (monitor)
-        {
-            const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-            width = mode->width;
-            height = mode->height;
-        }
-        else
-        {
-            width = 640;
-            height = 480;
-        }
-
-        base = glfwGetTime();
-
-        window = glfwCreateWindow(width, height, "Window Re-opener", monitor, NULL);
-        if (!window)
-        {
-            glfwTerminate();
-            exit(EXIT_FAILURE);
-        }
-
-        if (monitor)
-        {
-            printf("Opening full screen window on monitor %s took %0.3f seconds\n",
-                   glfwGetMonitorName(monitor),
-                   glfwGetTime() - base);
-        }
-        else
-        {
-            printf("Opening regular window took %0.3f seconds\n",
-                   glfwGetTime() - base);
-        }
-
-        glfwSetWindowCloseCallback(window, window_close_callback);
-        glfwSetKeyCallback(window, key_callback);
-
-        glfwMakeContextCurrent(window);
-        gladLoadGL(glfwGetProcAddress);
-        glfwSwapInterval(1);
-
-        vertex_shader = glCreateShader(GL_VERTEX_SHADER);
-        glShaderSource(vertex_shader, 1, &vertex_shader_text, NULL);
-        glCompileShader(vertex_shader);
-
-        fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
-        glShaderSource(fragment_shader, 1, &fragment_shader_text, NULL);
-        glCompileShader(fragment_shader);
-
-        program = glCreateProgram();
-        glAttachShader(program, vertex_shader);
-        glAttachShader(program, fragment_shader);
-        glLinkProgram(program);
-
-        mvp_location = glGetUniformLocation(program, "MVP");
-        vpos_location = glGetAttribLocation(program, "vPos");
-
-        glGenBuffers(1, &vertex_buffer);
-        glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
-        glEnableVertexAttribArray(vpos_location);
-        glVertexAttribPointer(vpos_location, 2, GL_FLOAT, GL_FALSE,
-                              sizeof(vertices[0]), (void*) 0);
-
-        glfwSetTime(0.0);
-
-        while (glfwGetTime() < 5.0)
-        {
-            float ratio;
-            int width, height;
-            mat4x4 m, p, mvp;
-
-            glfwGetFramebufferSize(window, &width, &height);
-            ratio = width / (float) height;
-
-            glViewport(0, 0, width, height);
-            glClear(GL_COLOR_BUFFER_BIT);
-
-            mat4x4_ortho(p, -ratio, ratio, -1.f, 1.f, 0.f, 1.f);
-
-            mat4x4_identity(m);
-            mat4x4_rotate_Z(m, m, (float) glfwGetTime());
-            mat4x4_mul(mvp, p, m);
-
-            glUseProgram(program);
-            glUniformMatrix4fv(mvp_location, 1, GL_FALSE, (const GLfloat*) mvp);
-            glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-
-            glfwSwapBuffers(window);
-            glfwPollEvents();
-
-            if (glfwWindowShouldClose(window))
-            {
-                close_window(window);
-                printf("User closed window\n");
-
-                glfwTerminate();
-                exit(EXIT_SUCCESS);
-            }
-        }
-
-        printf("Closing window\n");
-        close_window(window);
-
-        count++;
+        glfwTerminate();
+        exit(EXIT_FAILURE);
     }
 
+    glfwSetKeyCallback(window, key_callback);
+
+    glfwMakeContextCurrent(window);
+    gladLoadGL(glfwGetProcAddress);
+    glfwSwapInterval(1);
+
+    glGetIntegerv(GL_SAMPLES, &samples);
+    if (samples)
+        printf("Context reports MSAA is available with %i samples\n", samples);
+    else
+        printf("Context reports MSAA is unavailable\n");
+
+    glGenBuffers(1, &vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+
+    vertex_shader = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(vertex_shader, 1, &vertex_shader_text, NULL);
+    glCompileShader(vertex_shader);
+
+    fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(fragment_shader, 1, &fragment_shader_text, NULL);
+    glCompileShader(fragment_shader);
+
+    program = glCreateProgram();
+    glAttachShader(program, vertex_shader);
+    glAttachShader(program, fragment_shader);
+    glLinkProgram(program);
+
+    mvp_location = glGetUniformLocation(program, "MVP");
+    vpos_location = glGetAttribLocation(program, "vPos");
+
+    glEnableVertexAttribArray(vpos_location);
+    glVertexAttribPointer(vpos_location, 2, GL_FLOAT, GL_FALSE,
+                          sizeof(vertices[0]), (void*) 0);
+
+    while (!glfwWindowShouldClose(window))
+    {
+        float ratio;
+        int width, height;
+        mat4x4 m, p, mvp;
+        const double angle = glfwGetTime() * M_PI / 180.0;
+
+        glfwGetFramebufferSize(window, &width, &height);
+        ratio = width / (float) height;
+
+        glViewport(0, 0, width, height);
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        glUseProgram(program);
+
+        mat4x4_ortho(p, -ratio, ratio, -1.f, 1.f, 0.f, 1.f);
+
+        mat4x4_translate(m, -1.f, 0.f, 0.f);
+        mat4x4_rotate_Z(m, m, (float) angle);
+        mat4x4_mul(mvp, p, m);
+
+        glUniformMatrix4fv(mvp_location, 1, GL_FALSE, (const GLfloat*) mvp);
+        glDisable(GL_MULTISAMPLE);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+        mat4x4_translate(m, 1.f, 0.f, 0.f);
+        mat4x4_rotate_Z(m, m, (float) angle);
+        mat4x4_mul(mvp, p, m);
+
+        glUniformMatrix4fv(mvp_location, 1, GL_FALSE, (const GLfloat*) mvp);
+        glEnable(GL_MULTISAMPLE);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+
+        glfwSwapBuffers(window);
+        glfwPollEvents();
+    }
+
+    glfwDestroyWindow(window);
+
     glfwTerminate();
+    exit(EXIT_SUCCESS);
 }
 

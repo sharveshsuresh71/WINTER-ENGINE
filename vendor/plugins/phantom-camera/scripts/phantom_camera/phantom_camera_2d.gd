@@ -1,27 +1,27 @@
 @tool
-@icon("res://addons/phantom_camera/icons/phantom_camera_2d.svg")
-class_name PhantomCamera2D
-extends Node2D
+@icon("res://addons/phantom_camera/icons/phantom_camera_3d.svg")
+class_name PhantomCamera3D
+extends Node3D
 
-## Controls a scene's [Camera2D] and applies logic to it.
+## Controls a scene's [Camera3D] and applies logic to it.
 ##
-## The scene's [param Camera2D] will follow the position of the
-## [param PhantomCamera2D] with the highest priority.
+## The scene's [Camera3D] will follow the position of the
+## [param PhantomCamera3D] with the highest priority.
 ## Each instance can have different positional and rotational logic applied
 ## to them.
 
 #region Constants
 
-const _constants := preload("res://addons/phantom_camera/scripts/phantom_camera/phantom_camera_constants.gd")
+const _constants = preload("res://addons/phantom_camera/scripts/phantom_camera/phantom_camera_constants.gd")
 
 #endregion
 
 #region Signals
 
-## Emitted when the [param PhantomCamera2D] becomes active.
+## Emitted when the [param PhantomCamera3D] becomes active.
 signal became_active
 
-## Emitted when the [param PhantomCamera2D] becomes inactive.
+## Emitted when the [param PhantomCamera3D] becomes inactive.
 signal became_inactive
 
 ## Emitted when the follow_mode changes.
@@ -31,74 +31,99 @@ signal follow_mode_changed
 ## Emitted when [member follow_target] changes.
 signal follow_target_changed
 
+## Emitted when [member look_at_target] changes.
+signal look_at_target_changed
+
 ## Emitted when dead zones changes.[br]
-## [b]Note:[/b] Only applicable in [param Framed] [enum FollowMode].
+## [b]Note:[/b] Only applicable in [param Framed] [member FollowMode].
 signal dead_zone_changed
 
 ## Emitted when a target touches the edge of the dead zone in [param Framed] [enum FollowMode].
-signal dead_zone_reached(side: Vector2)
+signal dead_zone_reached
 
-## Emitted when the [param Camera2D] starts to tween to another [param PhantomCamera2D].
+## Emitted when the [param Camera3D] starts to tween to another
+## [param PhantomCamera3D].
 signal tween_started
 
-## Emitted when the [param Camera2D] is to tweening towards another [param PhantomCamera2D].
+## Emitted when the [param Camera3D] is to tweening towards another
+## [param PhantomCamera3D].
 signal is_tweening
 
-## Emitted when the tween is interrupted due to another [param PhantomCamera2D]
-## becoming active. The argument is the [param PhantomCamera2D] that interrupted
-## the tween.
-signal tween_interrupted(pcam_2d: PhantomCamera2D)
+## Emitted when the tween is interrupted due to another [param PhantomCamera3D]
+## becoming active. The argument is the [param PhantomCamera3D] that
+## interrupted the tween.
+signal tween_interrupted(pcam_3d: PhantomCamera3D)
 
-## Emitted when the [param Camera2D] completes its tween to the
-## [param PhantomCamera2D].
+## Emitted when the [param Camera3D] completes its tween to the
+## [param PhantomCamera3D].
 signal tween_completed
 
-## Emitted when Noise should be applied to the Camera2D.
-signal noise_emitted(noise_output: Transform2D)
+## Emitted when Noise should be applied to the [param Camera3D].
+signal noise_emitted(noise_output: Transform3D)
 
 signal physics_target_changed
+
+signal camera_3d_resource_property_changed(property: StringName, value: Variant)
+signal camera_3d_resource_changed
 
 signal viewfinder_at_runtime_changed
 signal interactive_dead_zone_changed
 
 #endregion
 
+
 #region Enums
 
-## Determines the positional logic for a given [param PhantomCamera2D]
+## Determines the positional logic for a given [param PhantomCamera3D]
 ## [br][br]
 ## The different modes have different functionalities and purposes, so choosing
-## the correct one depends on what each [param PhantomCamera2D] is meant to do.
+## the correct one depends on what each [param PhantomCamera3D] is meant to do.
 enum FollowMode {
-	NONE    = 0, ## Default - No follow logic is applied.
-	GLUED   = 1, ## Sticks to its target.
-	SIMPLE  = 2, ## Follows its target with an optional offset.
-	GROUP   = 3, ## Follows multiple targets with option to dynamically reframe itself.
-	PATH    = 4, ## Follows a target while being positionally confined to a [Path2D] node.
-	FRAMED  = 5, ## Applies a dead zone on the frame and only follows its target when it tries to leave it.
+	NONE 			= 0, ## Default - No follow logic is applied.
+	GLUED 			= 1, ## Sticks to its target.
+	SIMPLE 			= 2, ## Follows its target with an optional offset.
+	GROUP 			= 3, ## Follows multiple targets with option to dynamically reframe itself.
+	PATH 			= 4, ## Follows a target while being positionally confined to a [Path3D] node.
+	FRAMED 			= 5, ## Applies a dead zone on the frame and only follows its target when it tries to leave it.
+	THIRD_PERSON 	= 6, ## Applies a [ShapeCast3D] node to the target's position and allows for rotating around it with collision.
 }
 
-## Determines how often an inactive [param PhantomCamera2D] should update
+## Determines the rotational logic for a given [param PhantomCamera3D].[br][br]
+## The different modes has different functionalities and purposes, so
+## choosing the correct mode depends on what each [param PhantomCamera3D]
+## is meant to do.
+enum LookAtMode {
+	NONE 	= 0, ## Default - No Look At logic is applied.
+	MIMIC 	= 1, ## Copies its target's rotational value.
+	SIMPLE 	= 2, ## Looks at its target in a straight line.
+	GROUP	= 3, ## Looks at the centre of its targets.
+}
+
+## Determines how often an inactive [param PhantomCamera3D] should update
 ## its positional and rotational values. This is meant to reduce the amount
-## of calculations inactive [param PhantomCamera2D] are doing when idling to
-## improve performance.
+## of calculations inactive [param PhantomCamera3D] are doing when idling
+## to improve performance.
 enum InactiveUpdateMode {
-	ALWAYS, ## Always updates the [param PhantomCamera2D], even when it's inactive.
-	NEVER, ## Never updates the [param PhantomCamera2D] when it's inactive. Reduces the amount of computational resources when inactive.
+	ALWAYS, ## Always updates the [param PhantomCamera3D], even when it's inactive.
+	NEVER, 	## Never updates the [param PhantomCamera3D] when it's inactive. Reduces the amount of computational resources when inactive.
 #	EXPONENTIALLY,
 }
 
 enum FollowLockAxis {
-	NONE    = 0,
-	X       = 1,
-	Y       = 2,
-	XY      = 3,
+	NONE	= 0,
+	X 		= 1,
+	Y 		= 2,
+	Z 		= 3,
+	XY		= 4,
+	XZ		= 5,
+	YZ		= 6,
+	XYZ		= 7,
 }
 
 enum FollowTargetPhysicsClass {
-	CHARACTERBODY   = 0,
-	RIGIDBODY       = 1,
-	OTHER           = 2,
+	OTHER,
+	CHARACTERBODY,
+	RIGIDBODY,
 }
 
 enum InteractiveDeadZone {
@@ -110,136 +135,179 @@ enum InteractiveDeadZone {
 
 #endregion
 
+
 #region Exported Properties
 
-## To quickly preview a [param PhantomCamera2D] without adjusting its
-## [member priority], this property allows the selected PCam to ignore the
-## Priority system altogether and forcefully become the active one. It's
-## partly designed to work within the Viewfinder, and will be disabled when
-## running a build export of the game.
+## To quickly preview a [param PhantomCamera3D] without adjusting its
+## [member Priority], this property allows the selected [param PhantomCamera3D]
+## to ignore the Priority system altogether and forcefully become the active
+## one. It's partly designed to work within the [param viewfinder], and will be
+## disabled when running a build export of the game.
 @export var priority_override: bool = false:
 	set(value):
 		priority_override = value
-		if Engine.is_editor_hint():
+		if _is_editor:
 			if value:
 				if not Engine.has_singleton(_constants.PCAM_MANAGER_NODE_NAME): return
-				Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME).pcam_priority_override.emit(self, true)
+				Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME).pcam_priority_override.emit(self, priority_override)
 			else:
 				if not Engine.has_singleton(_constants.PCAM_MANAGER_NODE_NAME): return
-				Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME).pcam_priority_override.emit(self, false)
+				Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME).pcam_priority_override.emit(self, priority_override)
 	get:
 		return priority_override
 
 
-## It defines which [param PhantomCamera2D] a scene's [param Camera2D] should
-## be corresponding with and be attached to. This is decided by the PCam with
-## the highest [param Priority].
+## It defines which [param PhantomCamera3D] a scene's [param Camera3D] should
+## be corresponding with and be attached to. This is decided by the
+## [param PhantomCamera3D] with the highest [param priority].
 ## [br][br]
-## Changing [param Priority] will send an event to the scene's
+## Changing [param priority] will send an event to the scene's
 ## [PhantomCameraHost], which will then determine whether if the
-## [param Priority] value is greater than or equal to the currently
-## highest [param PhantomCamera2D]'s in the scene. The [param PhantomCamera2D]
-## with the highest value will then reattach the [param Camera2D] accordingly.
+## [param priority] value is greater than or equal to the currently
+## highest [param PhantomCamera3D]'s in the scene. The
+## [param PhantomCamera3D] with the highest value will then reattach the
+## Camera accordingly.
 @export var priority: int = 0:
 	set = set_priority,
 	get = get_priority
 
 
-## Determines the positional logic for a given [param PhantomCamera2D].
+## Determines the positional logic for a given [param PhantomCamera3D].
 ## The different modes have different functionalities and purposes, so
-## choosing the correct one depends on what each [param PhantomCamera2D]
+## choosing the correct one depends on what each [param PhantomCamera3D]
 ## is meant to do.
 @export var follow_mode: FollowMode = FollowMode.NONE:
 	set(value):
 		follow_mode = value
-		follow_mode_changed.emit()
 
 		if follow_mode == FollowMode.NONE:
 			_should_follow = false
 			top_level = false
+			_draw_follow_gizmo_line = false
+			_check_draw_gizmo()
 			_is_parents_physics()
 			notify_property_list_changed()
 			return
 
 		match follow_mode:
-			FollowMode.GROUP:
-				_follow_targets_size_check()
 			FollowMode.PATH:
 				if is_instance_valid(follow_path):
 					_should_follow_checker()
 				else:
 					_should_follow = false
+			FollowMode.GROUP:
+				_follow_targets_size_check()
 			_:
 				_should_follow_checker()
+
+		## Disables Follow Gizmo Line for Follow Glued
+		if follow_mode == FollowMode.GLUED:
+			_draw_follow_gizmo_line = false
+			_check_draw_gizmo()
+		else:
+			if draw_follow_line: _draw_follow_gizmo_line = true
+			_check_draw_gizmo()
 
 		if follow_mode == FollowMode.FRAMED:
 			if _follow_framed_initial_set and follow_target:
 				_follow_framed_initial_set = false
 				dead_zone_changed.connect(_on_dead_zone_changed)
 		else:
-			if dead_zone_changed.is_connected(_on_dead_zone_changed):
+			if  dead_zone_changed.is_connected(_on_dead_zone_changed):
 				dead_zone_changed.disconnect(_on_dead_zone_changed)
 
-		top_level = true
-		_reset_lookahead()
+		_is_third_person_follow = true if follow_mode == FollowMode.THIRD_PERSON else false
 
 		notify_property_list_changed()
+
+		var show_mixed_mode_tips := ProjectSettings.get_setting(_constants.SETTING_MIXED_MODE_TIPS)
+
+		## NOTE - Warning that Look At + Follow Mode hasn't been fully tested together yet
+		if look_at_mode != LookAtMode.NONE and show_mixed_mode_tips:
+			print_rich("[color=#EAA15E]Warning: Using both Look At and Follow Mode on the same PCam3D has not been fully tested yet, proceed with caution![/color]")
+			print_rich("This tip can be disabled from within [code]Project Settings / Phantom Camera / Tips / Show Mixed Mode Tips[/code]")
+
+		follow_mode_changed.emit()
 	get:
 		return follow_mode
 
 ## Determines which target should be followed.
-## The [param Camera2D] will follow the position of the Follow Target
-## based on the [member follow_mode] type and its parameters.
-@export var follow_target: Node2D = null:
+## The [param Camera3D] will follow the position of the Follow Target based on
+## the [member follow_mode] type and its parameters.
+@export var follow_target: Node3D = null:
 	set = set_follow_target,
 	get = get_follow_target
 
-## Defines the targets that the [param PhantomCamera2D] should be following.
-@export var follow_targets: Array[Node2D] = []:
+## Defines the targets that the [param PhantomCamera3D] should be following.
+@export var follow_targets: Array[Node3D] = []:
 	set = set_follow_targets,
 	get = get_follow_targets
 
-## Determines the [Path2D] the [param PhantomCamera2D]
+## Determines the [Path3D] node the [param PhantomCamera3D]
 ## should be bound to.
-## The [param PhantomCamera2D] will follow the position of the
+## The [param PhantomCamera3D] will follow the position of the
 ## [member follow_target] while sticking to the closest point on this path.
-@export var follow_path: Path2D = null:
+@export var follow_path: Path3D = null:
 	set = set_follow_path,
 	get = get_follow_path
 
 
-## Applies a zoom level to the [param PhantomCamera2D], which effectively
-## overrides the [param zoom] property of the [param Camera2D] node.
-@export_custom(PROPERTY_HINT_LINK, "") var zoom: Vector2 = Vector2.ONE:
-	set = set_zoom,
-	get = get_zoom
-
-
-## If enabled, will snap the [param Camera2D] to whole pixels as it moves.
-## [br][br]
-## This should be particularly useful in pixel art projects,
-## where assets should always be aligned to the monitor's pixels to avoid
-## unintended stretching.
-@export var snap_to_pixel: bool = false:
-	set = set_snap_to_pixel,
-	get = get_snap_to_pixel
-
-
-## Enables a preview of what the [PhantomCamera2D] will see in the
-## scene. It works identically to how a [param Camera2D] shows which area
-## will be visible during runtime. Likewise, this too will be affected by the
-## [member zoom] property and the [param viewport_width] and
-## [param Viewport Height] defined in the [param Project Settings].
-@export var frame_preview: bool = true:
+## Determines the rotational logic for a given [param PhantomCamera3D].
+## The different modes has different functionalities and purposes,
+## so choosing the correct mode depends on what each
+## [param PhantomCamera3D] is meant to do.
+@export var look_at_mode: LookAtMode = LookAtMode.NONE:
 	set(value):
-		frame_preview = value
-		queue_redraw()
+		look_at_mode = value
+		_lookahead_look_at_reset = true
+
+		if look_at_mode == LookAtMode.NONE:
+			_should_look_at = false
+			_draw_look_at_gizmo_line = false
+			_check_draw_gizmo()
+			notify_property_list_changed()
+			return
+
+		if look_at_mode == LookAtMode.MIMIC:
+			_draw_look_at_gizmo_line = false
+			_check_draw_gizmo()
+		else:
+			if draw_look_at_line: _draw_look_at_gizmo_line = true
+			_check_draw_gizmo()
+
+		if not look_at_mode == LookAtMode.GROUP:
+			if look_at_target is Node3D:
+				_should_look_at = true
+		else: # If Look At Group
+			_look_at_targets_size_check()
+
+		notify_property_list_changed()
+
+		var show_mixed_mode_tips := ProjectSettings.get_setting(_constants.SETTING_MIXED_MODE_TIPS)
+
+		## NOTE - Warning that Look At + Follow Mode hasn't been fully tested together yet
+		if follow_mode != FollowMode.NONE and show_mixed_mode_tips:
+			print_rich("[color=#EAA15E]Warning: Using both Look At and Follow Mode on the same PCam3D has not been fully tested yet, proceed with caution![/color]")
+			print_rich("This tip can be disabled from within [code]Project Settings / Phantom Camera / Tips / Show Mixed Mode Tips[/code]")
 	get:
-		return frame_preview
+		return look_at_mode
+
+## Determines which target should be looked at.
+## The [param PhantomCamera3D] will update its rotational value as the
+## target changes its position.
+@export var look_at_target: Node3D = null:
+	set = set_look_at_target,
+	get = get_look_at_target
+
+## Defines the targets that the camera should looking at.
+## It will be looking at the centre of all the assigned targets.
+@export var look_at_targets: Array[Node3D] = []:
+	set = set_look_at_targets,
+	get = get_look_at_targets
 
 
-## Defines how the [param PhantomCamera2D] transition between one another.
-## Changing the tween values for a given [param PhantomCamera2D]
+## Defines how [param ]PhantomCamera3Ds] transition between one another.
+## Changing the tween values for a given [param PhantomCamera3D]
 ## determines how transitioning to that instance will look like.
 ## This is a resource type that can be either used for one
 ## [param PhantomCamera] or reused across multiple - both 2D and 3D.
@@ -249,9 +317,9 @@ enum InteractiveDeadZone {
 	set = set_tween_resource,
 	get = get_tween_resource
 
-## If enabled, the moment a [param PhantomCamera2D] is instantiated into
+## If enabled, the moment a [param PhantomCamera3D] is instantiated into
 ## a scene, and has the highest priority, it will perform its tween transition.
-## This is most obvious if a [param PhantomCamera2D] has a long duration and
+## This is most obvious if a [param PhantomCamera3D] has a long duration and
 ## is attached to a playable character that can be moved the moment a scene
 ## is loaded. Disabling the [param tween_on_load] property will
 ## disable this behaviour and skip the tweening entirely when instantiated.
@@ -260,27 +328,54 @@ enum InteractiveDeadZone {
 	get = get_tween_on_load
 
 
-## Determines how often an inactive [param PhantomCamera2D] should update
+## Determines how often an inactive [param PhantomCamera3D] should update
 ## its positional and rotational values. This is meant to reduce the amount
-## of calculations inactive [param PhantomCamera2Ds] are doing when idling
+## of calculations inactive [param PhantomCamera3Ds] are doing when idling
 ## to improve performance.
-@export var inactive_update_mode: InactiveUpdateMode = InactiveUpdateMode.ALWAYS
+@export var inactive_update_mode: InactiveUpdateMode = InactiveUpdateMode.ALWAYS:
+	set = set_inactive_update_mode,
+	get = get_inactive_update_mode
 
 
-## Determines which layers this [param PhantomCamera2D] should be able to communicate with [PhantomCameraHost] nodes.[br]
+## Determines which layers this [param PhantomCamera3D] should be able to communicate with [PhantomCameraHost] nodes.[br]
 ## A corresponding layer needs to be set on the [PhantomCameraHost] node.
-@export_flags_2d_render var host_layers: int = 1:
+@export_flags_3d_render var host_layers: int = 1:
 	set = set_host_layers,
 	get = get_host_layers
 
 
+## A resource type that allows for overriding the [param Camera3D] node's
+## properties.
+@export var camera_3d_resource: Camera3DResource = Camera3DResource.new():
+	set = set_camera_3d_resource,
+	get = get_camera_3d_resource
+
+
+## Overrides the [member Camera3D.attributes] resource property.
+@export var attributes: CameraAttributes = null:
+	set = set_attributes,
+	get = get_attributes
+
+
+## Overrides the [member Camera3D.environment] resource property.
+@export var environment: Environment = null:
+	set = set_environment,
+	get = get_environment
+
+
+## Overrides the [member Camera3D.compositor] resource property.
+@export var compositor: Compositor = null:
+	set = set_compositor,
+	get = get_compositor
+
+
 @export_group("Follow Parameters")
 ## Offsets the [member follow_target] position.
-@export var follow_offset: Vector2 = Vector2.ZERO:
+@export var follow_offset: Vector3 = Vector3.ZERO:
 	set = set_follow_offset,
 	get = get_follow_offset
 
-## Applies a damping effect on the [param Camera2D]'s movement.
+## Applies a damping effect on the camera's movement.
 ## Leading to heavier / slower camera movement as the targeted node moves around.
 ## This is useful to avoid sharp and rapid camera movement.
 @export var follow_damping: bool = false:
@@ -292,223 +387,290 @@ enum InteractiveDeadZone {
 ## [b]Lower value[/b] = faster / sharper camera movement.[br]
 ## [b]Higher value[/b] = slower / heavier camera movement.
 @export_custom(PROPERTY_HINT_LINK, "")
-var follow_damping_value: Vector2 = Vector2(0.1, 0.1):
+var follow_damping_value: Vector3 = Vector3(0.1, 0.1, 0.1):
 	set = set_follow_damping_value,
 	get = get_follow_damping_value
+
 
 ## Prevents the [param PhantomCamera2D] from moving in a designated axis.
 ## This can be enabled or disabled at runtime or from the editor directly.
 @export var follow_axis_lock: FollowLockAxis = FollowLockAxis.NONE:
-	set = set_lock_axis,
-	get = get_lock_axis
+	set = set_follow_axis_lock,
+	get = get_follow_axis_lock
 var _follow_axis_is_locked: bool = false
-var _follow_axis_lock_value: Vector2 = Vector2.ZERO
+var _follow_axis_lock_value: Vector3 = Vector3.ZERO
 
-## Makes the [param PhantomCamera2D] copy the rotation of its [member follow_target][br]
-## This behavior is only available when [member follow_mode] is set and only has one [member follow_target].[br][br]
-## [b]Important:[/b] Be sure to disable [member Camera2D.ignore_rotation] on the [Camera2D] node to enable this feature.
-@export var rotate_with_target: bool = false:
-	set = set_rotate_with_target,
-	get = get_rotate_with_target
-var _should_rotate_with_target: bool = false
 
-## Offsets the rotation when [member rotate_with_target] is enabled.
-@export_range(-360.0, 360.0, 0.001, "radians_as_degrees") var rotation_offset: float = 0.0:
-	set = set_rotation_offset,
-	get = get_rotation_offset
+## Sets a distance offset from the centre of the target's position.
+## The distance is applied to the [param PhantomCamera3D]'s local z axis.
+@export var follow_distance: float = 1.0:
+	set = set_follow_distance,
+	get = get_follow_distance
 
-## Enables rotational damping when [member rotate_with_target] is enabled.
-@export var rotation_damping: bool = false:
-	set = set_rotation_damping,
-	get = get_rotation_damping
+## Enables the [param PhantomCamera3D] to automatically distance
+## itself as the [param follow targets] move further apart.[br]
+## It looks at the longest axis between the different targets and interpolates
+## the distance length between the [member auto_follow_distance_min] and
+## [member follow_group_distance] properties.[br][br]
+## Note: Enabling this property hides and disables the [member follow_distance]
+## property as this effectively overrides that property.
+@export var auto_follow_distance: bool = false:
+	set = set_auto_follow_distance,
+	get = get_auto_follow_distance
 
-## Defines the damping amount for the [member rotate_with_target].
-@export_range(0.0, 1.0) var rotation_damping_value: float = 0.1:
-	set = set_rotation_damping_value,
-	get = get_rotation_damping_value
+## Sets the minimum distance between the Camera and centre of [AABB].
+## [br][br]
+## Note: This distance will only ever be reached when all the targets are in
+## the exact same [param Vector3] coordinate, which will very unlikely
+## happen, so adjust the value here accordingly.
+## [br][br]
+## If only one follow target is assigned to [member follow_targets], this value will be used as the `follow_distance`.
+@export var auto_follow_distance_min: float = 1.0:
+	set = set_auto_follow_distance_min,
+	get = get_auto_follow_distance_min
+
+## Sets the maximum distance between the Camera and centre of [AABB].
+@export var auto_follow_distance_max: float = 5.0:
+	set = set_auto_follow_distance_max,
+	get = get_auto_follow_distance_max
+
+## Determines how fast the [member auto_follow_distance] moves between the
+## maximum and minimum distance. The higher the value, the sooner the
+## maximum distance is reached.[br][br]
+## This value should be based on the sizes of the [member auto_follow_distance_min]
+## and [member auto_follow_distance_max].[br]
+## E.g. if the value between the [member auto_follow_distance_min] and
+## [member auto_follow_distance_max] is small, consider keeping the number low
+## and vice versa.
+@export var auto_follow_distance_divisor: float = 10.0:
+	set = set_auto_follow_distance_divisor,
+	get = get_auto_follow_distance_divisor
+
 
 ## Enables velocity-based lookahead. As the [param follow target] moves the camera will move further ahead
-## based on its velocity. The faster the [param follow target] moves, the further ahead the camera will move.
-@export var lookahead: bool = false:
-	set = set_lookahead,
-	get = get_lookahead
+## based on its velocity. The faster the [param follow target] moves, the further ahead the camera will look.
+@export var follow_lookahead: bool = false:
+	set = set_follow_lookahead,
+	get = get_follow_lookahead
 
 @export_subgroup("Lookahead")
 ## The amount of [param seconds] to look ahead of the [param follow target]'s position per axis based on
 ## the [param follow target]'s velocity.[br]
 ## Each axis has its own prediction time in [param seconds].[br][br]
-## A value of [param 0] can be set either to disable lookahead for the corresponding axis.
-@export_custom(PROPERTY_HINT_LINK, "suffix:s") var lookahead_time: Vector2 = Vector2(0.5, 0.5):
-	set = set_lookahead_time,
-	get = get_lookahead_time
+## A value of [param 0] can be set to disable lookahead for the corresponding axis.
+@export_custom(PROPERTY_HINT_LINK, "0, 1, 0.001, suffix:s") var follow_lookahead_time: Vector3 = Vector3(0.1, 0.1, 0.1):
+	set = set_follow_lookahead_time,
+	get = get_follow_lookahead_time
 
-## Determines the damping speed of how fast the camera should reach the [member lookahead_time]
+## Determines the damping speed of how fast the camera should reach the [member follow_lookahead_time]
 ## target once the [param follow target] has a positional velocity.[br]
 ## [b]Lower value[/b] = faster.[br]
 ## [b]Higher value[/b] = slower.
-@export_range(0.0, 1.0, 0.001, "or_greater") var lookahead_acceleration: float = 0.2:
-	set = set_lookahead_acceleration,
-	get = get_lookahead_acceleration
+@export_range(0.0, 1.0, 0.001, "or_greater") var follow_lookahead_acceleration: float = 0.1:
+	set = set_follow_lookahead_acceleration,
+	get = get_follow_lookahead_acceleration
 
 ## Determines the damping speed of how fast the camera should decelerate back to the
 ## [param follow target]'s position once it has no positional velocity.[br]
 ## [b]Lower value[/b] = faster.[br]
 ## [b]Higher value[/b] = slower.
-@export_range(0.0, 1.0, 0.001, "or_greater") var lookahead_deceleration: float = 0.2:
-	set = set_lookahead_deceleration,
-	get = get_lookahead_deceleration
+@export_range(0.0, 1.0, 0.001, "or_greater") var follow_lookahead_deceleration: float = 0.1:
+	set = set_follow_lookahead_deceleration,
+	get = get_follow_lookahead_deceleration
 
-## Enables a maximum velocity limit in [param pixels per second] for the [member follow_lookahead] effect.[br]
+## Enables a maximum velocity limit in [param meters per second] for the [member follow_lookahead] effect.[br]
 ## If [code]true[/code], the [param follow target's] velocity will be clamped to the [member follow_lookahead_max_value] before calculating lookahead.[br]
 ## In other words, no matter how fast the target's actual velocity is, the lookahead will only follow up to the speed defined here.
-@export var lookahead_max: bool = false:
-	set = set_lookahead_max,
-	get = get_lookahead_max
+@export var follow_lookahead_max: bool = false:
+	set = set_follow_lookahead_max,
+	get = get_follow_lookahead_max
 
-## The maximum [member lookahead] velocity in [param pixels per second].
-## The [param follow target]'s velocity will be clamped within these bounds on each axis before applying lookahead time.
-@export_custom(PROPERTY_HINT_LINK, "suffix:px/s") var lookahead_max_value: Vector2 = Vector2(200.0, 200.0):
-	set = set_lookahead_max_value,
-	get = get_lookahead_max_value
-
-
-@export_subgroup("Follow Group")
-## Enables the [param PhantomCamera2D] to dynamically zoom in and out based on
-## the targets' distances between each other.
-## Once enabled, the [param Camera2D] will stay as zoomed in as possible,
-## limited by the [member auto_zoom_max] and start zooming out as the targets
-## move further apart, limited by the [member auto_zoom_min].
-## Note: Enabling this property hides and disables the [member zoom] property
-## as this effectively overrides that value.
-@export var auto_zoom: bool = false:
-	set = set_auto_zoom,
-	get = get_auto_zoom
-
-## Sets the param minimum zoom amount, in other words how far away the
-## [param Camera2D] can be from scene.[br][br]
-## This only works when [member auto_zoom] is enabled.
-@export var auto_zoom_min: float = 1.0:
-	set = set_auto_zoom_min,
-	get = get_auto_zoom_min
-
-## Sets the maximum zoom amount, in other words how close the [param Camera2D]
-## can move towards the scene.[br][br]
-## This only works when [member auto_zoom] is enabled.
-@export var auto_zoom_max: float = 5.0:
-	set = set_auto_zoom_max,
-	get = get_auto_zoom_max
-
-## Determines how close to the edges the targets are allowed to be.
-## This is useful to avoid targets being cut off at the edges of the screen.
-## [br][br]
-## The Vector4 parameter order goes: [param Left] - [param Top] - [param Right]
-## - [param Bottom].
-@export var auto_zoom_margin: Vector4 = Vector4.ZERO:
-	set = set_auto_zoom_margin,
-	get = get_auto_zoom_margin
+## The maximum [member follow_lookahead] velocity in [param meters per second].
+## The [follow target]'s velocity will be clamped within these bounds on each axis before applying lookahead time.
+@export_custom(PROPERTY_HINT_LINK, "suffix:m/s") var follow_lookahead_max_value: Vector3 = Vector3(5.0, 5.0, 5.0):
+	set = set_follow_lookahead_max_value,
+	get = get_follow_lookahead_max_value
 
 
 @export_subgroup("Dead Zones")
-## Defines the horizontal dead zone area. While the target is within it, the
-## [param PhantomCamera2D] will not move in the horizontal axis.
-## If the targeted node leaves the horizontal bounds, the
-## [param PhantomCamera2D] will follow the target horizontally to keep
-## it within bounds.
+## Defines the left and right dead zone areas. While the target is within it, the
+## [param PhantomCamera3D] will not move in the horizontal axis.
+## If the [member follow_target] node leaves the horizontal bounds, the
+## [param PhantomCamera3D] will follow the target horizontally to keep
+## it within bounds.[br]
+## [b]X[/b] = Left Dead Zone[br]
+## [b]Y[/b] = Right Dead Zone[br]
+## Note: This is only used for the [enum FollowMode.FramedFollow] mode.
 @export_custom(PROPERTY_HINT_LINK, "") var dead_zone_width: Vector2 = Vector2.ZERO:
 	set = set_dead_zone_width,
 	get = get_dead_zone_width
 
-## Defines the vertical dead zone area. While the target is within it, the
-## [param PhantomCamera2D] will not move in the vertical axis.
-## If the targeted node leaves the vertical bounds, the
-## [param PhantomCamera2D] will follow the target horizontally to keep
-## it within bounds.
+## Defines the top and bottom dead zone areas. While the target is within it, the
+## [param PCam3D] will not move in the vertical axis.
+## If the [member follow_target] node leaves the vertical bounds, the
+## [param PCam3D] will follow the target vertically to keep
+## it within bounds.[br]
+## [b]X[/b] = Top Dead Zone[br]
+## [b]Y[/b] = Bottom Dead Zone[br]
+## Note: This is only used for the [enum FollowMode.FramedFollow] mode.
 @export_custom(PROPERTY_HINT_LINK, "") var dead_zone_height: Vector2 = Vector2.ZERO:
 	set = set_dead_zone_height,
 	get = get_dead_zone_height
 
-## If true, will center the target at the center of the viewport when the [param PhantomCamera2D] becomes active and begins tweening towards it.[br]
+## Defines the depth, or the local z-axis distance, dead zone area.
+## By default the camera will keep a persistent distance between itself and the [member follow_target] in the forward axis.[br]
+## Setting a value will add a dead zone where the camera will remain still if the [member follow_target] gets further or closer to it.[br]
+## [b]X-value[/b] represents the maximum z dead space, i.e. the space behind the [member follow_target] and target itself.[br]
+## [b]Y-value[/b] represents the minimum z dead space, i.e. between the camera and the [member follow_target].[br][br]
+## Note: This is only used for the [enum FollowMode.FramedFollow] mode.
+@export_custom(PROPERTY_HINT_LINK, "suffix:m") var dead_zone_depth: Vector2 = Vector2.ZERO:
+	set = set_dead_zone_depth,
+	get = get_dead_zone_depth
+
+## If true, will center the target at the center of the viewport when the [param PhantomCamera3D] becomes active and begins tweening towards it.[br]
 ## Note: This is only used for the [enum FollowMode.FramedFollow] mode.
 @export var center_on_active: bool = true:
 	set = set_center_on_active,
 	get = get_center_on_active
 
-## Enables the dead zones to be visible when running the game from the editor.[br]
+
+## If enabled, dead zones to be visible when running the game from the editor.[br]
 ## [b]Note:[/b]Dead zones will never be visible in build exports.
 @export var show_viewfinder_in_play: bool = false:
 	set(value):
 		show_viewfinder_in_play = value
 		viewfinder_at_runtime_changed.emit()
 
-
-## Defines where the [member dead_zone_width] and [member dead_zone_height] edges should be editable from dragged from.[br]
+## Defines where the [member dead_zone_width] and [member dead_zone_height] edges should be editable by dragging the edges of the dead zone lines.[br]
 ## By default, it is editable from both the editor viewfinder and at runtime.
 @export var interactive_dead_zone: InteractiveDeadZone = InteractiveDeadZone.ALL:
 	set(value):
 		interactive_dead_zone = value
 		interactive_dead_zone_changed.emit()
 
-@export_group("Limit")
-## Shows the [param Camera2D]'s built-in limit border.[br]
-## The [param PhantomCamera2D] and [param Camera2D] can move around anywhere within it.
-@export var draw_limits: bool = false:
-	set(value):
-		_draw_limits = value
-		if Engine.is_editor_hint():
-			_draw_camera_2d_limit()
-	get:
-		return _draw_limits
 
-## Defines the left side of the [param Camera2D] limit.
-## The camera will not be able to move past this point.
-@export var limit_left: int = -10000000:
-	set = set_limit_left,
-	get = get_limit_left
-## Defines the top side of the [param Camera2D] limit.
-## The camera will not be able to move past this point.
-@export var limit_top: int = -10000000:
-	set = set_limit_top,
-	get = get_limit_top
-## Defines the right side of the [param Camera2D] limit.
-## The camera will not be able to move past this point.
-@export var limit_right: int = 10000000:
-	set = set_limit_right,
-	get = get_limit_right
-## Defines the bottom side of the [param Camera2D] limit.
-## The camera will not be able to move past this point.
-@export var limit_bottom: int = 10000000:
-	set = set_limit_bottom,
-	get = get_limit_bottom
+## Defines the position of the [member follow_target] within the viewport.[br]
+## This is only used for when [member follow_mode] is set to [param Framed].
+@export_subgroup("Third Person")
 
-## Allows for setting either a [TileMapLayer] or [CollisionShape2D] node to
-## automatically apply a limit size instead of manually adjusting the Left,
-## Top, Right and Left properties.[br][br]
-## [b]TileMapLayer[/b][br]
-## The Limit will update after the [TileSet] of the [TileMapLayer] has changed.[br]
-## [b]Note:[/b] The limit size will only update after closing the TileMap editor
-## bottom panel.
-## [br][br]
-## [b]CollisionShape2D[/b][br]
-## The limit will update in realtime as the Shape2D changes its size.
-## Note: For performance reasons, resizing the [Shape2D] during runtime will not change the Limits sides.
-@export_node_path("TileMapLayer", "CollisionShape2D") var limit_target: NodePath = NodePath(""):
-	set = set_limit_target,
-	get = get_limit_target
+## Applies a rotational offset to the Third Person [member follow_mode] in the [code]X[/code] axis.
+@export_range(-360.0, 360.0, 0.1,"or_greater", "or_less", "radians_as_degrees")
+var vertical_rotation_offset: float = 0.0:
+	set = set_vertical_rotation_offset,
+	get = get_vertical_rotation_offset
 
-## Applies an offset to the [TileMapLayer] Limit or [Shape2D] Limit.
-## The values goes from [param Left], [param Top], [param Right]
-## and [param Bottom].
-@export var limit_margin: Vector4i = Vector4i.ZERO:
-	set = set_limit_margin,
-	get = get_limit_margin
-#@export var limit_smoothed: bool = false: # TODO - Needs proper support
-	#set = set_limit_smoothing,
-	#get = get_limit_smoothing
+## Applies a rotational offset to the Third Person [member follow_mode] in the [code]Y[/code] axis.
+@export_range(-360.0, 360.0, 0.1, "or_greater", "or_less", "radians_as_degrees")
+var horizontal_rotation_offset: float = 0.0:
+	set = set_horizontal_rotation_offset,
+	get = get_horizontal_rotation_offset
+
+## Defines the [param distance] in [param meters] the camera should have from the follow target used in [enum FollowMode.THIRD_PERSON].
+@export var spring_length: float = 1.0:
+	set = set_spring_length,
+	get = get_spring_length
+
+## Defines the [param collision_mask] of what layers should collide with the camera, based on [member ShapeCast3D.collision_mask].
+@export_flags_3d_physics var collision_mask: int = 1:
+	set = set_collision_mask,
+	get = get_collision_mask
+
+## Defines the [param shape] used as the collider of the Third Person Controller, based on [member ShapeCast3D.shape].[br]
+## If no shape is applied, a pyramid shape will automatically be set based on the camera's view frustum from [method Camera3D.get_pyramid_shape_rid].
+@export var shape: Shape3D = null:
+	set = set_shape,
+	get = get_shape
+
+## Defines the [param margin] of the collider, based on [member ShapeCast3D.margin].[br]
+## Larger margin improves the consistency of collision detection, but worsens precision.
+@export var margin: float = 0.01:
+	set = set_margin,
+	get = get_margin
+
+
+@export_group("Look At Parameters")
+## Offsets the target's [param Vector3] position that the
+## [param PhantomCamera3D] is looking at.
+@export var look_at_offset: Vector3 = Vector3.ZERO:
+	set = set_look_at_offset,
+	get = get_look_at_offset
+
+## Applies a damping effect on the camera's rotation.
+## Leading to heavier / slower camera movement as the targeted node moves around.
+## This is useful to avoid sharp and rapid camera rotation.
+@export var look_at_damping: bool = false:
+	set = set_look_at_damping,
+	get = get_look_at_damping
+
+## Defines the Rotational damping amount. The ideal range is typically somewhere between 0-1.[br][br]
+## The damping amount can be specified in the individual axis.[br][br]
+## [b]Lower value[/b] = faster / sharper camera rotation.[br]
+## [b]Higher value[/b] = slower / heavier camera rotation.
+@export_range(0.0, 1.0, 0.001, "or_greater") var look_at_damping_value: float = 0.25:
+	set = set_look_at_damping_value,
+	get = get_look_at_damping_value
+
+
+## Enables velocity-based look-ahead. As the [param look at target] moves the camera will move further ahead
+## based on its velocity. The faster the [param look at target] moves, the further ahead the camera will look.
+@export var look_at_lookahead: bool = false:
+	set = set_look_at_lookahead,
+	get = get_look_at_lookahead
+
+@export_subgroup("Lookahead")
+## The amount of [param seconds] to look ahead of the [param follow target]'s position per axis based on
+## the [param follow target]'s velocity.
+@export_range(0.0, 1.0, 0.01, "suffix:s") var look_at_lookahead_time: float = 0.1:
+	set = set_look_at_lookahead_time,
+	get = get_look_at_lookahead_time
+
+## Determines the damping speed of how fast the camera should reach the [member look_at_lookahead_time]
+## target once the [param look_at target] has positional velocity.[br]
+## [b]Lower value[/b] = faster.[br]
+## [b]Higher value[/b] = slower.
+@export_range(0.0, 1.0, 0.001, "or_greater") var look_at_lookahead_acceleration: float = 0.1:
+	set = set_look_at_lookahead_acceleration,
+	get = get_look_at_lookahead_acceleration
+
+## Determines the damping speed of how fast the camera should decelerate back to the [param follow target]'s position
+## once it has no positional velocity.[br]
+## [b]Lower value[/b] = faster.[br]
+## [b]Higher value[/b] = slower.
+@export_range(0.0, 1.0, 0.001, "or_greater") var look_at_lookahead_deceleration: float = 0.1:
+	set = set_look_at_lookahead_deceleration,
+	get = get_look_at_lookahead_deceleration
+
+## Enables a maximum velocity limit in [param meters per second] for [member look_at_lookahead].[br]
+## If [code]true[/code], the [param look at target's] velocity will be clamped to the [member look_at_lookahead_max_value].[br]
+## In other words, no matter how fast the target's actual velocity is, the lookahead will only follow up to the speed defined here.
+@export var look_at_lookahead_max: bool = false:
+	set = set_look_at_lookahead_max,
+	get = get_look_at_lookahead_max
+
+## The maximum [member look_at_lookahead] velocity in [param meters per second] that will be tracked.
+@export_custom(PROPERTY_HINT_NONE, "suffix:m/s") var look_at_lookahead_max_value: float = 5.0:
+	set = set_look_at_max_lookahead_value,
+	get = get_look_at_max_lookahead_value
+
+
+@export_subgroup("Up Direction")
+## Defines the upward direction of the [param PhantomCamera3D] when [member look_at_mode] is set. [br]
+## This value will be overriden if [member up_target] is defined.
+@export var up: Vector3 = Vector3.UP:
+	set = set_up,
+	get = get_up
+
+## Applies and continuously updates the [param up] direction of the [param PhantomCamera3D] based on this target when [member look_at_mode] is set.[br]
+## Setting a value here will override the [member up] value.
+@export var up_target: Node3D = null:
+	set = set_up_target,
+	get = get_up_target
+
 
 @export_group("Noise")
-## Applies a noise, or shake, to a [Camera2D].[br]
-## Once set, the noise will run continuously after the tween to the [PhantomCamera2D] is complete.
-@export var noise: PhantomCameraNoise2D = null:
+## Applies a noise, or shake, to a [Camera3D].[br]
+## Once set, the noise will run continuously after the tween to the [PhantomCamera3D] instance is complete.
+@export var noise: PhantomCameraNoise3D = null:
 	set = set_noise,
 	get = get_noise
 
@@ -520,92 +682,241 @@ var _should_rotate_with_target: bool = false
 	set(value):
 		_preview_noise = value
 		if not value:
-			_transform_noise = Transform2D()
+			_transform_noise = Transform3D()
 
-## Enable a corresponding layer for a [member PhantomCameraNoiseEmitter2D.noise_emitter_layer]
-## to make this [PhantomCamera2D] be affect by it.
-@export_flags_2d_render var noise_emitter_layer: int = 0:
+## Enable a corresponding layer for a [member PhantomCameraNoiseEmitter3D.noise_emitter_layer]
+## to make this [PhantomCamera3D] be affect by it.
+@export_flags_3d_render var noise_emitter_layer: int = 0:
 	set = set_noise_emitter_layer,
 	get = get_noise_emitter_layer
+
+
+@export_group("Editor")
+@export_subgroup("Align with View")
+## Adds an editor button that positions and rotates the [param PhantomCamera3D] to match the 3D viewport's transform.[br][br]
+## This editor button is not visible if the [param PhantomCamera3D] is following [i]or[/i] looking at a target.[br][br]
+## [b]Note[/b]: This is only functional in the editor.
+@export_custom(PROPERTY_HINT_TOOL_BUTTON, "Align Transform with View,CenterView", PROPERTY_USAGE_EDITOR)
+var align_transform_with_view: Callable = func():
+	var undo_redo = Engine.get_singleton(&"EditorInterface").get_editor_undo_redo()
+	var property: StringName = &"global_transform"
+	undo_redo.create_action("Aligned " + name + "'s transform with view")
+	undo_redo.add_do_property(self, property, Engine.get_singleton(&"EditorInterface").get_editor_viewport_3d(viewport_index).get_camera_3d().global_transform)
+	undo_redo.add_undo_property(self, property, global_transform)
+	undo_redo.commit_action()
+
+## Adds an editor button that positions the [param PhantomCamera3D] to match the 3D viewport's position.[br][br]
+## This editor button is not visible if the [param PhantomCamera3D] is following a target.[br][br]
+## [b]Note[/b]: This is only functional in the editor.
+@export_custom(PROPERTY_HINT_TOOL_BUTTON, "Align Position with View,ToolMove", PROPERTY_USAGE_EDITOR)
+var align_position_with_view: Callable = func():
+	var undo_redo = Engine.get_singleton(&"EditorInterface").get_editor_undo_redo()
+	var property: StringName = &"global_position"
+	undo_redo.create_action("Aligned " + name + "'s position with view")
+	undo_redo.add_do_property(self, property, Engine.get_singleton(&"EditorInterface").get_editor_viewport_3d(viewport_index).get_camera_3d().global_position)
+	undo_redo.add_undo_property(self, property, global_position)
+	undo_redo.commit_action()
+
+## Adds an editor button that rotates the [param PhantomCamera3D] to match the 3D viewport's rotation.[br][br]
+## This editor button is not visible if the [param PhantomCamera3D] is looking at a target.[br][br]
+## [b]Note[/b]: This is only functional in the editor.
+@export_custom(PROPERTY_HINT_TOOL_BUTTON, "Align Rotation with View,ToolRotate", PROPERTY_USAGE_EDITOR)
+var align_rotation_with_view: Callable = func():
+	var undo_redo = Engine.get_singleton(&"EditorInterface").get_editor_undo_redo()
+	var property: StringName = &"global_rotation"
+	undo_redo.create_action("Aligned " + name + "'s rotation with view")
+	undo_redo.add_do_property(self, property, Engine.get_singleton(&"EditorInterface").get_editor_viewport_3d(viewport_index).get_camera_3d().global_rotation)
+	undo_redo.add_undo_property(self, property, global_rotation)
+	undo_redo.commit_action()
+
+## Change which viewport the alignment buttons should be based on.[br]
+## [b]Note:[/b] If you are only using 1 viewport, keep the default value to 0.
+@export_range(0, 3) var viewport_index: int = 0:
+	set(value):
+		viewport_index = value
+	get:
+		return viewport_index
+
+
+@export_subgroup("Gizmo Line")
+## Draws a line between the [param PhantomCamera3D] and its follow target position.[br]
+## This is only drawn when a valid [member follow_target] or [member follow_targets] is set.
+@export var draw_follow_line: bool = false:
+	set = set_draw_follow_line,
+	get = get_draw_follow_line
+
+## Draws a line between the [param PhantomCamera3D] and its look at target position.[br]
+## This is only drawn when a valid [member follow_target] or [member look_at_targets] is set.
+@export var draw_look_at_line: bool = false:
+	set = set_draw_look_at_line,
+	get = get_draw_look_at_line
 
 #endregion
 
 #region Private Variables
 
+var _is_editor: bool
+var _is_editor_runtime: bool
+
 var _is_active: bool = false
+var _camera_3d_resource: Camera3DResource = Camera3DResource.new()
+
+var _is_third_person_follow: bool = false
+var _has_third_person_shape: bool = true
+var _camera_target: Node3D = self # Calculates the position of the camera in the editor, uses instantiated ShapeCast3D node when running the scene
 
 var _should_follow: bool = false
 var _follow_target_physics_based: bool = false
-var _physics_interpolation_enabled: bool = false # NOTE - Enable for Godot 4.3 and when PhysicsInterpolationMode bug is resolved
+
+var _has_scene_camera: bool = false
+var _prev_position: Vector3 = Vector3.ZERO
+var _prev_rotation: Quaternion = quaternion
+var _prev_follow_distance: float = follow_distance
+var _center_on_active: bool = true
 
 var _follow_target_physics_class: FollowTargetPhysicsClass = FollowTargetPhysicsClass.OTHER
-var _character_body_2d: CharacterBody2D = null
-var _rigid_body_2d: RigidBody2D = null
+var _character_body_3d: CharacterBody3D = null
+var _rigid_body_3d: RigidBody3D = null
 
 var _has_multiple_follow_targets: bool = false
 var _follow_targets_single_target_index: int = 0
-var _follow_targets: Array[Node2D] = []
+var _follow_targets: Array[Node3D] = []
 
-var _follow_velocity_ref: Vector2 = Vector2.ZERO # Stores and applies the velocity of the follow movement
-var _rotation_velocity_ref: float = 0.0 # Stores and applies the velocity of the rotation movement
+var _should_look_at: bool = false
+var _look_at_target_physics_based: bool = false
 
-var _has_follow_path: bool = false
+var _has_multiple_look_at_targets: bool = false
+var _look_at_targets_single_target_index: int = 0
+var _look_at_targets: Array[Node3D]
 
-var _is_previous_tick_valid: bool = false
-var _center_on_active: bool = true
+var _current_rotation: Vector3 = Vector3.ZERO
 
-var _has_lookahead_acceleration: bool = true
-var _has_lookahead_deceleration: bool = true
+var _up: Vector3 = Vector3.UP
+var _has_up_target: bool = false
+
+var _follow_target_output_position: Vector3  = Vector3.ZERO
+var _look_at_target_output_position: Vector3 = Vector3.ZERO
+
+var _transform_output: Transform3D = Transform3D()
+var _transform_noise: Transform3D = Transform3D()
 
 var _tween_skip: bool = false
 
-## Defines the position of the [member follow_target] within the viewport.[br]
-## This is only used for when [member follow_mode] is set to [param Framed].
+var _follow_velocity_ref: Vector3 = Vector3.ZERO # Stores and applies the velocity of the movement
+
+var _lookahead_follow_velocity: Vector3 = Vector3.ZERO
+var _lookahead_follow_smooth_velocity: Vector3 = Vector3.ZERO
+var _lookahead_follow_reset: bool = true
+var _lookahead_follow_sample_pos_prev: Vector3 = Vector3.ZERO
+var _lookahead_follow_has_prev_sample: bool = false
+
+var _lookahead_look_at_velocity: Vector3 = Vector3.ZERO
+var _lookahead_look_at_smooth_velocity: Vector3 = Vector3.ZERO
+var _lookahead_look_at_reset: bool = true
+var _lookahead_look_at_sample_pos_prev: Vector3 = Vector3.ZERO
+var _lookahead_look_at_has_prev_sample: bool = false
+
 var _follow_framed_initial_set: bool = false
+var _follow_framed_offset: Vector3 = Vector3.ZERO
+var _viewport_aspect_ratio: float = 1.77:
+	get:
+		var viewport_size: Vector2 = get_viewport().get_visible_rect().size
+		return viewport_size.x / viewport_size.y
+var _is_previous_tick_valid: bool = false
 
-var _lookahead_offset: Vector2 = Vector2.ZERO
-var _lookahead_offset_velocity_ref: Vector2 = Vector2.ZERO
-
-var _lookahead_sample_pos_prev: Vector2 = Vector2.ZERO
-var _lookahead_has_prev_sample: bool = false
-
-static var _draw_limits: bool = false
-
-var _limit_sides: Vector4i = _limit_sides_default
-var _limit_sides_default: Vector4i = Vector4i(-10000000, -10000000, 10000000, 10000000)
-
-var _limit_node: Node2D = null
-var _tile_size_perspective_scaler: Vector2 = Vector2.ONE
-
-var _limit_inactive_pcam: bool = false
-
-var _follow_target_position: Vector2 = Vector2.ZERO
-
-var _transform_output: Transform2D = Transform2D()
-var _transform_noise: Transform2D = Transform2D()
+var _follow_third_person_shape_cast: ShapeCast3D
+var _has_third_person_raycaster: bool = false
+var _third_person_excluded_objects: Array[RID]
 
 var _has_noise_resource: bool = false
+
+var _draw_gizmo: bool                = false
+var _draw_follow_gizmo_line: bool    = false
+var _follow_target_position: Vector3 = Vector3.ZERO
+var _draw_look_at_gizmo_line: bool   = false
 
 # NOTE - Temp solution until Godot has better plugin autoload recognition out-of-the-box.
 var _phantom_camera_manager: Node = null
 
 #endregion
 
-#region Public Variables
+#region Public Variable
 
+## The duration of the tween going [b]to[/b] this [PhantomCamera3D].[br]
+## [b][color=yellow]Important:[/color][/b] Changing this value overrides the resource applied.
+## If the resource is shared by other [PhantomCamera3D]s, then changing this will affect those as well.
 var tween_duration: float:
 	set = set_tween_duration,
 	get = get_tween_duration
+
+## The transition type of the tween going [b]to[/b] this [PhantomCamera3D].[br]
+## [b][color=yellow]Important:[/color][/b] Changing this value overrides the resource applied.
+## If the resource is shared by other [PhantomCamera3D]s, then changing this will affect those as well.
 var tween_transition: PhantomCameraTween.TransitionType:
 	set = set_tween_transition,
 	get = get_tween_transition
+
+## The ease type of the tween going [b]to[/b] this [PhantomCamera3D].[br]
+## [b][color=yellow]Important:[/color][/b] Changing this value overrides the resource applied.
+## If the resource is shared by other [PhantomCamera3D]s, then changing this will affect those as well.
 var tween_ease: PhantomCameraTween.EaseType:
 	set = set_tween_ease,
 	get = get_tween_ease
 
+## Defines the [member Camera3D.keep_aspect] value through the [Camera3DResource].
+var keep_aspect: int:
+	set = set_keep_aspect,
+	get = get_keep_aspect
+
+## Defines the [member Camera3D.cull_mask] value through the [Camera3DResource].
+var cull_mask: int:
+	set = set_cull_mask,
+	get = get_cull_mask
+
+## Defines the [member Camera3D.h_offset] value through the [Camera3DResource].
+var h_offset: float:
+	set = set_h_offset,
+	get = get_h_offset
+
+## Defines the [member Camera3D.v_offset] value through the [Camera3DResource].
+var v_offset: float:
+	set = set_v_offset,
+	get = get_v_offset
+
+## Defines the [member Camera3D.ProjectionType] value through the [Camera3DResource].
+var projection: Camera3DResource.ProjectionType:
+	set = set_projection,
+	get = get_projection
+
+## Defines the [member Camera3D.fov] value through the [Camera3DResource].
+var fov: float:
+	set = set_fov,
+	get = get_fov
+
+## Defines the [member Camera3D.size] value through the [Camera3DResource].
+var size: float:
+	set = set_size,
+	get = get_size
+
+## Defines the [member Camera3D.frustum_offset] value through the [Camera3DResource].
+var frustum_offset: Vector2:
+	set = set_frustum_offset,
+	get = get_frustum_offset
+
+## Defines the [member Camera3D.far] value through the [Camera3DResource].
+var far: float:
+	set = set_far,
+	get = get_far
+
+## Defines the [member Camera3D.near] value through the [Camera3DResource].
+var near: float:
+	set = set_near,
+	get = get_near
+
 var viewport_position: Vector2
 
 #endregion
+
 
 #region Private Functions
 
@@ -613,27 +924,27 @@ func _validate_property(property: Dictionary) -> void:
 	################
 	## Follow Target
 	################
-	if property.name == "follow_target":
-		if follow_mode == FollowMode.NONE or \
-		follow_mode == FollowMode.GROUP:
-			property.usage = PROPERTY_USAGE_NO_EDITOR
-
-	elif property.name == "follow_path" and \
+	if property.name == "follow_path" and \
 	follow_mode != FollowMode.PATH:
 		property.usage = PROPERTY_USAGE_NO_EDITOR
-
 
 	####################
 	## Follow Parameters
 	####################
 	if follow_mode == FollowMode.NONE:
 		match property.name:
+			"follow_target", \
 			"follow_offset", \
 			"follow_damping", \
 			"follow_damping_value", \
 			"follow_axis_lock", \
-			"rotate_with_target", \
-			"lookahead":
+			"draw_follow_line", \
+			"follow_lookahead":
+				property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if follow_mode == FollowMode.GROUP:
+		match property.name:
+			"follow_target":
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
 	if property.name == "follow_offset":
@@ -643,90 +954,153 @@ func _validate_property(property: Dictionary) -> void:
 	if property.name == "follow_damping_value" and not follow_damping:
 		property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	###############
-	## Follow Group
-	###############
-	if follow_mode != FollowMode.GROUP:
-		match property.name:
-			"follow_targets", \
-			"auto_zoom":
+	if property.name == "follow_distance":
+		if not follow_mode == FollowMode.FRAMED:
+			if not follow_mode == FollowMode.GROUP or \
+			auto_follow_distance: \
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	if not auto_zoom or follow_mode != FollowMode.GROUP:
+	###############
+	## Group Follow
+	###############
+	if property.name == "follow_targets" and \
+	not follow_mode == FollowMode.GROUP:
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if property.name == "auto_follow_distance" and \
+	not follow_mode == FollowMode.GROUP:
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if not auto_follow_distance or not follow_mode == FollowMode.GROUP:
 		match property.name:
-			"auto_zoom_min", \
-			"auto_zoom_max", \
-			"auto_zoom_margin":
+			"auto_follow_distance_min", \
+			"auto_follow_distance_max", \
+			"auto_follow_distance_divisor":
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	################
-	## Follow Framed
-	################
+	###############
+	## Framed Follow
+	###############
 	if not follow_mode == FollowMode.FRAMED:
 		match property.name:
 			"dead_zone_width", \
 			"dead_zone_height", \
+			"dead_zone_depth", \
 			"show_viewfinder_in_play", \
 			"center_on_active", \
 			"interactive_dead_zone":
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
 
-	###############
-	## Look Ahead
-	###############
-	# Look-ahead only available for single-target follow modes
-	if not lookahead:
+	######################
+	## Third Person Follow
+	######################
+	if not follow_mode == FollowMode.THIRD_PERSON:
 		match property.name:
-			"lookahead_time", \
-			"lookahead_max", \
-			"lookahead_max_value", \
-			"lookahead_acceleration", \
-			"lookahead_deceleration":
+			"vertical_rotation_offset", \
+			"horizontal_rotation_offset", \
+			"spring_length", \
+			"collision_mask", \
+			"shape", \
+			"margin":
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	if property.name == "lookahead_max_value" and not lookahead_max:
-		property.usage = PROPERTY_USAGE_NO_EDITOR
+	##########
+	## Look At
+	##########
+	match look_at_mode:
+		LookAtMode.NONE:
+			match property.name:
+				"look_at_target", \
+				"look_at_offset" , \
+				"look_at_damping", \
+				"look_at_damping_value", \
+				"up", \
+				"up_target", \
+				"draw_look_at_line", \
+				"look_at_lookahead":
+					property.usage = PROPERTY_USAGE_NO_EDITOR
+		LookAtMode.MIMIC:
+			match property.name:
+				"draw_look_at_line":
+					property.usage = PROPERTY_USAGE_NO_EDITOR
+		LookAtMode.GROUP:
+			match property.name:
+				"look_at_target", \
+				"draw_look_at_line":
+					property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	#####################
-	## Rotate With Target
-	#####################
-	if property.name == "rotate_with_target" and follow_mode == FollowMode.GROUP:
-		property.usage = PROPERTY_USAGE_NO_EDITOR
 
-
-	if not rotate_with_target or follow_mode == FollowMode.GROUP:
-		match property.name:
-			"rotation_damping", \
-			"rotation_offset", \
-			"rotation_damping_value":
-				property.usage = PROPERTY_USAGE_NO_EDITOR
-
-	if property.name == "rotation_damping_value":
-		if not rotation_damping:
+	if property.name == "look_at_target":
+		if look_at_mode == LookAtMode.NONE or \
+		look_at_mode == LookAtMode.GROUP:
 			property.usage = PROPERTY_USAGE_NO_EDITOR
 
-
-	#######
-	## Zoom
-	#######
-	if property.name == "zoom" and follow_mode == FollowMode.GROUP and auto_zoom:
+	if property.name == "look_at_targets" and \
+	not look_at_mode == LookAtMode.GROUP:
 		property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	########
-	## Limit
-	########
-	if is_instance_valid(_limit_node):
+	if property.name == "look_at_damping_value" and \
+	not look_at_damping:
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if property.name == "up" and _has_up_target:
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	####################
+	## Follow Look Ahead
+	####################
+	if not follow_lookahead or follow_mode == FollowMode.NONE:
 		match property.name:
-			"limit_left", \
-			"limit_top", \
-			"limit_right", \
-			"limit_bottom":
+			"follow_lookahead_time", \
+			"follow_lookahead_acceleration", \
+			"follow_lookahead_deceleration", \
+			"follow_lookahead_max", \
+			"follow_lookahead_max_value":
 				property.usage = PROPERTY_USAGE_NO_EDITOR
 
-	if property.name == "limit_margin" and not _limit_node:
+	if property.name == "follow_lookahead_max_value" and not follow_lookahead_max:
 		property.usage = PROPERTY_USAGE_NO_EDITOR
 
+	#######################
+	## Look At Look Ahead
+	#######################
+	if not look_at_lookahead or look_at_mode == LookAtMode.NONE:
+		match property.name:
+			"look_at_lookahead_time", \
+			"look_at_lookahead_acceleration", \
+			"look_at_lookahead_deceleration", \
+			"look_at_lookahead_max", \
+			"look_at_lookahead_max_value":
+				property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if property.name == "look_at_lookahead_max_value" and not look_at_lookahead_max:
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	##########################
+	## Align With Viewport
+	##########################
+	if property.name == 'align_transform_with_view' and \
+	(_should_look_at or _should_follow):
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if property.name == 'align_position_with_view' and \
+	(
+		_should_follow or \
+		_should_follow and follow_mode == FollowMode.THIRD_PERSON
+	):
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+	if property.name == 'align_rotation_with_view' and \
+	(
+		_should_look_at or \
+		_should_follow and follow_mode == FollowMode.THIRD_PERSON
+	):
+		property.usage = PROPERTY_USAGE_NO_EDITOR
+
+func _init() -> void:
+	_is_editor = Engine.is_editor_hint()
+	_is_editor_runtime = OS.has_feature("editor")
 
 func _enter_tree() -> void:
 	_phantom_camera_manager = Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME)
@@ -735,6 +1109,9 @@ func _enter_tree() -> void:
 	_phantom_camera_manager.pcam_added(self)
 
 	priority_override = false
+
+	if not visibility_changed.is_connected(_check_visibility):
+		visibility_changed.connect(_check_visibility)
 
 	match follow_mode:
 		FollowMode.NONE:
@@ -746,13 +1123,15 @@ func _enter_tree() -> void:
 				_should_follow = false
 		FollowMode.GROUP:
 			_follow_targets_size_check()
+			_should_follow_checker()
+		FollowMode.FRAMED:
+			_has_scene_camera = is_instance_valid(get_viewport().get_camera_3d())
 		_:
 			_should_follow_checker()
 
-	if not visibility_changed.is_connected(_check_visibility):
-		visibility_changed.connect(_check_visibility)
-
-	update_limit_all_sides()
+	_should_look_at_checker()
+	if look_at_mode == LookAtMode.GROUP:
+		_look_at_targets_size_check()
 
 
 func _exit_tree() -> void:
@@ -763,22 +1142,67 @@ func _exit_tree() -> void:
 	_phantom_camera_manager.pcam_removed(self)
 
 
-func _ready() -> void:
+func _ready():
+	match follow_mode:
+		FollowMode.THIRD_PERSON:
+			_is_third_person_follow = true
+			if _should_follow: _transform_output.origin = _get_target_position_offset_distance()
+			if not _is_editor:
+				if not is_instance_valid(_follow_third_person_shape_cast):
+					_follow_third_person_shape_cast = ShapeCast3D.new()
+					_follow_third_person_shape_cast.name = name + "ThirdPersonShapeCast3D"
+					_follow_third_person_shape_cast.top_level = true
+					_follow_third_person_shape_cast.collision_mask = collision_mask
+					_follow_third_person_shape_cast.target_position = Vector3(0, 0, spring_length)
+					_follow_third_person_shape_cast.margin = margin
+					if shape:
+						_follow_third_person_shape_cast.shape = shape
+					else: ## Assigning a temporary Shape3D as ShapeCast3D requires one upon initialization
+						var temp_shape: SphereShape3D = SphereShape3D.new()
+						temp_shape.radius = 0.01
+						_follow_third_person_shape_cast.shape = temp_shape
+						_has_third_person_shape = false
+
+					# Stores the rotation value as the rotation gets skewed after
+					# the ShapeCast3D is instantiated for some reason...
+					var initial_rotation: Vector3 = global_rotation
+					if _should_follow:
+						if follow_target is CollisionObject3D:
+							var follow_target_rid: RID = follow_target.get_rid()
+							_third_person_excluded_objects.append(follow_target_rid)
+						for excluded_object in _third_person_excluded_objects:
+							if not excluded_object is RID: continue
+							_follow_third_person_shape_cast.add_exception_rid(excluded_object)
+					get_parent().add_child.call_deferred(_follow_third_person_shape_cast)
+
+					# Waits for the ShapeCast3D to have entered the tree and then apply rotation.
+					# Resolves an issue most prominent in Godot 4.4 and later.
+					await _follow_third_person_shape_cast.tree_entered
+					top_level = true
+					reparent.call_deferred(_follow_third_person_shape_cast)
+
+					_camera_target = _follow_third_person_shape_cast
+					_follow_third_person_shape_cast.global_position = _get_target_position_offset() if is_instance_valid(follow_target) else global_position
+					_follow_third_person_shape_cast.global_rotation = initial_rotation
+					_has_third_person_raycaster = true
+		_:
+			_transform_output.origin = global_position
+
+	if not _is_editor:
+		_preview_noise = true
+
+	## NOTE - Only here to set position for Framed View on startup.
+	## Should be removed once https://github.com/ramokz/phantom-camera/issues/161 is complete
 	_transform_output = global_transform
 
-	_phantom_camera_manager.noise_2d_emitted.connect(_noise_emitted)
-
-	if not Engine.is_editor_hint():
-		_preview_noise = true
+	_phantom_camera_manager.noise_3d_emitted.connect(_noise_emitted)
 
 
 func _process(delta: float) -> void:
-	if _follow_target_physics_based or _is_active: return
-	process_logic(delta)
+	if _is_editor and _draw_gizmo:
+		update_gizmos()
 
-
-func _physics_process(delta: float) -> void:
-	if not _follow_target_physics_based or _is_active: return
+	if _is_active: return
 	process_logic(delta)
 
 
@@ -789,20 +1213,19 @@ func process_logic(delta: float) -> void:
 	else:
 		match inactive_update_mode:
 			InactiveUpdateMode.NEVER: return
-			InactiveUpdateMode.ALWAYS:
-				# Only triggers if limit isn't default
-				if _limit_inactive_pcam:
-					global_position = _set_limit_clamp_position(global_position)
 			# InactiveUpdateMode.EXPONENTIALLY:
 			# TODO - Trigger positional updates less frequently as more PCams gets added
 
-	_limit_checker()
-
 	if _should_follow:
 		_set_follow_position(delta)
-		_interpolate_position(_follow_target_position, delta)
 	else:
-		_transform_output = global_transform
+		_transform_output.origin = global_position
+
+	if _should_look_at:
+		_set_look_at_position(delta)
+		_interpolate_rotation(delta)
+	elif not _is_third_person_follow:
+		_transform_output.basis = global_basis
 
 	if _follow_axis_is_locked:
 		match follow_axis_lock:
@@ -810,169 +1233,539 @@ func process_logic(delta: float) -> void:
 				_transform_output.origin.x = _follow_axis_lock_value.x
 			FollowLockAxis.Y:
 				_transform_output.origin.y = _follow_axis_lock_value.y
+			FollowLockAxis.Z:
+				_transform_output.origin.z = _follow_axis_lock_value.z
 			FollowLockAxis.XY:
 				_transform_output.origin.x = _follow_axis_lock_value.x
 				_transform_output.origin.y = _follow_axis_lock_value.y
-
-
-func _limit_checker() -> void:
-	## TODO - Needs to see if this can be triggered only from CollisionShape2D Transform changes
-	if not Engine.is_editor_hint(): return
-	if draw_limits:
-		update_limit_all_sides()
+			FollowLockAxis.XZ:
+				_transform_output.origin.x = _follow_axis_lock_value.x
+				_transform_output.origin.z = _follow_axis_lock_value.z
+			FollowLockAxis.YZ:
+				_transform_output.origin.y = _follow_axis_lock_value.y
+				_transform_output.origin.z = _follow_axis_lock_value.z
+			FollowLockAxis.XYZ:
+				_transform_output.origin.x = _follow_axis_lock_value.x
+				_transform_output.origin.y = _follow_axis_lock_value.y
+				_transform_output.origin.z = _follow_axis_lock_value.z
 
 
 func _set_follow_position(delta: float) -> void:
+	var target_position: Vector3
+
 	match follow_mode:
 		FollowMode.GLUED:
-			_follow_target_position = follow_target.global_position
-			if lookahead and not Engine.is_editor_hint():
-				_follow_target_position = _apply_lookahead(_follow_target_position, delta)
+			target_position = follow_target.global_position if _is_editor else follow_target.get_global_transform_interpolated().origin
+
+			if not _is_editor:
+				if follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
+
+				if follow_damping:
+					target_position = _follow_position_damping(target_position, delta)
+
+			_set_camera_position(target_position)
+			_set_follow_gizmo_line_position(follow_target.global_position)
 
 		FollowMode.SIMPLE:
-			_follow_target_position = _get_target_position_offset()
-			if lookahead and not Engine.is_editor_hint():
-				_follow_target_position = _apply_lookahead(_follow_target_position, delta)
+			target_position = _get_target_position_offset()
+
+			if not _is_editor:
+				if follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
+
+				if follow_damping:
+					target_position = _follow_position_damping(target_position, delta)
+
+			_set_camera_position(target_position)
+			_set_follow_gizmo_line_position(follow_target.global_position)
 
 		FollowMode.GROUP:
 			if _has_multiple_follow_targets:
-				var rect: Rect2 = Rect2(_follow_targets[0].global_position, Vector2.ZERO)
+				var bounds: AABB = AABB(_follow_targets[0].get_global_transform_interpolated().origin, Vector3.ZERO)
 				for target in _follow_targets:
-					rect = rect.expand(target.global_position)
-				if auto_zoom:
-					rect = rect.grow_individual(
-						auto_zoom_margin.x,
-						auto_zoom_margin.y,
-						auto_zoom_margin.z,
-						auto_zoom_margin.w
-					)
+					bounds = bounds.expand(target.get_global_transform_interpolated().origin)
+				var distance: float
+				if auto_follow_distance:
+					distance = lerpf(auto_follow_distance_min, auto_follow_distance_max, bounds.get_longest_axis_size() / auto_follow_distance_divisor)
+					distance = clampf(distance, auto_follow_distance_min, auto_follow_distance_max)
+				else:
+					distance = follow_distance
 
-					if rect.size.x > rect.size.y * _phantom_camera_manager.screen_size.aspect():
-						zoom = clamp(_phantom_camera_manager.screen_size.x / rect.size.x, auto_zoom_min, auto_zoom_max) * Vector2.ONE
-					else:
-						zoom = clamp(_phantom_camera_manager.screen_size.y / rect.size.y, auto_zoom_min, auto_zoom_max) * Vector2.ONE
+				target_position = bounds.get_center() + follow_offset + global_basis.z * distance
 
-				var target_position: Vector2 = rect.get_center() + follow_offset
-				if lookahead and not Engine.is_editor_hint():
-					target_position = _apply_lookahead(target_position, delta)
+				if not _is_editor:
+					if follow_lookahead:
+						target_position += _get_follow_lookahead_delta(target_position, delta)
 
-				_follow_target_position = target_position
+					if follow_damping:
+						target_position = _follow_position_damping(target_position, delta)
+
+				_set_camera_position( target_position)
+				_set_follow_gizmo_line_position(bounds.get_center())
 			else:
-				_follow_target_position = follow_targets[_follow_targets_single_target_index].global_position + follow_offset
+				target_position = _get_target_position_offset(_follow_targets[_follow_targets_single_target_index])
+
+				if not _is_editor and follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
+
+				var distance: float = auto_follow_distance_min if auto_follow_distance else follow_distance
+				target_position += \
+					global_basis.z * \
+					distance
+
+				if not _is_editor and follow_damping:
+					target_position = _follow_position_damping(target_position, delta)
+
+				_set_camera_position(target_position)
+				_set_follow_gizmo_line_position(target_position)
 
 		FollowMode.PATH:
-			var path_position: Vector2 = follow_path.global_position
-			var follow_position: Vector2 = _get_target_position_offset()
+			var path_position: Vector3 = follow_path.get_global_transform_interpolated().origin
+			target_position = _get_target_position_offset()
 
-			if lookahead and not Engine.is_editor_hint():
-				follow_position = _apply_lookahead(follow_position, delta)
+			if not _is_editor:
+				if follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
 
-			_follow_target_position = \
-			follow_path.curve.get_closest_point(
-				follow_position - path_position
-			) + path_position
+				if follow_damping:
+					target_position = _follow_position_damping(target_position, delta)
+
+			target_position = follow_path.global_basis * follow_path.curve.get_closest_point(
+				follow_path.global_basis.inverse() * (target_position - path_position)
+				) + path_position
+
+			_set_camera_position(target_position)
+			_set_follow_gizmo_line_position(target_position)
 
 		FollowMode.FRAMED:
-			if Engine.is_editor_hint():
-				_follow_target_position = _get_target_position_offset()
+			if _is_editor:
+				target_position = follow_target.global_position + follow_offset + (global_basis.z * follow_distance)
+				if _has_scene_camera:
+					var unprojected_position: Vector2 = _get_raw_unprojected_position()
+					var viewport_width: float = get_viewport().size.x
+					var viewport_height: float = get_viewport().size.y
+					var camera_aspect: int = get_viewport().get_camera_3d().keep_aspect
+					var visible_rect_size: Vector2 = get_viewport().get_visible_rect().size
+
+					unprojected_position = unprojected_position - visible_rect_size / 2
+					if camera_aspect == Camera3D.KEEP_HEIGHT:
+						# Landscape View
+						var aspect_ratio_scale: float = viewport_width / viewport_height
+						unprojected_position.x = (unprojected_position.x / aspect_ratio_scale + 1) / 2
+						unprojected_position.y = (unprojected_position.y + 1) / 2
+					else:
+						# Portrait View
+						var aspect_ratio_scale: float = viewport_height / viewport_width
+						unprojected_position.x = (unprojected_position.x + 1) / 2
+						unprojected_position.y = (unprojected_position.y / aspect_ratio_scale + 1) / 2
+
+						viewport_position = unprojected_position
+
+				_set_camera_position(target_position)
+				_set_follow_gizmo_line_position(target_position)
 			else:
-				var target_position: Vector2 = _get_target_position_offset()
-				var viewport_rect: Vector2 = get_viewport_rect().size
-				if lookahead:
-					target_position = _apply_lookahead(target_position, delta)
+				target_position = follow_target.get_global_transform_interpolated().origin + (follow_target.quaternion * follow_offset)
+
+				if follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
+
+				var final_position: Vector3 = target_position
 
 				if not _is_previous_tick_valid:
-					_follow_target_position = global_position
+					_prev_position = global_position
+					_prev_rotation = quaternion
+					_prev_follow_distance = follow_distance
+
+					if _center_on_active:
+						_prev_position = target_position + (quaternion * Vector3.BACK) * follow_distance
+
 					_is_previous_tick_valid = true
+				else:
+					var quaternion_product: Quaternion = quaternion * _prev_rotation.inverse()
+					var direction: Vector3 = quaternion_product * (_prev_position - final_position)
+					_prev_position = final_position + direction
 
-				if not _is_active and _center_on_active:
-					_follow_target_position = target_position
-					_center_on_active = false
+					var follow_distance_diff: float = follow_distance - _prev_follow_distance
+					if not is_zero_approx(absf(follow_distance_diff)):
+						_prev_position += direction.normalized() * follow_distance_diff
 
-				var viewport_dead_zone: Vector4 = Vector4(
-					viewport_rect.x / 2 / zoom.x * dead_zone_width.x,     # Left
-					viewport_rect.y / 2 / zoom.y * dead_zone_height.x,    # Top
-					viewport_rect.x / 2 / zoom.x * dead_zone_width.y,     # Right
-					viewport_rect.y / 2 / zoom.y * dead_zone_height.y,    # Bottom
+				## Setting up local position and rotation
+				var world_pos: Vector3 = _prev_position
+				var world_to_local_rotation: Quaternion = quaternion.inverse()
+				var camera_position: Vector3 = world_to_local_rotation * world_pos
+				var rel_target_position: Vector3 = (world_to_local_rotation * target_position - camera_position)
+				rel_target_position.z *= -1 ## Invert the Z axis to match Godot's forward direction
+
+				## Calculate Dead Zone Depth distances
+				var camera_offset: Vector3
+				var dead_zone_depth_min: float = maxf(0.01, follow_distance - dead_zone_depth.y)
+				var dead_zone_depth_max: float = maxf(dead_zone_depth_min, follow_distance + dead_zone_depth.x)
+
+				## Checks the dead_zone_depth
+				var target_z: float = rel_target_position.z
+				if target_z < dead_zone_depth_min:
+					camera_offset.z = dead_zone_depth_min - target_z
+				elif target_z > dead_zone_depth_max:
+					camera_offset.z = dead_zone_depth_max - target_z
+
+				## Defines the screen size based on whether if the perspective or orthogonal projection setting.
+				var screen_size: float = size / 2 if \
+					projection == Camera3DResource.ProjectionType.ORTHOGONAL else \
+					tan(deg_to_rad(0.5 * fov)) * (target_z - camera_offset.z)
+
+				## NOTE - 0 is for potential future Dead Zone Limit
+				var dead_zone_rect: Rect2 = Rect2(
+					Vector2(
+						0 - dead_zone_width.x / 2 + 0.5,
+						0 - dead_zone_height.x / 2 + 0.5,
+					),
+					Vector2(
+						dead_zone_width.x / 2 + dead_zone_width.y / 2,
+						dead_zone_height.x / 2 + dead_zone_height.y / 2
+					)
 				)
 
-				var viewport_target_offset: Vector2 = Vector2.ZERO
-				var dead_zone_side_reached: Vector2i = Vector2i.ZERO
-				var left_dead_zone: float = global_position.x - viewport_dead_zone.x
-				var right_dead_zone: float = global_position.x + viewport_dead_zone.z
+				## Screenspace Rect2 based on the dead zones
+				var screen_to_orthography: Rect2
+				screen_to_orthography.position.x = 2 * screen_size * _viewport_aspect_ratio * (dead_zone_rect.position.x - 0.5)
+				screen_to_orthography.end.x = 2 * screen_size * _viewport_aspect_ratio * (dead_zone_rect.end.x - 0.5)
+				screen_to_orthography.position.y = 2 * screen_size * ((1 - dead_zone_rect.position.y) - 0.5)
+				screen_to_orthography.end.y = 2 * screen_size * ((1 - dead_zone_rect.end.y) - 0.5)
 
+				var outside_dead_zone: bool
 				## Left Dead Zone
-				if target_position.x < left_dead_zone:
-					viewport_target_offset.x = left_dead_zone - target_position.x
-					_follow_target_position.x -= viewport_target_offset.x
-					dead_zone_side_reached.x = 1
+				if rel_target_position.x < screen_to_orthography.position.x:
+					camera_offset.x += rel_target_position.x - screen_to_orthography.position.x
+					outside_dead_zone = true
 				## Right Dead Zone
-				elif target_position.x > right_dead_zone:
-					viewport_target_offset.x = right_dead_zone - target_position.x
-					_follow_target_position.x -= viewport_target_offset.x
-					dead_zone_side_reached.x = -1
+				elif rel_target_position.x > screen_to_orthography.end.x:
+					camera_offset.x += rel_target_position.x - screen_to_orthography.end.x
+					outside_dead_zone = true
 
-				var top_dead_zone: float = global_position.y - viewport_dead_zone.y
-				var bottom_dead_zone: float = global_position.y + viewport_dead_zone.w
 				## Top Dead Zone
-				if target_position.y < top_dead_zone:
-					viewport_target_offset.y = top_dead_zone - target_position.y
-					_follow_target_position.y -= viewport_target_offset.y
-					dead_zone_side_reached.y = 1
+				if rel_target_position.y > screen_to_orthography.position.y:
+					camera_offset.y += rel_target_position.y - screen_to_orthography.position.y
+					outside_dead_zone = true
 				## Bottom Dead Zone
-				elif target_position.y > bottom_dead_zone:
-					viewport_target_offset.y = bottom_dead_zone - target_position.y
-					_follow_target_position.y -= viewport_target_offset.y
-					dead_zone_side_reached.y = -1
+				elif rel_target_position.y < screen_to_orthography.end.y:
+					camera_offset.y += rel_target_position.y - screen_to_orthography.end.y
+					outside_dead_zone = true
 
-				if dead_zone_side_reached != Vector2i.ZERO:
-					dead_zone_reached.emit(dead_zone_side_reached)
+				if follow_damping:
+					camera_offset = _framed_offset_dampening(camera_offset, follow_damping_value, delta)
 
+				## Viewport Positioning
 				if show_viewfinder_in_play:
-					var target_screen_position: Vector2 = Transform2D(get_viewport().canvas_transform * Transform2D(0, target_position + viewport_target_offset)).origin
-					viewport_position = target_screen_position / viewport_rect
+					var viewport_target_position: Vector3 = follow_target.global_position + (follow_target.quaternion * follow_offset)
+					if not _is_editor and follow_lookahead:
+						viewport_target_position += _get_follow_lookahead_delta(viewport_target_position, delta)
+					var viewport_world_position: Vector3 = target_position if outside_dead_zone else viewport_target_position
+					viewport_position = get_viewport().get_camera_3d().unproject_position(viewport_world_position + (follow_target.quaternion * follow_offset)) \
+						/ get_viewport().get_visible_rect().size
+
+				_set_camera_position(world_pos + quaternion * camera_offset)
+
+				_prev_position = global_position
+				_prev_rotation = quaternion
+				_prev_follow_distance = follow_distance
+
+		FollowMode.THIRD_PERSON:
+			if not _is_editor:
+				if not _has_third_person_raycaster: return
+				target_position = _get_target_position_offset()
+
+				if follow_lookahead:
+					target_position += _get_follow_lookahead_delta(target_position, delta)
+
+				if follow_damping:
+					target_position = _follow_position_damping(target_position, delta)
+			else:
+				target_position = _get_target_position_offset_distance_direction()
+				_set_follow_gizmo_line_position(follow_target.global_position)
+
+			_set_third_person_camera(target_position)
 
 
-func _set_follow_velocity(index: int, value: float):
+func _framed_offset_dampening(initial_position: Vector3, damping_value: Vector3, delta: float) -> Vector3:
+	var output: Vector3
+
+	for i in 3:
+		damping_value[i] = lerpf(max(1, damping_value[i]), damping_value[i], 1)
+	delta = lerpf(0, delta, 1)
+
+	for i in 3:
+		var value: float
+		if is_zero_approx(delta) or is_zero_approx(absf(initial_position[i])):
+			value = initial_position[i]
+		elif is_zero_approx(delta):
+			value = 0
+		else:
+			value = initial_position[i] * (1 - exp(-4.605170186 * delta / damping_value[i]))
+
+		output[i] = value
+
+	return output
+
+
+func _set_camera_position(target_position: Vector3) -> void:
+	global_position = target_position
+	_transform_output.origin = target_position
+
+
+func _set_look_at_position(delta: float) -> void:
+	var target_position: Vector3 = Vector3.ZERO
+
+	match look_at_mode:
+		LookAtMode.MIMIC:
+			target_position = get_global_transform_interpolated().origin - look_at_target.global_basis.z
+
+		LookAtMode.SIMPLE:
+			target_position = look_at_target.get_global_transform_interpolated().origin
+
+		LookAtMode.GROUP:
+			if not _has_multiple_look_at_targets:
+				target_position = _look_at_targets[_look_at_targets_single_target_index].get_global_transform_interpolated().origin
+			else:
+				var bounds: AABB = AABB(_look_at_targets[0].get_global_transform_interpolated().origin, Vector3.ZERO)
+				for node in _look_at_targets:
+					bounds = bounds.expand(node.get_global_transform_interpolated().origin)
+				target_position = bounds.get_center()
+
+	target_position += look_at_offset
+
+	var up_direction: Vector3 = _up
+	if _has_up_target and is_instance_valid(up_target):
+		up_direction = up_target.global_basis.y
+
+	var lookahead_delta: Vector3 = _get_look_at_lookahead_delta(target_position, delta, up_direction)
+	_look_at_target_output_position = target_position + lookahead_delta
+
+func _get_target_position_offset(target: Node3D = follow_target) -> Vector3:
+	if _is_editor:
+		return target.global_position + follow_offset
+	else:
+		return target.get_global_transform_interpolated().origin + follow_offset
+
+func _get_target_position_offset_distance() -> Vector3:
+	return _get_target_position_offset() + \
+	transform.basis.z * follow_distance
+
+# Used in the editor for setting initial Third Person position and angle
+func _get_target_position_offset_distance_direction() -> Vector3:
+	return _get_target_position_offset() + \
+	follow_target.global_basis.z * \
+	spring_length * \
+	Quaternion(follow_target.global_basis.x, vertical_rotation_offset) * \
+	Quaternion(follow_target.global_basis.y, horizontal_rotation_offset)
+
+
+func _set_follow_velocity(index: int, value: float) -> void:
 	_follow_velocity_ref[index] = value
 
-func _set_rotation_velocity(index: int, value: float):
-	_rotation_velocity_ref = value
+
+func _follow_position_damping(output_position: Vector3, delta: float) -> Vector3:
+	var output: Vector3 = output_position
+	for i in 3:
+		output[i] = _smooth_damp(
+			output[i],
+			_transform_output.origin[i] if not _is_third_person_follow else _follow_third_person_shape_cast.global_position[i],
+			i,
+			_follow_velocity_ref[i],
+			_set_follow_velocity,
+			follow_damping_value[i],
+			delta
+		)
+	return output
 
 
-func _reset_lookahead() -> void:
-	_lookahead_offset = Vector2.ZERO
-	_lookahead_offset_velocity_ref = Vector2.ZERO
-	_lookahead_has_prev_sample = false
+func _set_third_person_camera(follow_position: Vector3) -> void:
+	var camera_transform: Transform3D
+	if _has_third_person_raycaster:
+		## Forces the raycast to update in-between physics ticks during the _process to avoid jitter when used
+		## alongside get_global_transform_interpolated
+		_follow_third_person_shape_cast.global_position = follow_position
+		_follow_third_person_shape_cast.force_shapecast_update()
+
+		var motion: Vector3 = Vector3(_follow_third_person_shape_cast.global_basis.z * spring_length)
+
+		## Check if the raycast is intersecting with a collider
+		if _follow_third_person_shape_cast.is_colliding():
+			var shape_params: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+			shape_params.shape = _follow_third_person_shape_cast.shape
+			shape_params.transform = _follow_third_person_shape_cast.global_transform
+			shape_params.exclude = _third_person_excluded_objects
+			shape_params.motion = motion
+			shape_params.collision_mask = collision_mask
+
+			var casted_motion: PackedFloat32Array = get_world_3d().direct_space_state.cast_motion(shape_params)
+
+			camera_transform = Transform3D(
+				_follow_third_person_shape_cast.global_basis,
+				_follow_third_person_shape_cast.global_transform.origin + \
+				_follow_third_person_shape_cast.global_basis.z \
+				* (spring_length * casted_motion[1])
+			)
+
+		## If not, copy the PCam's global transform
+		else:
+			camera_transform = Transform3D(
+					_follow_third_person_shape_cast.global_basis,
+					_follow_third_person_shape_cast.global_position + motion
+			)
+
+		global_transform = camera_transform
+		_transform_output = camera_transform
+	elif _is_editor:
+		global_position = _get_target_position_offset_distance_direction()
+		global_rotation_degrees = Vector3(
+			rad_to_deg(-vertical_rotation_offset),
+			rad_to_deg(-horizontal_rotation_offset),
+				0
+		)
+		_transform_output = global_transform
 
 
-func _set_lookahead_velocity(index: int, value: float) -> void:
-	_lookahead_offset_velocity_ref[index] = value
+func _look_at_target_quat(target_position: Vector3, up_direction: Vector3 = Vector3.UP) -> Quaternion:
+	var direction: Vector3 = -(target_position - global_position).normalized()
+
+	var basis_z: Vector3 = direction.normalized()
+	var basis_x: Vector3 = up_direction.cross(basis_z)
+	var basis_y: Vector3 = basis_z.cross(basis_x.normalized())
+
+	var target_basis: Basis = Basis(basis_x, basis_y, basis_z)
+
+	if target_basis.determinant() == 0:
+		if target_basis.z == Vector3.UP:
+			global_rotation_degrees.x = -90.0
+		else:
+			global_rotation_degrees.x = 90.0
+
+		_transform_output.basis = global_basis
+		return quaternion
+
+	return target_basis.get_rotation_quaternion().normalized()
+
+func _interpolate_rotation(delta: float) -> void:
+	if _has_up_target:
+		_up = up_target.global_basis.y
+
+	var target_quat: Quaternion = _look_at_target_quat(_look_at_target_output_position, _up)
+
+	if look_at_damping:
+		var current_quat: Quaternion = quaternion.normalized()
+		var damping_time: float = max(0.0001, look_at_damping_value)
+		var t: float = min(1.0, delta / damping_time)
+
+		var dot: float = current_quat.dot(target_quat)
+
+		if dot < 0.0:
+			target_quat = -target_quat
+			dot = -dot
+
+		dot = clampf(dot, -1.0, 1.0)
+
+		var theta: float = acos(dot) * t
+		var sin_theta: float = sin(theta)
+		var sin_theta_total: float = sin(acos(dot))
+
+		if is_zero_approx(sin_theta_total): return
+
+		var ratio_a: float = cos(theta) - dot * sin_theta / sin_theta_total
+		var ratio_b: float = sin_theta / sin_theta_total
+		var output: Quaternion = current_quat * ratio_a + target_quat * ratio_b
+
+		_transform_output.basis = Basis(output)
+		quaternion = output
+	else:
+		_transform_output.basis = Basis(target_quat)
+		quaternion = target_quat
 
 
-func _get_follow_target_velocity(target_position: Vector2, delta: float) -> Vector2:
+func _smooth_damp(target_axis: float, self_axis: float, index: int, current_velocity: float, set_velocity: Callable, damping_time: float, delta: float) -> float:
+		damping_time = maxf(0.0001, damping_time)
+		var omega: float = 2 / damping_time
+		var x: float = omega * delta
+		var exponential: float = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
+		var diff: float = self_axis - target_axis
+		var _target_axis: float = target_axis
+
+		var max_change: float = INF * damping_time
+		diff = clampf(diff, -max_change, max_change)
+		target_axis = self_axis - diff
+
+		var temp: float = (current_velocity + omega * diff) * delta
+		set_velocity.call(index, (current_velocity - omega * temp) * exponential)
+		var output: float = target_axis + (diff + temp) * exponential
+
+		## To prevent overshooting
+		if (_target_axis - self_axis > 0.0) == (output > _target_axis):
+			output = _target_axis
+			set_velocity.call(index, (output - _target_axis) / delta)
+
+		return output
+
+
+func _smooth_damp_vector(current: Vector3, target: Vector3, current_velocity: Vector3, smooth_time: float, delta: float) -> Array[Vector3]:
+	var output: Vector3 = Vector3.ZERO
+	var velocity: Vector3 = current_velocity
+	var damping_time: float = maxf(0.0001, smooth_time)
+	var omega: float = 2.0 / damping_time
+	var x: float = omega * delta
+	var exponential: float = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+
+	for i in 3:
+		var diff: float = current[i] - target[i]
+		var target_axis: float = target[i]
+		var max_change: float = INF * damping_time
+		diff = clampf(diff, -max_change, max_change)
+		var temp_target: float = current[i] - diff
+		var temp: float = (velocity[i] + omega * diff) * delta
+		velocity[i] = (velocity[i] - omega * temp) * exponential
+		var out_axis: float = temp_target + (diff + temp) * exponential
+
+		## To prevent overshooting
+		if (target_axis - current[i] > 0.0) == (out_axis > target_axis):
+			out_axis = target_axis
+			velocity[i] = 0.0 if is_zero_approx(delta) else (out_axis - target_axis) / delta
+
+		output[i] = out_axis
+
+	# Return [output, velocity] - access by index [0] and [1]
+	return [output, velocity]
+
+
+func _reset_follow_lookahead() -> void:
+	_lookahead_follow_velocity = Vector3.ZERO
+	_lookahead_follow_smooth_velocity = Vector3.ZERO
+
+
+func _reset_look_at_lookahead() -> void:
+	_lookahead_look_at_velocity = Vector3.ZERO
+	_lookahead_look_at_smooth_velocity = Vector3.ZERO
+
+
+func _get_follow_target_velocity(target_position: Vector3, delta: float) -> Vector3:
+	# Use cached type check for performance
 	match _follow_target_physics_class:
 		FollowTargetPhysicsClass.CHARACTERBODY:
-			return _character_body_2d.velocity
+			return _character_body_3d.velocity
 		FollowTargetPhysicsClass.RIGIDBODY:
-			return _rigid_body_2d.linear_velocity
+			return _rigid_body_3d.linear_velocity
 		FollowTargetPhysicsClass.OTHER:
+			# Optional extension points for custom controllers
 			if follow_mode != FollowMode.GROUP:
 				if follow_target.has_method(&"get_velocity"):
 					var v = follow_target.call(&"get_velocity")
-					if v is Vector2:
+					if v is Vector3:
 						return v
 
 				var prop_v = follow_target.get(&"velocity")
-				if prop_v is Vector2:
+				if prop_v is Vector3:
 					return prop_v
 
-	if not _lookahead_has_prev_sample:
-		_lookahead_has_prev_sample = true
-		_lookahead_sample_pos_prev = target_position
-		return Vector2.ZERO
-
-	var current_position: Vector2
+	# Fallback: estimate from position delta using raw target position
+	var current_position: Vector3
 	if follow_mode == FollowMode.GROUP:
 		if _has_multiple_follow_targets:
 			current_position = target_position
@@ -981,161 +1774,144 @@ func _get_follow_target_velocity(target_position: Vector2, delta: float) -> Vect
 	else:
 		current_position = _get_target_position_offset()
 
-	if not _lookahead_has_prev_sample:
-		_lookahead_has_prev_sample = true
-		_lookahead_sample_pos_prev = current_position
-		return Vector2.ZERO
+	if not _lookahead_follow_has_prev_sample:
+		_lookahead_follow_has_prev_sample = true
+		_lookahead_follow_sample_pos_prev = current_position
+		return Vector3.ZERO
 
-	var velocity: Vector2 = (current_position - _lookahead_sample_pos_prev) / maxf(delta, 0.0001)
-	_lookahead_sample_pos_prev = current_position
+	var vel: Vector3 = (current_position - _lookahead_follow_sample_pos_prev) / maxf(delta, 0.0001)
+	_lookahead_follow_sample_pos_prev = current_position
+	return vel
 
-	return velocity
+
+func _get_look_at_target_velocity(delta: float) -> Vector3:
+	# For look_at, we don't have cached physics bodies, so try alternative approaches
+	var target: Node3D = null
+
+	# Get the appropriate look_at target
+	if _has_multiple_look_at_targets and not _look_at_targets.is_empty():
+		# For multiple targets, we could average velocities or use first target
+		# For now, use the first target
+		target = _look_at_targets[0]
+	elif look_at_target:
+		target = look_at_target
+
+	if not target:
+		return Vector3.ZERO
+
+	# Try to get velocity from physics bodies
+	if target is CharacterBody3D:
+		return (target as CharacterBody3D).velocity
+	elif target is RigidBody3D:
+		return (target as RigidBody3D).linear_velocity
+
+	# Optional extension points for custom controllers
+	if target.has_method(&"get_velocity"):
+		var v = target.call(&"get_velocity")
+		if v is Vector3:
+			return v
+
+	var prop_v = target.get(&"velocity")
+	if prop_v is Vector3:
+		return prop_v
+
+	# Fallback: estimate from position delta
+	var current_pos: Vector3 = target.get_global_transform_interpolated().origin
+
+	if not _lookahead_look_at_has_prev_sample:
+		_lookahead_look_at_has_prev_sample = true
+		_lookahead_look_at_sample_pos_prev = current_pos
+		return Vector3.ZERO
+
+	var vel: Vector3 = (current_pos - _lookahead_look_at_sample_pos_prev) / maxf(delta, 0.0001)
+	_lookahead_look_at_sample_pos_prev = current_pos
+	return vel
 
 
-func _apply_lookahead(target_position: Vector2, delta: float) -> Vector2:
-	var velocity: Vector2 = _get_follow_target_velocity(target_position, delta)
+func _get_follow_lookahead_delta(target_position: Vector3, delta: float) -> Vector3:
+	# Lookahead should only run at runtime, not in the editor
+	if not follow_lookahead:
+		_lookahead_follow_reset = true
+		return Vector3.ZERO
 
-	if lookahead_max:
-		velocity = Vector2(
-			clampf(velocity.x, -lookahead_max_value.x, lookahead_max_value.x),
-			clampf(velocity.y, -lookahead_max_value.y, lookahead_max_value.y),
-		)
+	if _lookahead_follow_reset:
+		_reset_follow_lookahead()
+		_lookahead_follow_reset = false
 
-	var desired: Vector2 = velocity * lookahead_time
-	for i in 2:
-		# Determine if moving toward desired (accelerating) or away from it (decelerating)
-		var is_accelerating: bool = signf(desired[i] - _lookahead_offset[i]) == signf(desired[i])
-		var smooth_time: float
-		var lookahead_is_smooth: bool
-
-		if is_accelerating:
-			lookahead_is_smooth = _has_lookahead_acceleration
-			smooth_time = lookahead_acceleration
-		else:
-			lookahead_is_smooth = _has_lookahead_deceleration
-			smooth_time = lookahead_deceleration
-
-		if lookahead_is_smooth:
-			_lookahead_offset[i] = _smooth_damp(
-				desired[i],
-				_lookahead_offset[i],
-				i,
-				_lookahead_offset_velocity_ref[i],
-				_set_lookahead_velocity,
-				smooth_time,
-				delta
+	if not is_zero_approx(delta):
+		var velocity: Vector3 = _get_follow_target_velocity(target_position, delta)
+		if follow_lookahead_max:
+			velocity = Vector3(
+				clampf(velocity.x, -follow_lookahead_max_value.x, follow_lookahead_max_value.x),
+				clampf(velocity.y, -follow_lookahead_max_value.y, follow_lookahead_max_value.y),
+				clampf(velocity.z, -follow_lookahead_max_value.z, follow_lookahead_max_value.z)
 			)
-		else:
-			_lookahead_offset[i] = desired[i]
 
-	return target_position + _lookahead_offset
+		var slowing: bool = velocity.length_squared() < _lookahead_follow_velocity.length_squared()
+		var smooth_time: float = follow_lookahead_deceleration if slowing else follow_lookahead_acceleration
+		var result: Array[Vector3] = _smooth_damp_vector(_lookahead_follow_velocity, velocity, _lookahead_follow_smooth_velocity, smooth_time, delta)
+		_lookahead_follow_velocity = result[0]
+		_lookahead_follow_smooth_velocity = result[1]
 
-
-func _interpolate_position(target_position: Vector2, delta: float) -> void:
-	var output_rotation: float = global_transform.get_rotation()
-	if rotate_with_target:
-		if rotation_damping and not Engine.is_editor_hint():
-			output_rotation = _smooth_damp(
-				follow_target.get_rotation() + rotation_offset,
-				_transform_output.get_rotation(),
-				0,
-				_rotation_velocity_ref,
-				_set_rotation_velocity,
-				rotation_damping_value,
-				delta
-			)
-		else:
-			output_rotation = follow_target.get_rotation() + rotation_offset
-
-	## Applies the raw target position to the PCam2D
-	global_position = target_position
-
-	## Applies Damping to the Transform2D output
-	if not Engine.is_editor_hint():
-		if follow_damping:
-			for i in 2:
-				target_position[i] = _smooth_damp(
-					global_position[i],
-					_transform_output.origin[i],
-					i,
-					_follow_velocity_ref[i],
-					_set_follow_velocity,
-					follow_damping_value[i],
-					delta
-				)
-
-	if _limit_inactive_pcam and not _tween_skip:
-		target_position = _set_limit_clamp_position(target_position)
-
-	_transform_output = Transform2D(output_rotation, target_position)
+	return _lookahead_follow_velocity * follow_lookahead_time
 
 
-func _smooth_damp(target_axis: float, self_axis: float, index: int, current_velocity: float, set_velocity: Callable, damping_time: float, delta: float) -> float:
-	damping_time = maxf(0.0001, damping_time)
-	var omega: float = 2 / damping_time
-	var x: float = omega * delta
-	var exponential: float = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x)
-	var diff: float = self_axis - target_axis
-	var _target_axis: float = target_axis
+func _get_look_at_lookahead_delta(position: Vector3, delta: float, up_direction: Vector3) -> Vector3:
+	# Lookahead should only run at runtime, not in the editor
+	if not look_at_lookahead or _is_editor:
+		_lookahead_look_at_reset = true
+		return Vector3.ZERO
 
-	var max_change: float = INF * damping_time
-	diff = clampf(diff, -max_change, max_change)
-	target_axis = self_axis - diff
+	if _lookahead_look_at_reset:
+		_reset_look_at_lookahead()
+		_lookahead_look_at_reset = false
 
-	var temp: float = (current_velocity + omega * diff) * delta
-	set_velocity.call(index, (current_velocity - omega * temp) * exponential)
-	var output: float = target_axis + (diff + temp) * exponential
+	if not is_zero_approx(delta):
+		# Get velocity directly from physics body if available, otherwise estimate from position
+		var velocity: Vector3 = _get_look_at_target_velocity(delta)
 
-	## To prevent overshooting
-	if (_target_axis - self_axis > 0.0) == (output > _target_axis):
-		output = _target_axis
-		set_velocity.call(index, (output - _target_axis) / delta)
+		# Clamp velocity before smoothing to ensure the limit is respected
+		if look_at_lookahead_max:
+			velocity = velocity.limit_length(look_at_lookahead_max_value)
 
-	return output
+		var slowing: bool = velocity.length_squared() < _lookahead_look_at_velocity.length_squared()
+		var smooth_time: float = look_at_lookahead_deceleration if slowing else look_at_lookahead_acceleration
+		var result: Array[Vector3] = _smooth_damp_vector(_lookahead_look_at_velocity, velocity, _lookahead_look_at_smooth_velocity, smooth_time, delta)
+		_lookahead_look_at_velocity = result[0]
+		_lookahead_look_at_smooth_velocity = result[1]
 
+	var lookahead_delta: Vector3 = _lookahead_look_at_velocity * look_at_lookahead_time
 
-func _set_limit_clamp_position(value: Vector2) -> Vector2:
-	var camera_frame_rect_size: Vector2 = _camera_frame_rect().size
-	value.x = clampf(value.x, _limit_sides.x + camera_frame_rect_size.x / 2, _limit_sides.z - camera_frame_rect_size.x / 2)
-	value.y = clampf(value.y, _limit_sides.y + camera_frame_rect_size.y / 2, _limit_sides.w - camera_frame_rect_size.y / 2)
-	return value
+	return lookahead_delta
 
 
-func _draw() -> void:
-	if not Engine.is_editor_hint(): return
-
-	if frame_preview and not _is_active:
-		draw_rect(_camera_frame_rect(), Color("3ab99a"), false, 2)
-
-
-func _camera_frame_rect() -> Rect2:
-	var screen_size_zoom: Vector2 = Vector2(_phantom_camera_manager.screen_size.x / get_zoom().x, _phantom_camera_manager.screen_size.y / get_zoom().y)
-
-	return Rect2(-screen_size_zoom / 2, screen_size_zoom)
+func _project_onto_plane(value: Vector3, up_direction: Vector3) -> Vector3:
+	if up_direction == Vector3.ZERO:
+		return value
+	return value - up_direction.normalized() * value.dot(up)
 
 
-func _on_tile_map_changed() -> void:
-	update_limit_all_sides()
-
-
-func _get_target_position_offset() -> Vector2:
-	return follow_target.global_position + follow_offset
+func _get_raw_unprojected_position() -> Vector2:
+	return get_viewport().get_camera_3d().unproject_position(follow_target.get_global_transform_interpolated().origin + follow_offset)
 
 
 func _on_dead_zone_changed() -> void:
-	global_position = _get_target_position_offset()
+	global_position = _get_target_position_offset_distance()
 
 
-func _draw_camera_2d_limit() -> void:
-	if not is_instance_valid(_phantom_camera_manager): return
-	_phantom_camera_manager.draw_limit_2d.emit(draw_limits)
+func _set_layer(current_layers: int, layer_number: int, value: bool) -> int:
+	var mask: int = current_layers
 
-
-func _check_limit_is_not_default() -> void:
-	if _limit_sides == _limit_sides_default:
-		_limit_inactive_pcam = false
+	# From https://github.com/godotengine/godot/blob/51991e20143a39e9ef0107163eaf283ca0a761ea/scene/3d/camera_3d.cpp#L638
+	if layer_number < 1 or layer_number > 20:
+		printerr("Render layer must be between 1 and 20.")
 	else:
-		_limit_inactive_pcam = true
+		if value:
+			mask |= 1 << (layer_number - 1)
+		else:
+			mask &= ~(1 << (layer_number - 1))
+
+	return mask
 
 
 func _check_visibility() -> void:
@@ -1143,6 +1919,8 @@ func _check_visibility() -> void:
 
 
 func _follow_target_tree_exiting(target: Node) -> void:
+	_lookahead_follow_reset = true
+	_reset_follow_lookahead()
 	if target == follow_target:
 		_should_follow = false
 	if _follow_targets.has(target):
@@ -1162,18 +1940,17 @@ func _should_follow_checker() -> void:
 
 
 func _follow_targets_size_check() -> void:
+	_lookahead_follow_reset = true
+	_reset_follow_lookahead()
 	var targets_size: int = 0
-	_follow_target_physics_based = false
 	_follow_targets = []
 	for i in follow_targets.size():
-		if follow_targets[i] == null: continue
-		if is_instance_valid(follow_targets[i]):
-			_follow_targets.append(follow_targets[i])
-			targets_size += 1
-			_follow_targets_single_target_index = i
-			_check_physics_body(follow_targets[i])
-			if not follow_targets[i].tree_exiting.is_connected(_follow_target_tree_exiting):
-				follow_targets[i].tree_exiting.connect(_follow_target_tree_exiting.bind(follow_targets[i]))
+		if not is_instance_valid(follow_targets[i]): continue
+		_follow_targets.append(follow_targets[i])
+		targets_size += 1
+		_follow_targets_single_target_index = i
+		if not _follow_targets[i].tree_exiting.is_connected(_follow_target_tree_exiting):
+			_follow_targets[i].tree_exiting.connect(_follow_target_tree_exiting.bind(follow_targets[i]))
 
 	match targets_size:
 		0:
@@ -1182,52 +1959,87 @@ func _follow_targets_size_check() -> void:
 		1:
 			_should_follow = true
 			_has_multiple_follow_targets = false
+			_check_physics_body(_follow_targets[_follow_targets_single_target_index])
 		_:
 			_should_follow = true
 			_has_multiple_follow_targets = true
 
 
-func _noise_emitted(emitter_noise_output: Transform2D, emitter_layer: int) -> void:
+func _look_at_target_tree_exiting(target: Node) -> void:
+	_lookahead_look_at_reset = true
+	_reset_look_at_lookahead()
+	if target == look_at_target:
+		_should_look_at = false
+	if _look_at_targets.has(target):
+		_look_at_targets.erase(target)
+
+
+func _up_target_tree_exiting() -> void:
+	_has_up_target = false
+
+
+func _should_look_at_checker() -> void:
+	if look_at_mode == LookAtMode.NONE:
+		_should_look_at = false
+		return
+
+	if not look_at_mode == LookAtMode.GROUP:
+		if is_instance_valid(look_at_target):
+			_should_look_at = true
+		else:
+			_should_look_at = false
+
+
+func _look_at_targets_size_check() -> void:
+	_lookahead_look_at_reset = true
+	_reset_look_at_lookahead()
+	var targets_size: int = 0
+	_look_at_targets = []
+	for i in look_at_targets.size():
+		if not is_instance_valid(look_at_targets[i]): continue
+		_look_at_targets.append(look_at_targets[i])
+		targets_size += 1
+		_look_at_targets_single_target_index = i
+		if not look_at_targets[i].tree_exiting.is_connected(_look_at_target_tree_exiting):
+			look_at_targets[i].tree_exiting.connect(_look_at_target_tree_exiting.bind(look_at_targets[i]))
+
+	match targets_size:
+		0:
+			_should_look_at = false
+			_has_multiple_look_at_targets = false
+		1:
+			_should_look_at = true
+			_has_multiple_look_at_targets = false
+		_:
+			_should_look_at = true
+			_has_multiple_look_at_targets = true
+
+
+func _noise_emitted(emitter_noise_output: Transform3D, emitter_layer: int) -> void:
 	if noise_emitter_layer & emitter_layer != 0:
 		noise_emitted.emit(emitter_noise_output)
 
 
-func _set_layer(current_layers: int, layer_number: int, value: bool) -> int:
-	var mask: int = current_layers
-
-	# From https://github.com/godotengine/godot/blob/51991e20143a39e9ef0107163eaf283ca0a761ea/scene/3d/camera_3d.cpp#L638
-	if layer_number < 1 or layer_number > 20:
-		printerr("Render layer must be between 1 and 20.")
-	else:
-		if value:
-			mask |= 1 << (layer_number - 1)
-		else:
-			mask &= ~(1 << (layer_number - 1))
-
-	return mask
-
-
-func _check_physics_body(target: Node2D) -> void:
+func _check_physics_body(target: Node3D) -> void:
 	# Reset cached physics references
-	_character_body_2d = null
-	_rigid_body_2d = null
+	_character_body_3d = null
+	_rigid_body_3d = null
 	_follow_target_physics_class = FollowTargetPhysicsClass.OTHER
 
-	if target is PhysicsBody2D:
+	if target is PhysicsBody3D:
 		# Cache the type and reference for performance
-		if target is CharacterBody2D:
-			_character_body_2d = target as CharacterBody2D
+		if target is CharacterBody3D:
+			_character_body_3d = target as CharacterBody3D
 			_follow_target_physics_class = FollowTargetPhysicsClass.CHARACTERBODY
-		elif target is RigidBody2D:
-			_rigid_body_2d = target as RigidBody2D
+		elif target is RigidBody3D:
+			_rigid_body_3d = target as RigidBody3D
 			_follow_target_physics_class = FollowTargetPhysicsClass.RIGIDBODY
 
-		var show_jitter_tips := ProjectSettings.get_setting(_constants.SETTING_JITTER_TIPS)
+		var show_jitter_tips := ProjectSettings.get_setting("phantom_camera/tips/show_jitter_tips")
 		var physics_interpolation_enabled := ProjectSettings.get_setting("physics/common/physics_interpolation")
 
-		## NOTE - Feature Toggle
 		if not physics_interpolation_enabled and _follow_target_physics_based and show_jitter_tips == null:
-			printerr("Physics Interpolation is disabled in the Project Settings, recommend enabling it to smooth out physics-based camera movement")
+			printerr("Physics Interpolation is disabled in the Project Settings, recommend enabling it to smooth out physics-based camera movement.")
 			print_rich("This tip can be disabled from within [code]Project Settings / Phantom Camera / Tips / Show Jitter Tips[/code]")
 		_follow_target_physics_based = true
 	else:
@@ -1239,93 +2051,109 @@ func _is_parents_physics(target: Node = self) -> void:
 	var current_node: Node = target
 	while current_node:
 		current_node = current_node.get_parent()
-		if not current_node is PhysicsBody2D: continue
+		if not current_node is PhysicsBody3D: continue
 		_follow_target_physics_based = true
+
+
+func _camera_resource_changed() -> void:
+	camera_3d_resource_changed.emit()
+
+
+func _set_follow_gizmo_line_position(target_position: Vector3) -> void:
+	if _is_editor:
+		_follow_target_position = target_position
+
+func _check_draw_gizmo() -> void:
+	if _draw_follow_gizmo_line or _draw_look_at_gizmo_line:
+		_draw_gizmo = true
+	else:
+		_draw_gizmo = false
+		update_gizmos()
+
+#endregion
+
+#region Public Functions
+
+# TBD
+#func get_unprojected_position() -> Vector2:
+	#var unprojected_position: Vector2 = _get_raw_unprojected_position()
+	#var viewport_width: float = get_viewport().size.x
+	#var viewport_height: float = get_viewport().size.y
+	#var camera_aspect: Camera3D.KeepAspect = get_viewport().get_camera_3d().keep_aspect
+	#var visible_rect_size: Vector2 = get_viewport().size
+#
+	#unprojected_position = unprojected_position - visible_rect_size / 2
+	#if camera_aspect == Camera3D.KeepAspect.KEEP_HEIGHT:
+##	print("Landscape View")
+		#var aspect_ratio_scale: float = viewport_width / viewport_height
+		#unprojected_position.x = (unprojected_position.x / aspect_ratio_scale + 1) / 2
+		#unprojected_position.y = (unprojected_position.y + 1) / 2
+	#else:
+##	print("Portrait View")
+		#var aspect_ratio_scale: float = viewport_height / viewport_width
+		#unprojected_position.x = (unprojected_position.x + 1) / 2
+		#unprojected_position.y = (unprojected_position.y / aspect_ratio_scale + 1) / 2
+#
+	#return unprojected_position
+
+
+## Returns the [Transform3D] value based on the [member follow_mode] / [member look_at_mode] target value.
+func get_transform_output() -> Transform3D:
+	return _transform_output
+
+
+## Returns the noise [Transform3D] value.
+func get_noise_transform() -> Transform3D:
+	return _transform_noise
+
+
+## Emits a noise based on a custom [Transform3D] value.[br]
+## Use this function if you wish to make use of external noise patterns from, for example, other addons.
+func emit_noise(value: Transform3D) -> void:
+	noise_emitted.emit(value)
+
+
+## Teleports the [param PhantomCamera3D] and [Camera3D] to their designated position,
+## bypassing the damping process.
+func teleport_position() -> void:
+	_follow_velocity_ref = Vector3.ZERO
+	_lookahead_follow_reset = true
+	_reset_follow_lookahead()
+	_lookahead_look_at_reset = true
+	_reset_look_at_lookahead()
+	_set_follow_position(0.0)
+	_transform_output.origin = _follow_target_output_position
+	_phantom_camera_manager.pcam_teleport.emit(self)
+
+
+# TODO: Enum link does link to anywhere is being tracked in: https://github.com/godotengine/godot/issues/106828
+## Returns [code]true[/code] if this [param PhantomCamera3D]'s [member follow_mode] is not set to [constant FollowMode.NONE]
+## and has a valid [member follow_target].
+func is_following() -> bool:
+	return _should_follow
+
+# TODO: Enum link does link to anywhere is being tracked in: https://github.com/godotengine/godot/issues/106828
+## Returns [code]true[/code] if this [param PhantomCamera3D]'s [member look_at_mode] is not set to [constant LookAtMode.NONE]
+## and has a valid [member look_at_target].
+func is_looking() -> bool:
+	return _should_look_at
+
+
+## Returns the world space coordinate of where the target the camera is following.
+## In most cases, this is the
+func get_follow_target_position() -> Vector3:
+	return _follow_target_position
+
+## Returns the world space coordinate of where the camera is looking at.
+func get_look_at_target_position() -> Vector3:
+	return _look_at_target_output_position
 
 #endregion
 
 
-#region Public Functions
+#region Setter & Getter Functions
 
-## Updates the limit sides based what has been set to define it
-## This should be automatic, but can be called manually if need be.
-func update_limit_all_sides() -> void:
-	var limit_rect: Rect2
-
-	if not is_instance_valid(_limit_node):
-		_limit_sides.x = limit_left
-		_limit_sides.y = limit_top
-		_limit_sides.z = limit_right
-		_limit_sides.w = limit_bottom
-	elif _limit_node is TileMapLayer:
-		var tile_map: TileMapLayer = _limit_node
-
-		if not tile_map.tile_set: return # TODO: This should be removed once https://github.com/godotengine/godot/issues/96898 is resolved
-
-		var tile_map_size: Vector2 = Vector2(tile_map.get_used_rect().size) * Vector2(tile_map.tile_set.tile_size) * tile_map.get_scale()
-		var tile_map_position: Vector2 = tile_map.global_position + Vector2(tile_map.get_used_rect().position) * Vector2(tile_map.tile_set.tile_size) * tile_map.get_scale()
-
-		## Calculates the Rect2 based on the Tile Map position and size + margin
-		limit_rect = Rect2(
-			tile_map_position + Vector2(limit_margin.x, limit_margin.y),
-			tile_map_size - Vector2(limit_margin.x, limit_margin.y) - Vector2(limit_margin.z, limit_margin.w)
-		)
-
-		# Left
-		_limit_sides.x = roundi(limit_rect.position.x)
-		# Top
-		_limit_sides.y = roundi(limit_rect.position.y)
-		# Right
-		_limit_sides.z = roundi(limit_rect.position.x + limit_rect.size.x)
-		# Bottom
-		_limit_sides.w = roundi(limit_rect.position.y + limit_rect.size.y)
-	elif _limit_node is CollisionShape2D:
-		var collision_shape_2d: CollisionShape2D = _limit_node as CollisionShape2D
-
-		if not collision_shape_2d.get_shape(): return
-
-		var shape_2d: Shape2D = collision_shape_2d.get_shape()
-		var shape_2d_size: Vector2 = shape_2d.get_rect().size
-		var shape_2d_position: Vector2 = collision_shape_2d.global_position + Vector2(shape_2d.get_rect().position)
-
-		## Calculates the Rect2 based on the Tile Map position and size
-		limit_rect = Rect2(shape_2d_position, shape_2d_size)
-
-		## Calculates the Rect2 based on the Tile Map position and size + margin
-		limit_rect = Rect2(
-			limit_rect.position + Vector2(limit_margin.x, limit_margin.y),
-			limit_rect.size - Vector2(limit_margin.x, limit_margin.y) - Vector2(limit_margin.z, limit_margin.w)
-		)
-
-		# Left
-		_limit_sides.x = roundi(limit_rect.position.x)
-		# Top
-		_limit_sides.y = roundi(limit_rect.position.y)
-		# Right
-		_limit_sides.z = roundi(limit_rect.position.x + limit_rect.size.x)
-		# Bottom
-		_limit_sides.w = roundi(limit_rect.position.y + limit_rect.size.y)
-
-	_check_limit_is_not_default()
-	if not _is_active: return
-	if not is_instance_valid(_phantom_camera_manager): return
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_LEFT, _limit_sides.x)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_TOP, _limit_sides.y)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_RIGHT, _limit_sides.z)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_BOTTOM, _limit_sides.w)
-	_phantom_camera_manager.draw_limit_2d.emit(draw_limits)
-
-
-func reset_limit() -> void:
-	if not is_instance_valid(_phantom_camera_manager): return
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_LEFT, _limit_sides_default.x)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_TOP, _limit_sides_default.y)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_RIGHT, _limit_sides_default.z)
-	_phantom_camera_manager.limit_2d_changed.emit(SIDE_BOTTOM, _limit_sides_default.w)
-	_phantom_camera_manager.draw_limit_2d.emit(draw_limits)
-
-
-## Assigns the value of the [param has_tweened] property.
+## Assigns the value of the [param has_tweened] property.[br]
 ## [b][color=yellow]Important:[/color][/b] This value can only be changed
 ## from the [PhantomCameraHost] script.
 func set_tween_skip(caller: Node, value: bool) -> void:
@@ -1336,52 +2164,6 @@ func set_tween_skip(caller: Node, value: bool) -> void:
 ## Returns the current [param has_tweened] value.
 func get_tween_skip() -> bool:
 	return _tween_skip
-
-## Returns the [Transform2D] value based on the [member follow_mode] / [member look_at_mode] target value.
-func get_transform_output() -> Transform2D:
-	return _transform_output
-
-
-## Returns the noise [Transform2D] value.
-func get_noise_transform() -> Transform2D:
-	return _transform_noise
-
-
-## Emits a noise based on a custom [Transform2D] value.[br]
-## Use this function if you wish to make use of external noise patterns from, for example, other addons.
-func emit_noise(value: Transform2D) -> void:
-	noise_emitted.emit(value)
-
-
-## Teleports the [param PhantomCamera2D] and [Camera2D] to their designated position,
-## bypassing the damping process.
-func teleport_position() -> void:
-	_follow_velocity_ref = Vector2.ZERO
-	_reset_lookahead()
-	_set_follow_position(0.0)
-	_transform_output.origin = _follow_target_position
-	_phantom_camera_manager.pcam_teleport.emit(self)
-
-
-# TODO: Enum link does link to anywhere is being tracked in: https://github.com/godotengine/godot/issues/106828
-## Returns true if this [param PhantomCamera2D]'s [member follow_mode] is not set to [enum FollowMode]
-## and has a valid [member follow_target].
-func is_following() -> bool:
-	return _should_follow
-
-#endregion
-
-
-#region Setter & Getter Functions
-
-## Assigns new [member zoom] value.
-func set_zoom(value: Vector2) -> void:
-	zoom = value
-	queue_redraw()
-
-## Gets current [member zoom] value.
-func get_zoom() -> Vector2:
-	return zoom
 
 
 ## Assigns new [member priority] value.
@@ -1394,29 +2176,26 @@ func set_priority(value: int) -> void:
 	if not is_node_ready(): return
 	if not Engine.has_singleton(_constants.PCAM_MANAGER_NODE_NAME): return
 	Engine.get_singleton(_constants.PCAM_MANAGER_NODE_NAME).pcam_priority_changed.emit(self)
-## Gets current [member priority] value.
+## Gets current [param Priority] value.
 func get_priority() -> int:
 	return priority
 
 
-## Assigns a new PhantomCameraTween resource to the PhantomCamera2D
+## Assigns a new [PhantomCameraTween] resource to the [param PhantomCamera3D].
 func set_tween_resource(value: PhantomCameraTween) -> void:
 	tween_resource = value
-
-## Gets the PhantomCameraTween resource assigned to the PhantomCamera2D
+## Gets the [param PhantomCameraTween] resource assigned to the [param PhantomCamera3D].
 ## Returns null if there's nothing assigned to it.
 func get_tween_resource() -> PhantomCameraTween:
 	return tween_resource
-
 
 ## Assigns a new [param Tween Duration] to the [member tween_resource] value.[br]
 ## The duration value is in seconds.
 func set_tween_duration(value: float) -> void:
 	tween_resource.duration = value
 
-## Gets the current [param Tween Duration] value inside the
-## [member tween_resource].[br]
-## The duration value is in seconds.
+## Gets the current [param Tween] Duration value. The duration value is in
+## [param seconds].
 func get_tween_duration() -> float:
 	if tween_resource:
 		return tween_resource.duration
@@ -1424,13 +2203,12 @@ func get_tween_duration() -> float:
 		return 0.0 # Makes tween instant
 
 
-## Assigns a new [param Tween Transition] value inside the
-## [member tween_resource].
+## Assigns a new [param Tween Transition] to the [member tween_resource] value.[br]
+## The duration value is in seconds.
 func set_tween_transition(value: int) -> void:
 	tween_resource.transition = value
 
-## Gets the current [param Tween Transition] value  inside the
-## [member tween_resource].
+## Gets the current [param Tween Transition] value.
 func get_tween_transition() -> int:
 	if tween_resource:
 		return tween_resource.transition
@@ -1438,33 +2216,32 @@ func get_tween_transition() -> int:
 		return 0 # Equals TransitionType.LINEAR
 
 
-## Assigns a new [param Tween Ease] value inside the [member tween_resource].
+## Assigns a new [param Tween Ease] to the [member tween_resource] value.[br]
+## The duration value is in seconds.
 func set_tween_ease(value: int) -> void:
 	tween_resource.ease = value
 
-## Gets the current [param Tween Ease] value inside the [member tween_resource].
+## Gets the current [param Tween Ease] value.
 func get_tween_ease() -> int:
 	if tween_resource:
 		return tween_resource.ease
 	else:
 		return 2 # Equals EaseType.EASE_IN_OUT
 
-
-## Sets the [param PhantomCamera2D] active state.[br]
+## Sets the [param PhantomCamera3D] active state[br]
 ## [b][color=yellow]Important:[/color][/b] This value can only be changed
 ## from the [PhantomCameraHost] script.
-func set_is_active(node, value) -> void:
+func set_is_active(node: Node, value: bool) -> void:
 	if node is PhantomCameraHost:
 		_is_active = value
 		if follow_mode == FollowMode.FRAMED:
+			_is_previous_tick_valid = false
 			_center_on_active = center_on_active
-		queue_redraw()
 	else:
 		printerr("PCams can only be set from the PhantomCameraHost")
-
-## Gets current active state of the [param PhantomCamera2D].
-## If it returns true, it means the [param PhantomCamera2D] is what the
-## [param Camera2D] is currently following.
+## Gets current active state of the [param PhantomCamera3D].
+## If it returns true, it means the [param PhantomCamera3D] is what the
+## [param Camera3D] is currently following.
 func is_active() -> bool:
 	return _is_active
 
@@ -1472,10 +2249,10 @@ func is_active() -> bool:
 ## Enables or disables the [member tween_on_load].
 func set_tween_on_load(value: bool) -> void:
 	tween_on_load = value
-
 ## Gets the current [member tween_on_load] value.
 func get_tween_on_load() -> bool:
 	return tween_on_load
+
 
 ## Sets the [member host_layers] value.
 func set_host_layers(value: int) -> void:
@@ -1491,19 +2268,27 @@ func set_host_layers_value(layer: int, value: bool) -> void:
 func get_host_layers() -> int:
 	return host_layers
 
+## Used by [PhantomCameraHost] to determine if a default pyramid shape should be assigned to the ShapeCast3D used
+## for Third Person Follow.
+func has_third_person_shape() -> bool:
+	return _has_third_person_shape
 
-## Gets the current follow mode as an enum int based on [enum FollowMode].[br]
-## [b]Note:[/b] Setting [enum FollowMode] purposely not added.
-## A separate PCam should be used instead.
+
+## Gets the current follow mode as an enum int based on [member FollowMode] enum.[br]
+## [b]Note:[/b] Setting [member follow_mode] has purposely not been added.
+## A separate [param PhantomCamera3D] instance should be used instead.
 func get_follow_mode() -> int:
 	return follow_mode
 
 
-## Assigns a new [Node2D] as the [member follow_target].
-func set_follow_target(value: Node2D) -> void:
+## Assigns a new [Node3D] as the [member follow_target].
+func set_follow_target(value: Node3D) -> void:
 	if follow_mode == FollowMode.NONE or follow_mode == FollowMode.GROUP: return
 	if follow_target == value: return
 	follow_target = value
+	_lookahead_follow_reset = true
+	_lookahead_follow_has_prev_sample = false
+	_reset_follow_lookahead()
 	_follow_target_physics_based = false
 	if is_instance_valid(value):
 		if follow_mode == FollowMode.PATH:
@@ -1514,59 +2299,55 @@ func set_follow_target(value: Node2D) -> void:
 		else:
 			_should_follow = true
 		_check_physics_body(value)
+		if follow_mode == FollowMode.THIRD_PERSON and is_instance_valid(_follow_third_person_shape_cast):
+			_follow_third_person_shape_cast.add_exception_rid(follow_target)
 		if not follow_target.tree_exiting.is_connected(_follow_target_tree_exiting):
 			follow_target.tree_exiting.connect(_follow_target_tree_exiting.bind(follow_target))
 	else:
-		_should_follow = false
-	_reset_lookahead()
+		if not follow_mode == FollowMode.GROUP:
+			_should_follow = false
 	follow_target_changed.emit()
+	update_gizmos()
 	notify_property_list_changed()
-
-## Erases the current [member follow_target].
+## Removes the current [Node3D] [member follow_target].
 func erase_follow_target() -> void:
-	if follow_target == null: return
-	_should_follow = false
+	_lookahead_follow_reset = true
+	_reset_follow_lookahead()
 	follow_target = null
-	_follow_target_physics_based = false
-	_character_body_2d = null
-	_rigid_body_2d = null
-	_follow_target_physics_class = FollowTargetPhysicsClass.OTHER
-	follow_target_changed.emit()
-
-## Gets the current [member follow_target].
-func get_follow_target() -> Node2D:
+## Gets the current Node3D target.
+func get_follow_target() -> Node3D:
 	return follow_target
 
 
-## Assigns a new [Path2D] to the [member follow_path].
-func set_follow_path(value: Path2D) -> void:
+## Assigns a new [Path3D] to the [member follow_path] property.
+func set_follow_path(value: Path3D) -> void:
 	follow_path = value
 	if is_instance_valid(follow_path):
 		_should_follow_checker()
 	else:
 		_should_follow = false
 
-## Erases the current [Path2D] from the [member follow_path] property.
+## Erases the current [Path3D] from [member follow_path] property.
 func erase_follow_path() -> void:
 	follow_path = null
 
-## Gets the current [Path2D] from the [member follow_path].
-func get_follow_path() -> Path2D:
+## Gets the current [Path3D] from the [member follow_path] property.
+func get_follow_path() -> Path3D:
 	return follow_path
 
 
 ## Assigns a new [param follow_targets] array value.
-func set_follow_targets(value: Array[Node2D]) -> void:
-	if follow_mode != FollowMode.GROUP: return
+func set_follow_targets(value: Array[Node3D]) -> void:
+	if not follow_mode == FollowMode.GROUP: return
 	if follow_targets == value: return
 	follow_targets = value
 	_follow_targets_size_check()
-	_reset_lookahead()
 
-## Appends a single [Node2D] to [member follow_targets].
-func append_follow_targets(value: Node2D) -> void:
+
+## Adds a single [Node3D] to [member follow_targets] array.
+func append_follow_targets(value: Node3D) -> void:
 	if not is_instance_valid(value):
-		printerr(value, " is not a valid Node2D instance")
+		printerr(value, " is not a valid Node3D instance")
 		return
 
 	if not follow_targets.has(value):
@@ -1575,8 +2356,8 @@ func append_follow_targets(value: Node2D) -> void:
 	else:
 		printerr(value, " is already part of Follow Group")
 
-## Adds an Array of type [Node2D] to [member follow_targets].
-func append_follow_targets_array(value: Array[Node2D]) -> void:
+## Adds an Array of type [Node3D] to [member follow_targets] array.
+func append_follow_targets_array(value: Array[Node3D]) -> void:
 	for target in value:
 		if not is_instance_valid(target): continue
 		if not follow_targets.has(target):
@@ -1585,20 +2366,20 @@ func append_follow_targets_array(value: Array[Node2D]) -> void:
 		else:
 			printerr(value, " is already part of Follow Group")
 
-## Removes a [Node2D] from [member follow_targets] array.
-func erase_follow_targets(value: Node2D) -> void:
+## Removes [Node3D] from [member follow_targets].
+func erase_follow_targets(value: Node3D) -> void:
 	follow_targets.erase(value)
 	_follow_targets_size_check()
 
-## Gets all [Node2D] from [member follow_targets] array.
-func get_follow_targets() -> Array[Node2D]:
+
+## Gets all [Node3D] from [follow_targets].
+func get_follow_targets() -> Array[Node3D]:
 	return follow_targets
 
 
-## Assigns a new Vector2 for the Follow Target Offset property.
-func set_follow_offset(value: Vector2) -> void:
-	var temp_offset: Vector2 = follow_offset
-
+## Assigns a new [param Vector3] for the [param follow_offset] property.
+func set_follow_offset(value: Vector3) -> void:
+	var temp_offset: Vector3 = follow_offset
 	follow_offset = value
 
 	if follow_axis_lock != FollowLockAxis.NONE:
@@ -1608,146 +2389,433 @@ func set_follow_offset(value: Vector2) -> void:
 				_follow_axis_lock_value.x = _transform_output.origin.x + temp_offset.x
 			FollowLockAxis.Y:
 				_follow_axis_lock_value.y = _transform_output.origin.y + temp_offset.y
+			FollowLockAxis.Z:
+				_follow_axis_lock_value.z = _transform_output.origin.z + temp_offset.z
 			FollowLockAxis.XY:
 				_follow_axis_lock_value.x = _transform_output.origin.x + temp_offset.x
 				_follow_axis_lock_value.y = _transform_output.origin.y + temp_offset.y
+			FollowLockAxis.XZ:
+				_follow_axis_lock_value.x = _transform_output.origin.x + temp_offset.x
+				_follow_axis_lock_value.z = _transform_output.origin.z + temp_offset.z
+			FollowLockAxis.YZ:
+				_follow_axis_lock_value.y = _transform_output.origin.y + temp_offset.y
+				_follow_axis_lock_value.z = _transform_output.origin.z + temp_offset.z
+			FollowLockAxis.XYZ:
+				_follow_axis_lock_value.x = _transform_output.origin.x + temp_offset.x
+				_follow_axis_lock_value.y = _transform_output.origin.y + temp_offset.y
+				_follow_axis_lock_value.z = _transform_output.origin.z + temp_offset.z
 
-
-## Gets the current Vector2 for the Follow Target Offset property.
-func get_follow_offset() -> Vector2:
+## Gets the current [param Vector3] for the [param follow_offset] property.
+func get_follow_offset() -> Vector3:
 	return follow_offset
 
 
-## Enables or disables Follow Damping.
+## Enables or disables [member follow_damping].
 func set_follow_damping(value: bool) -> void:
 	follow_damping = value
 	notify_property_list_changed()
 
-## Gets the current Follow Damping property.
+## Gets the currents [member follow_damping] property.
 func get_follow_damping() -> bool:
 	return follow_damping
 
 
-## Assigns new Damping value.
-func set_follow_damping_value(value: Vector2) -> void:
-	follow_damping_value = Vector2(
+## Assigns new [member follow_damping_value] value.
+func set_follow_damping_value(value: Vector3) -> void:
+	follow_damping_value = Vector3(
 		maxf(0.0, value.x),
 		maxf(0.0, value.y),
+		maxf(0.0, value.z),
 	)
 
-## Gets the current Follow Damping value.
-func get_follow_damping_value() -> Vector2:
+## Gets the currents [member follow_damping_value] value.
+func get_follow_damping_value() -> Vector3:
 	return follow_damping_value
 
 
-## Assigns a new [member follow_axis] member. Value is based on [enum FollowLockAxis] enum.
-func set_lock_axis(value: FollowLockAxis) -> void:
-	follow_axis_lock = value
+## Assigns a new [member follow_distance] value.
+func set_follow_distance(value: float) -> void:
+	follow_distance = value
 
-	# Wait for the node to be ready before setting lock
-	if not is_node_ready(): await ready
+## Gets [member follow_distance] value.
+func get_follow_distance() -> float:
+	return follow_distance
 
-	# Prevent axis lock from working in the editor
-	if value != FollowLockAxis.NONE and not Engine.is_editor_hint():
-		_follow_axis_is_locked = true
-		match value:
-			FollowLockAxis.X:
-				_follow_axis_lock_value.x = _transform_output.origin.x
-			FollowLockAxis.Y:
-				_follow_axis_lock_value.y = _transform_output.origin.y
-			FollowLockAxis.XY:
-				_follow_axis_lock_value.x = _transform_output.origin.x
-				_follow_axis_lock_value.y = _transform_output.origin.y
+
+## Enables or disables [member auto_follow_distance] when using Group Follow.
+func set_auto_follow_distance(value: bool) -> void:
+	auto_follow_distance = value
+	notify_property_list_changed()
+
+## Gets [member auto_follow_distance] state.
+func get_auto_follow_distance() -> bool:
+	return auto_follow_distance
+
+
+## Assigns new [member auto_follow_distance_min] value.
+func set_auto_follow_distance_min(value: float) -> void:
+	auto_follow_distance_min = value
+
+## Gets [member auto_follow_distance_min] value.
+func get_auto_follow_distance_min() -> float:
+	return auto_follow_distance_min
+
+
+## Assigns new [member auto_follow_distance_max] value.
+func set_auto_follow_distance_max(value: float) -> void:
+	auto_follow_distance_max = value
+## Gets [member auto_follow_distance_max] value.
+func get_auto_follow_distance_max() -> float:
+	return auto_follow_distance_max
+
+
+## Assigns new [member auto_follow_distance_divisor] value.
+func set_auto_follow_distance_divisor(value: float) -> void:
+	auto_follow_distance_divisor = value
+
+## Gets [member auto_follow_distance_divisor] value.
+func get_auto_follow_distance_divisor() -> float:
+	return auto_follow_distance_divisor
+
+
+## Assigns new rotation (in radians) value used in [enum FollowMode.THIRD_PERSON].
+func set_third_person_rotation(value: Vector3) -> void:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return
+	_follow_third_person_shape_cast.rotation = value
+
+## Gets the rotation value (in radians) used in [enum FollowMode.THIRD_PERSON].
+func get_third_person_rotation() -> Vector3:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return Vector3.ZERO
+	return _follow_third_person_shape_cast.rotation
+
+
+## Assigns new rotation (in degrees) value used in [enum FollowMode.THIRD_PERSON].
+func set_third_person_rotation_degrees(value: Vector3) -> void:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return
+	_follow_third_person_shape_cast.rotation_degrees = value
+
+## Gets the rotation value (in degrees) used [enum FollowMode.THIRD_PERSON].
+func get_third_person_rotation_degrees() -> Vector3:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return Vector3.ZERO
+	return _follow_third_person_shape_cast.rotation_degrees
+
+
+## Assigns new [Quaternion] value used in [enum FollowMode.THIRD_PERSON].
+func set_third_person_quaternion(value: Quaternion) -> void:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return
+	_follow_third_person_shape_cast.quaternion = value
+
+## Gets the [Quaternion] value used in [enum Follow mode].
+func get_third_person_quaternion() -> Quaternion:
+	if not _is_third_person_follow:
+		printerr("Follow Mode is not set to Third Person")
+		return Quaternion.IDENTITY
+	return _follow_third_person_shape_cast.quaternion
+
+
+## Assigns a new [member set_vertical_rotation_offset] value.
+func set_vertical_rotation_offset(value: float) -> void:
+	vertical_rotation_offset = value
+
+## Gets the [member vertical_rotation] value.
+func get_vertical_rotation_offset() -> float:
+	return vertical_rotation_offset
+
+
+func set_horizontal_rotation_offset(value: float) -> void:
+	horizontal_rotation_offset = value
+
+## Gets the [member horizontal_rotation] value.
+func get_horizontal_rotation_offset() -> float:
+	return horizontal_rotation_offset
+
+
+## Assigns a new [member spring_length] value used for [enum FollowMode.THIRD_PERSON] .
+func set_spring_length(value: float) -> void:
+	follow_distance = value
+	if not is_instance_valid(_follow_third_person_shape_cast): return
+	_follow_third_person_shape_cast.target_position = Vector3(0, 0, value)
+
+## Gets the [member spring_length] value used for [enum FollowMode.THIRD_PERSON].
+## from a [param ThirdPerson] [enum follow_mode] instance.
+func get_spring_length() -> float:
+	return follow_distance
+
+
+## Assigns a new [member collision_mask] used for [enum FollowMode.THIRD_PERSON].
+func set_collision_mask(value: int) -> void:
+	collision_mask = value
+	if not is_instance_valid(_follow_third_person_shape_cast): return
+	_follow_third_person_shape_cast.collision_mask = collision_mask
+
+## Enables or disables a specific [member collision_mask] layer used for [enum FollowMode.THIRD_PERSON].
+func set_collision_mask_value(value: int, enabled: bool) -> void:
+	collision_mask = _set_layer(collision_mask, value, enabled)
+	if not is_instance_valid(_follow_third_person_shape_cast): return
+	_follow_third_person_shape_cast.collision_mask = collision_mask
+
+## Gets [member collision_mask] used for [enum FollowMode.THIRD_PERSON].
+func get_collision_mask() -> int:
+	return collision_mask
+
+
+## Assigns a new [member shape] used for [enum FollowMode.THIRD_PERSON].
+func set_shape(value: Shape3D) -> void:
+	shape = value
+	if not is_instance_valid(_follow_third_person_shape_cast): return
+	_follow_third_person_shape_cast.shape = shape
+
+## Gets [member shape] value used for [enum FollowMode.THIRD_PERSON].
+func get_shape() -> Shape3D:
+	return shape
+
+
+## Assigns a new [member margin] value used for [enum FollowMode.THIRD_PERSON].
+func set_margin(value: float) -> void:
+	margin = value
+	if not is_instance_valid(_follow_third_person_shape_cast): return
+	_follow_third_person_shape_cast.margin = margin
+
+## Gets the [member margin] used for [enum FollowMode.THIRD_PERSON].
+func get_margin() -> float:
+	return margin
+
+
+## Adds a [Node3D] by [CollisionObject3D] that should collide with in [enum FollowMode.THIRD_PERSON].
+func add_exception(value: CollisionObject3D) -> void:
+	_third_person_excluded_objects.append(value)
+
+## Adds a [Node3D] by [RID] that should collide with in [enum FollowMode.THIRD_PERSON].
+func add_exception_rid(value: RID) -> void:
+	_third_person_excluded_objects.append(value)
+
+
+## Excludes a [Node3D] by [CollisionObject3D] from being collided with in [enum FollowMode.THIRD_PERSON].
+func remove_exception(value: CollisionObject3D) -> void:
+	_third_person_excluded_objects.erase(value)
+
+## Excludes a [Node3D] by [RID] from being collided with in [enum FollowMode.THIRD_PERSON].
+func remove_exception_rid(value: RID) -> void:
+	_third_person_excluded_objects.erase(value)
+
+
+## Clears all [Node3D]s from being collided with in [enum FollowMode.THIRD_PERSON].
+func clear_exceptions(include_follow_target: bool = false) -> void:
+	if include_follow_target:
+		_third_person_excluded_objects.clear()
 	else:
-		_follow_axis_is_locked = false
-
-## Gets the current [member follow_axis_lock] value. Value is based on [enum FollowLockAxis] enum.
-func get_lock_axis() -> FollowLockAxis:
-	return follow_axis_lock
+		_third_person_excluded_objects.clear()
+		_third_person_excluded_objects.append(follow_target)
 
 
-## Enables or disables [member rotate_with_target].
-func set_rotate_with_target(value: bool) -> void:
-	rotate_with_target = value
+func set_draw_follow_line(value: bool) -> void:
+	draw_follow_line = value
+	_draw_follow_gizmo_line = value
+	_check_draw_gizmo()
+
+func get_draw_follow_line() -> bool:
+	return draw_follow_line
+
+
+func set_draw_look_at_line(value: bool) -> void:
+	draw_look_at_line = value
+	_draw_look_at_gizmo_line = value
+	_check_draw_gizmo()
+
+func get_draw_look_at_line() -> bool:
+	return draw_look_at_line
+
+
+## Gets the current [member look_at_mode]. Value is based on [enum LookAtMode]
+## enum.[br]
+## Note: To set a new [member look_at_mode], a separate [param PhantomCamera3D] should be used.
+func get_look_at_mode() -> int:
+	return look_at_mode
+
+
+## Assigns new [Node3D] as [member look_at_target].
+func set_look_at_target(value: Node3D) -> void:
+	if look_at_mode == LookAtMode.NONE: return
+	if look_at_target == value: return
+	look_at_target = value
+	_lookahead_look_at_reset = true
+	_lookahead_look_at_has_prev_sample = false
+	_reset_look_at_lookahead()
+	if not look_at_mode == LookAtMode.GROUP:
+		if is_instance_valid(look_at_target):
+			_should_look_at = true
+			# _check_physics_body(value)
+			if not look_at_target.tree_exiting.is_connected(_look_at_target_tree_exiting):
+				look_at_target.tree_exiting.connect(_look_at_target_tree_exiting.bind(look_at_target))
+		else:
+			_should_look_at = false
+	elif look_at_targets.size() == 0:
+		_should_look_at = false
+
+	look_at_target_changed.emit()
 	notify_property_list_changed()
 
-## Gets the current [member rotate_with_target] value.
-func get_rotate_with_target() -> bool:
-	return rotate_with_target
+## Gets current [Node3D] from [member look_at_target] property.
+func get_look_at_target() -> Node3D:
+	return look_at_target
 
 
-## Sets the [member rotation_offset].
-func set_rotation_offset(value: float) -> void:
-	rotation_offset = value
+## Sets an array of type [Node3D] to [member set_look_at_targets].
+func set_look_at_targets(value: Array[Node3D]) -> void:
+	if not look_at_mode == LookAtMode.GROUP: return
+	if look_at_targets == value: return
+	look_at_targets = value
 
-## Gets the current [member rotation_offset] value.
-func get_rotation_offset() -> float:
-	return rotation_offset
-
-
-## Enables or disables [member rotation_damping].
-func set_rotation_damping(value: bool) -> void:
-	rotation_damping = value
+	_look_at_targets_size_check()
 	notify_property_list_changed()
 
-## Gets the [member rotation_damping] value.
-func get_rotation_damping() -> bool:
-	return rotation_damping
+## Appends a [Node3D] to [member look_at_targets] array.
+func append_look_at_targets(value: Node3D) -> void:
+	if not is_instance_valid(value):
+		printerr(value, "is an invalid Node3D instance")
+		return
+
+	if not look_at_targets.has(value):
+		look_at_targets.append(value)
+		_look_at_targets_size_check()
+	else:
+		printerr(value, " is already part of Look At Group")
 
 
-## Set the [member rotation_damping_value].
-func set_rotation_damping_value(value: float) -> void:
-	rotation_damping_value = value
+## Appends an array of type [Node3D] to [member look_at_targets] array.
+func append_look_at_targets_array(value: Array[Node3D]) -> void:
+	for val in value:
+		if not is_instance_valid(val): continue
+		if not look_at_targets.has(val):
+			look_at_targets.append(val)
+			_look_at_targets_size_check()
+		else:
+			printerr(val, " is already part of Look At Group")
 
-## Gets the [member rotation_damping_value] value.
-func get_rotation_damping_value() -> float:
-	return rotation_damping_value
+## Removes [Node3D] from [member look_at_targets] array.
+func erase_look_at_targets(value: Node3D) -> void:
+	if look_at_targets.has(value):
+		look_at_targets.erase(value)
+		_look_at_targets_size_check()
+	else:
+		printerr(value, " is not part of Look At Group")
 
 
-## Enables or disables [member snap_to_pixel].
-func set_snap_to_pixel(value: bool) -> void:
-	snap_to_pixel = value
+## Removes [Node3D] from [member look_at_targets] array. [br]
+## @deprecated: Use [member erase_look_at_targets] instead.
+func erase_look_at_targets_member(value: Node3D) -> void:
+	printerr("erase_look_at_targets_member is deprecated, use erase_look_at_targets instead")
+	erase_look_at_targets(value)
 
-## Gets the current [member snap_to_pixel] value.
-func get_snap_to_pixel() -> bool:
-	return snap_to_pixel
+## Gets all the [Node3D] instances in [member look_at_targets].
+func get_look_at_targets() -> Array[Node3D]:
+	return look_at_targets
 
 
-## Enables or disables Auto zoom when using Group Follow.
-func set_auto_zoom(value: bool) -> void:
-	auto_zoom = value
+## Assigns a new [Vector3] to the [member look_at_offset] value.
+func set_look_at_offset(value: Vector3) -> void:
+	look_at_offset = value
+
+## Gets the current [member look_at_offset] value.
+func get_look_at_offset() -> Vector3:
+	return look_at_offset
+
+
+## Enables or disables [member look_at_damping].
+func set_look_at_damping(value: bool) -> void:
+	look_at_damping = value
 	notify_property_list_changed()
 
-## Gets Auto Zoom state.
-func get_auto_zoom() -> bool:
-	return auto_zoom
+## Gets the currents [member look_at_damping] property.
+func get_look_at_damping() -> bool:
+	return look_at_damping
 
 
-## Assigns new Min Auto Zoom value.
-func set_auto_zoom_min(value: float) -> void:
-	auto_zoom_min = value
+## Assigns new [member look_at_damping_value] value.
+func set_look_at_damping_value(value: float) -> void:
+	look_at_damping_value = value
 
-## Gets Min Auto Zoom value.
-func get_auto_zoom_min() -> float:
-	return auto_zoom_min
-
-
-## Assigns new Max Auto Zoom value.
-func set_auto_zoom_max(value: float) -> void:
-	auto_zoom_max = value
-
-## Gets Max Auto Zoom value.
-func get_auto_zoom_max() -> float:
-	return auto_zoom_max
+## Gets the currents [member look_at_damping_value] value.
+func get_look_at_damping_value() -> float:
+	return look_at_damping_value
 
 
-## Assigns new Zoom Auto Margin value.
-func set_auto_zoom_margin(value: Vector4) -> void:
-	auto_zoom_margin = value
+## Enables or disables [member follow_lookahead].
+func set_follow_lookahead(value: bool) -> void:
+	if follow_lookahead == value: return
+	follow_lookahead = value
+	_lookahead_follow_reset = true
+	if not value:
+		_reset_follow_lookahead()
+	notify_property_list_changed()
 
-## Gets Zoom Auto Margin value.
-func get_auto_zoom_margin() -> Vector4:
-	return auto_zoom_margin
+## Gets the [member follow_lookahead] value.
+func get_follow_lookahead() -> bool:
+	return follow_lookahead
+
+
+## Assigns the [member follow_lookahead_time] value.
+func set_follow_lookahead_time(value: Vector3) -> void:
+	follow_lookahead_time = Vector3(
+		maxf(0.0, value.x),
+		maxf(0.0, value.y),
+		maxf(0.0, value.z)
+	)
+
+## Gets the [member follow_lookahead_time] value.
+func get_follow_lookahead_time() -> Vector3:
+	return follow_lookahead_time
+
+
+## Assigns the [member follow_lookahead_acceleration] value.
+func set_follow_lookahead_acceleration(value: float) -> void:
+	follow_lookahead_acceleration = maxf(0.0, value)
+
+## Gets the [member follow_lookahead_acceleration] value.
+func get_follow_lookahead_acceleration() -> float:
+	return follow_lookahead_acceleration
+
+
+## Assigns the [member follow_lookahead_deceleration] value.
+func set_follow_lookahead_deceleration(value: float) -> void:
+	follow_lookahead_deceleration = maxf(0.0, value)
+
+## Gets the [member follow_lookahead_deceleration] value.
+func get_follow_lookahead_deceleration() -> float:
+	return follow_lookahead_deceleration
+
+
+## Enables or disables [member follow_enable_max_lookahead_offset].
+func set_follow_lookahead_max(value: bool) -> void:
+	follow_lookahead_max = value
+	notify_property_list_changed()
+
+## Gets the [member follow_enable_max_lookahead_offset] value.
+func get_follow_lookahead_max() -> bool:
+	return follow_lookahead_max
+
+
+## Assigns the [member follow_max_lookahead_offset] value.
+func set_follow_lookahead_max_value(value: Vector3) -> void:
+	follow_lookahead_max_value = Vector3(
+		maxf(0.0,value.x),
+		maxf(0.0,value.y),
+		maxf(0.0,value.z)
+	)
+
+## Gets the [member follow_max_lookahead_offset] value.
+func get_follow_lookahead_max_value() -> Vector3:
+	return follow_lookahead_max_value
 
 
 func set_dead_zone_width(value: Vector2) -> void:
@@ -1765,6 +2833,13 @@ func set_dead_zone_height(value: Vector2) -> void:
 func get_dead_zone_height() -> Vector2:
 	return dead_zone_height
 
+func set_dead_zone_depth(value: Vector2) -> void:
+	dead_zone_depth = Vector2(maxf(0, value.x), maxf(0, value.y))
+	dead_zone_changed.emit()
+
+func get_dead_zone_depth() -> Vector2:
+	return dead_zone_depth
+
 
 ## Sets the [member center_on_active] value.
 func set_center_on_active(value: bool) -> void:
@@ -1775,217 +2850,147 @@ func set_center_on_active(value: bool) -> void:
 func get_center_on_active() -> bool:
 	return center_on_active
 
-
-func set_lookahead(value: bool) -> void:
-	lookahead = value
-	_reset_lookahead()
+## Enables or disables [member look_at_lookahead].
+func set_look_at_lookahead(value: bool) -> void:
+	if look_at_lookahead == value: return
+	look_at_lookahead = value
+	_lookahead_look_at_reset = true
+	if not value:
+		_reset_look_at_lookahead()
 	notify_property_list_changed()
 
-func get_lookahead() -> bool:
-	return lookahead
+## Gets the [member look_at_lookahead] value.
+func get_look_at_lookahead() -> bool:
+	return look_at_lookahead
 
 
-func set_lookahead_time(value: Vector2) -> void:
-	lookahead_time = Vector2(
-		maxf(0.0, value.x),
-		maxf(0.0, value.y)
-	)
+## Assigns the [member look_at_lookahead_time] value.
+func set_look_at_lookahead_time(value: float) -> void:
+	look_at_lookahead_time = maxf(0.0, value)
 
-func get_lookahead_time() -> Vector2:
-	return lookahead_time
+## Gets the [member look_at_lookahead_time] value.
+func get_look_at_lookahead_time() -> float:
+	return look_at_lookahead_time
 
 
-func set_lookahead_max(value: bool) -> void:
-	lookahead_max = value
+## Assigns the [member look_at_lookahead_acceleration] value.
+func set_look_at_lookahead_acceleration(value: float) -> void:
+	look_at_lookahead_acceleration = maxf(0.0, value)
+
+## Gets the [member look_at_lookahead_acceleration] value.
+func get_look_at_lookahead_acceleration() -> float:
+	return look_at_lookahead_acceleration
+
+
+## Assigns the [member look_at_lookahead_deceleration] value.
+func set_look_at_lookahead_deceleration(value: float) -> void:
+	look_at_lookahead_deceleration = maxf(0.0, value)
+
+## Gets the [member look_at_lookahead_deceleration] value.
+func get_look_at_lookahead_deceleration() -> float:
+	return look_at_lookahead_deceleration
+
+
+## Enables or disables [member look_at_lookahead_max].
+func set_look_at_lookahead_max(value: bool) -> void:
+	look_at_lookahead_max = value
 	notify_property_list_changed()
 
-func get_lookahead_max() -> bool:
-	return lookahead_max
+## Gets the [member look_at_lookahead_max] value.
+func get_look_at_lookahead_max() -> bool:
+	return look_at_lookahead_max
 
 
-func set_lookahead_max_value(value: Vector2) -> void:
-	lookahead_max_value = Vector2(
-		maxf(0.0, value.x),
-		maxf(0.0, value.y)
-	)
+## Assigns the [member look_at_lookahead_max_value] value.
+func set_look_at_max_lookahead_value(value: float) -> void:
+	look_at_lookahead_max_value = value
 
-func get_lookahead_max_value() -> Vector2:
-	return lookahead_max_value
-
-
-func set_lookahead_acceleration(value: float) ->  void:
-	lookahead_acceleration = maxf(0.0, value)
-	if is_zero_approx(lookahead_acceleration):
-		_has_lookahead_acceleration = false
-	else:
-		_has_lookahead_acceleration = true
-
-func get_lookahead_acceleration() -> float:
-	return lookahead_acceleration
+## Gets the [member look_at_lookahead_max_value] value.
+func get_look_at_max_lookahead_value() -> float:
+	return look_at_lookahead_max_value
 
 
-func set_lookahead_deceleration(value: float) ->  void:
-	lookahead_deceleration = maxf(0.0, value)
-	if is_zero_approx(lookahead_deceleration):
-		_has_lookahead_deceleration = false
-	else:
-		_has_lookahead_deceleration = true
+## Assigns the Follow Axis.
+func set_follow_axis_lock(value: FollowLockAxis) -> void:
+	follow_axis_lock = value
 
-func get_lookahead_deceleration() -> float:
-	return lookahead_deceleration
-
-
-## Sets a limit side based on the side parameter.[br]
-## It's recommended to pass the [enum Side] enum as the sid parameter.
-func set_limit(side: int, value: int) -> void:
-	match side:
-		SIDE_LEFT:      limit_left = value
-		SIDE_TOP:       limit_top = value
-		SIDE_RIGHT:     limit_right = value
-		SIDE_BOTTOM:    limit_bottom = value
-		_: printerr("Not a valid Side.")
-
-## Gets the limit side
-func get_limit(value: int) -> int:
-	match value:
-		SIDE_LEFT:      return limit_left
-		SIDE_TOP:       return limit_top
-		SIDE_RIGHT:     return limit_right
-		SIDE_BOTTOM:    return limit_bottom
-		_:
-						printerr("Not a valid Side.")
-						return -1
-
-
-## Assign a the Camera2D Left Limit Side value.
-func set_limit_left(value: int) -> void:
-	_limit_target_exist_error()
-	limit_left = value
-	update_limit_all_sides()
-
-## Gets the Camera2D Left Limit value.
-func get_limit_left() -> int:
-	return limit_left
-
-
-## Assign a the Camera2D Top Limit Side value.
-func set_limit_top(value: int) -> void:
-	_limit_target_exist_error()
-	limit_top = value
-	update_limit_all_sides()
-
-## Gets the Camera2D Top Limit value.
-func get_limit_top() -> int:
-	return limit_top
-
-
-## Assign a the Camera2D Right Limit Side value.
-func set_limit_right(value: int) -> void:
-	_limit_target_exist_error()
-	limit_right = value
-	update_limit_all_sides()
-
-## Gets the Camera2D Right Limit value.
-func get_limit_right() -> int:
-	return limit_right
-
-
-## Assign a the Camera2D Bottom Limit Side value.
-func set_limit_bottom(value: int) -> void:
-	_limit_target_exist_error()
-	limit_bottom = value
-	update_limit_all_sides()
-
-## Gets the Camera2D Bottom Limit value.
-func get_limit_bottom() -> int:
-	return limit_bottom
-
-
-func _limit_target_exist_error() -> void:
-	if not limit_target.is_empty():
-		printerr("Unable to set Limit Side due to Limit Target ", _limit_node.name, " being assigned")
-
-
-# Sets a [member limit_target] node.
-func set_limit_target(value: NodePath) -> void:
-	limit_target = value
-
-	# Waits for PCam2d's _ready() before trying to validate limit_node_path
+	# Wait for the node to be ready before setting lock
 	if not is_node_ready(): await ready
 
-	# Removes signal from existing TileMapLayer node
-	if is_instance_valid(get_node_or_null(value)):
-		var prev_limit_node: Node2D = _limit_node
-		var new_limit_node: Node2D = get_node(value)
-
-		if prev_limit_node:
-			if prev_limit_node is TileMapLayer:
-				if prev_limit_node.changed.is_connected(_on_tile_map_changed):
-					prev_limit_node.changed.disconnect(_on_tile_map_changed)
-
-		if new_limit_node is TileMapLayer:
-			if not new_limit_node.changed.is_connected(_on_tile_map_changed):
-				new_limit_node.changed.connect(_on_tile_map_changed)
-		elif new_limit_node is CollisionShape2D:
-			var col_shape: CollisionShape2D = get_node(value)
-
-			if col_shape.shape == null:
-				printerr("No Shape2D in: ", col_shape.name)
-				reset_limit()
-				limit_target = NodePath("")
-				return
-		else:
-			printerr("Limit Target is not a TileMapLayer or CollisionShape2D node")
-			return
-	elif value == NodePath(""):
-		reset_limit()
-		limit_target = NodePath("")
+	# Prevent axis lock from working in the editor
+	if value != FollowLockAxis.NONE and not _is_editor:
+		_follow_axis_is_locked = true
+		match value:
+			FollowLockAxis.X:
+				_follow_axis_lock_value.x = _transform_output.origin.x
+			FollowLockAxis.Y:
+				_follow_axis_lock_value.y = _transform_output.origin.y
+			FollowLockAxis.Z:
+				_follow_axis_lock_value.z = _transform_output.origin.z
+			FollowLockAxis.XY:
+				_follow_axis_lock_value.x = _transform_output.origin.x
+				_follow_axis_lock_value.y = _transform_output.origin.y
+			FollowLockAxis.XZ:
+				_follow_axis_lock_value.x = _transform_output.origin.x
+				_follow_axis_lock_value.z = _transform_output.origin.z
+			FollowLockAxis.YZ:
+				_follow_axis_lock_value.y = _transform_output.origin.y
+				_follow_axis_lock_value.z = _transform_output.origin.z
+			FollowLockAxis.XYZ:
+				_follow_axis_lock_value.x = _transform_output.origin.x
+				_follow_axis_lock_value.y = _transform_output.origin.y
+				_follow_axis_lock_value.z = _transform_output.origin.z
 	else:
-		printerr("Limit Target cannot be found")
-		return
+		_follow_axis_is_locked = false
 
-	_limit_node = get_node_or_null(value)
+## Gets the current [member follow_axis_lock] property. Value is based on [enum FollowLockAxis] enum.
+func get_follow_axis_lock() -> FollowLockAxis:
+	return follow_axis_lock
 
+
+## Sets the [member up] value.
+func set_up(value: Vector3) -> void:
+	if value == Vector3.ZERO:
+		value = Vector3.UP
+		push_warning("Up value cannot be (0, 0, 0), resetting to (0, 1, 0).")
+
+	up = value
+	if not _has_up_target:
+		_up = value
+
+## Gets the [member up] value.
+func get_up() -> Vector3:
+	return up
+
+
+## Sets the [member up_target].
+func set_up_target(value: Node3D) -> void:
+	up_target = value
+	if is_instance_valid(value):
+		_has_up_target = true
+		if not value.tree_exiting.is_connected(_up_target_tree_exiting):
+			value.tree_exiting.connect(_up_target_tree_exiting)
+	else:
+		_has_up_target = false
+		_up = up
 	notify_property_list_changed()
-	update_limit_all_sides()
 
-## Get [member limit_target] node.
-func get_limit_target() -> NodePath:
-	if not limit_target: # TODO - Fixes an spam error if if limit_target is empty
-		return NodePath("")
-	else:
-		return limit_target
+## Gets the [member up_target].
+func get_up_target() -> Node3D:
+	return up_target
 
 
-## Set Tile Map Limit Margin.
-func set_limit_margin(value: Vector4i) -> void:
-	limit_margin = value
-	update_limit_all_sides()
-## Get Tile Map Limit Margin.
-func get_limit_margin() -> Vector4i:
-	return limit_margin
-
-
-### Enables or disables the Limit Smoothing behaviour.
-#func set_limit_smoothing(value: bool) -> void:
-	#limit_smoothed = value
-### Returns the Limit Smoothing behaviour.
-#func get_limit_smoothing() -> bool:
-	#return limit_smoothed
-
-
-## Sets a [PhantomCameraNoise2D] resource.
-func set_noise(value: PhantomCameraNoise2D) -> void:
+## Sets a [PhantomCameraNoise3D] resource.
+func set_noise(value: PhantomCameraNoise3D) -> void:
 	noise = value
 	if value != null:
 		_has_noise_resource = true
 		noise.set_trauma(1.0)
 	else:
 		_has_noise_resource = false
-		_transform_noise = Transform2D()
+		_transform_noise = Transform3D()
 
-## Returns the [PhantomCameraNoise2D] resource.
-func get_noise() -> PhantomCameraNoise2D:
+func get_noise() -> PhantomCameraNoise3D:
 	return noise
 
 func has_noise_resource() -> bool:
@@ -2000,7 +3005,7 @@ func set_noise_emitter_layer(value: int) -> void:
 func set_noise_emitter_layer_value(value: int, enabled: bool) -> void:
 	noise_emitter_layer = _set_layer(noise_emitter_layer, value, enabled)
 
-## Returns the [member noise_emitter_layer]
+## Returns the [member noise_emitter_layer].
 func get_noise_emitter_layer() -> int:
 	return noise_emitter_layer
 
@@ -2009,20 +3014,198 @@ func get_noise_emitter_layer() -> int:
 func set_inactive_update_mode(value: int) -> void:
 	inactive_update_mode = value
 
-## Gets [enum InactiveUpdateMode] value.
+## Gets [member inactive_update_mode] property.
 func get_inactive_update_mode() -> int:
 	return inactive_update_mode
 
 
-func get_follow_target_physics_based() -> bool:
-	return _follow_target_physics_based
+## Assigns a [Camera3DResource].
+func set_camera_3d_resource(value: Camera3DResource) -> void:
+	if value:
+		camera_3d_resource = value
+		_camera_3d_resource = value
+	else:
+		camera_3d_resource = Camera3DResource.new()
+		_camera_3d_resource = camera_3d_resource
+
+	if not camera_3d_resource.changed.is_connected(_camera_resource_changed):
+		camera_3d_resource.changed.connect(_camera_resource_changed)
+
+	camera_3d_resource_changed.emit()
+
+## Gets the [Camera3DResource].
+func get_camera_3d_resource() -> Camera3DResource:
+	return camera_3d_resource
 
 
+func set_keep_aspect(value: int) -> void:
+	_camera_3d_resource.keep_aspect = value
+	camera_3d_resource_property_changed.emit("keep_aspect", value)
+
+func get_keep_aspect() -> Variant:
+	return _camera_3d_resource.keep_aspect
+
+
+## Assigns a new [member Camera3D.cull_mask] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_cull_mask(value: int) -> void:
+	_camera_3d_resource.cull_mask = value
+	camera_3d_resource_property_changed.emit("cull_mask", value)
+
+## Enables or disables a specific [member Camera3D.cull_mask] layer.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_cull_mask_value(layer_number: int, value: bool) -> void:
+	var mask: int = _set_layer(get_cull_mask(), layer_number, value)
+	_camera_3d_resource.cull_mask = mask
+	camera_3d_resource_property_changed.emit("cull_mask", mask)
+
+## Gets the [member Camera3D.cull_mask] value assigned to the [Camera3DResource].
+func get_cull_mask() -> Variant:
+	return _camera_3d_resource.cull_mask
+
+
+## Assigns a new [Environment] resource to the [Camera3DResource].
+func set_environment(value: Environment) -> void:
+	environment = value
+	camera_3d_resource_property_changed.emit("environment", value)
+
+## Gets the [Camera3D.environment] value assigned to the [Camera3DResource].
+func get_environment() -> Environment:
+	return environment
+
+
+## Assigns a new [CameraAttributes] resource to the [Camera3DResource].
+func set_attributes(value: CameraAttributes) -> void:
+	attributes = value
+	camera_3d_resource_property_changed.emit("attributes", value)
+
+## Gets the [Camera3D.attributes] value assigned to the [Camera3DResource].
+func get_attributes() -> CameraAttributes:
+	return attributes
+
+## Assigns a new [Compositor] resource to the [Camera3DResource].
+func set_compositor(value: Compositor) -> void:
+	compositor = value
+	camera_3d_resource_property_changed.emit("compositor", value)
+
+## Gets the [Camera3D.compositor] value assigned to the [Camera3DResource].
+func get_compositor() -> Compositor:
+	return compositor
+
+
+## Assigns a new [member Camera3D.h_offset] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_h_offset(value: float) -> void:
+	_camera_3d_resource.h_offset = value
+	camera_3d_resource_property_changed.emit("h_offset", value)
+
+## Gets the [member Camera3D.h_offset] value assigned to the [param Camera3DResource].
+func get_h_offset() -> float:
+	return _camera_3d_resource.h_offset
+
+
+## Assigns a new [Camera3D.v_offset] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_v_offset(value: float) -> void:
+	_camera_3d_resource.v_offset = value
+	camera_3d_resource_property_changed.emit("v_offset", value)
+
+## Gets the [member Camera3D.v_offset] value assigned to the [param Camera3DResource].
+func get_v_offset() -> float:
+	return _camera_3d_resource.v_offset
+
+
+## Assigns a new [Camera3D.projection] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_projection(value: int) -> void:
+	_camera_3d_resource.projection = value
+	camera_3d_resource_property_changed.emit("projection", value)
+
+## Gets the [member Camera3D.projection] value assigned to the [param Camera3DResource].
+func get_projection() -> int:
+	return _camera_3d_resource.projection
+
+
+## Assigns a new [member Camera3D.fov] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_fov(value: float) -> void:
+	_camera_3d_resource.fov = value
+	camera_3d_resource_property_changed.emit("fov", value)
+
+## Gets the [member Camera3D.fov] value assigned to the [param Camera3DResource].
+func get_fov() -> float:
+	return _camera_3d_resource.fov
+
+
+## Assigns a new [member Camera3D.size] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_size(value: float) -> void:
+	_camera_3d_resource.size = value
+	camera_3d_resource_property_changed.emit("size", value)
+
+## Gets the [member Camera3D.size] value assigned to the [param Camera3DResource].
+func get_size() -> float:
+	return _camera_3d_resource.size
+
+
+## Assigns a new [member Camera3D.frustum_offset] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_frustum_offset(value: Vector2) -> void:
+	_camera_3d_resource.frustum_offset = value
+	camera_3d_resource_property_changed.emit("frustum_offset", value)
+
+## Gets the [member Camera3D.frustum_offset] value assigned to the [param Camera3DResource].
+func get_frustum_offset() -> Vector2:
+	return _camera_3d_resource.frustum_offset
+
+
+## Assigns a new [member Camera3D.near] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_near(value: float) -> void:
+	_camera_3d_resource.near = value
+	camera_3d_resource_property_changed.emit("near", value)
+
+## Gets the [member Camera3D.near] value assigned to the [param Camera3DResource].
+func get_near() -> float:
+	return _camera_3d_resource.near
+
+
+## Assigns a new [member Camera3D.far] value.[br]
+## [b]Note:[/b] This will override and make the [param Camera3DResource] unique to
+## this [param PhantomCamera3D].
+func set_far(value: float) -> void:
+	_camera_3d_resource.far = value
+	camera_3d_resource_property_changed.emit("far", value)
+
+## Gets the [member Camera3D.far] value assigned to the [param Camera3DResource].
+func get_far() -> float:
+	return _camera_3d_resource.far
+
+
+## Used internally in phantom_camera_3d_gizmo.gd to check if the Follow line should be shown.
+func draw_follow_gizmo_line() -> bool:
+	return _draw_follow_gizmo_line
+
+## Used internally in phantom_camera_3d_gizmo.gd to check if the Look At line should be shown.
+func draw_look_at_gizmo_line() -> bool:
+	return _draw_look_at_gizmo_line
+
+
+## Used internally for reference purposes.
 func get_class() -> String:
-	return "PhantomCamera2D"
+	return "PhantomCamera3D"
 
-
+## Used internally for reference purposes.
 func is_class(value) -> bool:
-	return value == "PhantomCamera2D"
+	return value == "PhantomCamera3D"
 
 #endregion

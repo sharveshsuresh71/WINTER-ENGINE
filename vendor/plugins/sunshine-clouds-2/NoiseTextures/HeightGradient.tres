@@ -1,9 +1,8 @@
-[gd_resource type="GradientTexture1D" format=3 uid="uid://g02m2ewpwusq"]
+[gd_resource type="GradientTexture1D" load_steps=2 format=3 uid="uid://cacgk3h78y717"]
 
-[sub_resource type="Gradient" id="Gradient_x3ayj"]
-interpolation_mode = 2
-offsets = PackedFloat32Array(0, 0.0707071, 0.179293, 0.560472, 0.876033, 1)
-colors = PackedColorArray(0, 0.278431, 1, 0, 1, 0.847059, 1, 0.478431, 0.93, 1, 1, 0.917647, 0.866667, 1, 0.894118, 1, 0.8, 0.8980392, 0.56078434, 1, 0, 0.9254902, 0.34509805, 1)
+[sub_resource type="Gradient" id="Gradient_lleky"]
+offsets = PackedFloat32Array(0, 0.524823, 0.947658, 1)
+colors = PackedColorArray(0, 0, 0, 1, 0.230669, 0.230669, 0.230669, 1, 1, 1, 1, 1, 0, 0, 0, 1)
 
 [resource]
-gradient = SubResource("Gradient_x3ayj")
+gradient = SubResource("Gradient_lleky")

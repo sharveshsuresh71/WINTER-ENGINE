@@ -1,94 +1,113 @@
-//
-// Copyright (c) 2009-2010 Mikko Mononen memon@inside.org
-//
-// This software is provided 'as-is', without any express or implied
-// warranty.  In no event will the authors be held liable for any damages
-// arising from the use of this software.
-// Permission is granted to anyone to use this software for any purpose,
-// including commercial applications, and to alter it and redistribute it
-// freely, subject to the following restrictions:
-// 1. The origin of this software must not be misrepresented; you must not
-//    claim that you wrote the original software. If you use this software
-//    in a product, an acknowledgment in the product documentation would be
-//    appreciated but is not required.
-// 2. Altered source versions must be plainly marked as such, and must not be
-//    misrepresented as being the original software.
-// 3. This notice may not be removed or altered from any source distribution.
-//
-
 #pragma once
 
-#include "Sample.h"
+#include "AppState.h"
 
-struct LinearAllocator;
-struct FastLZCompressor;
-struct MeshProcess;
-class dtTileCache;
+#include <imgui.h>
+#include <stdio.h>
 
-class Sample_TempObstacles : public Sample
+extern AppState app;
+
+inline void DrawScreenspaceText(float x, float y, ImU32 color, const char* text, bool centered = false)
 {
-protected:
-	bool keepIntermediateResults = false;
-
-	LinearAllocator* tAllocator;
-	FastLZCompressor* tCompressor;
-	MeshProcess* tMeshProcess;
-
-	dtTileCache* tileCache = nullptr;
-
-	float cacheBuildTimeMs = 0;
-	int cacheCompressedSize = 0;
-	int cacheRawSize = 0;
-	int cacheLayerCount = 0;
-	unsigned int cacheBuildMemUsage = 0;
-
-	enum DrawMode
+	if (centered)
 	{
-		DRAWMODE_NAVMESH,
-		DRAWMODE_NAVMESH_TRANS,
-		DRAWMODE_NAVMESH_BVTREE,
-		DRAWMODE_NAVMESH_NODES,
-		DRAWMODE_NAVMESH_PORTALS,
-		DRAWMODE_NAVMESH_INVIS,
-		DRAWMODE_MESH,
-		DRAWMODE_CACHE_BOUNDS,
-		MAX_DRAWMODE
-	};
-	DrawMode drawMode = DRAWMODE_NAVMESH;
+		const ImVec2 textSize = ImGui::CalcTextSize(text);
+		x -= textSize.x * 0.5f;
+	}
 
-	int maxTiles = 0;
-	int maxPolysPerTile = 0;
-	int tileSize = 48;
+	ImGui::GetForegroundDrawList()->AddText({x, y}, color, text);
+}
 
-public:
-	Sample_TempObstacles();
-	~Sample_TempObstacles() override;
-	Sample_TempObstacles(const Sample_TempObstacles&) = delete;
-	Sample_TempObstacles& operator=(const Sample_TempObstacles&) = delete;
-	Sample_TempObstacles(const Sample_TempObstacles&&) = delete;
-	Sample_TempObstacles& operator=(const Sample_TempObstacles&&) = delete;
+inline void DrawWorldspaceText(float x, float y, float z, ImU32 color, const char* text, bool centered = false, float offsetY = 0.0f)
+{
+	float screenX;
+	float screenY;
+	app.worldToScreen(x, y, z, &screenX, &screenY);
+	screenY += offsetY;
 
-	void drawSettingsUI() override;
-	void drawToolsUI() override;
-	void drawDebugUI() override;
-	void render() override;
-	void renderOverlay() override;
-	void onMeshChanged(InputGeom* geom) override;
-	bool build() override;
-	void update(float dt) override;
+	if (centered)
+	{
+		const ImVec2 textSize = ImGui::CalcTextSize(text);
+		screenX -= textSize.x * 0.5f;
+	}
 
-	void getTilePos(const float* pos, int& tx, int& ty);
+	ImGui::GetForegroundDrawList()->AddText({screenX, screenY}, color, text);
+}
 
-	void renderCachedTile(int tx, int ty, int type);
-	void renderCachedTileOverlay(int tx, int ty) const;
+inline void DrawFloatSlider(
+	float* value,
+	float min,
+	float max,
+	const char* id,
+	const char* label,
+	const char* valueFormat = "%.2f")
+{
+	// Draw the slider
+	ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x);
+	ImGui::SliderFloat(id, value, min, max, "");
+	ImGui::PopItemWidth();
 
-	void addTempObstacle(const float* pos) const;
-	void removeTempObstacle(const float* sp, const float* sq) const;
-	void clearAllTempObstacles() const;
+	// Get the bounds of the slider
+	ImVec2 sliderMin = ImGui::GetItemRectMin();
+	ImVec2 sliderMax = ImGui::GetItemRectMax();
+	ImVec2 sliderSize = ImGui::GetItemRectSize();
 
-	void saveAll(const char* path) const;
-	void loadAll(const char* path);
+	ImDrawList* drawList = ImGui::GetWindowDrawList();
+	ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
 
-private:
-	int rasterizeTileLayers(int tx, int ty, const rcConfig& cfg, struct TileCacheData* tiles, int maxTiles) const;
-};
+	// Draw the label left-aligned inside the slider
+	constexpr int textPadding = 6;
+	ImVec2 labelSize = ImGui::CalcTextSize(label);
+	float textY = sliderMin.y + (sliderSize.y - labelSize.y) * 0.5f;
+	drawList->AddText(ImVec2(sliderMin.x + textPadding, textY), color, label);
+
+	// Draw the value label right-aligned inside the slider
+	char valueLabel[32];
+	snprintf(valueLabel, sizeof(valueLabel), valueFormat, *value);
+	ImVec2 valueLabelSize = ImGui::CalcTextSize(valueLabel);
+	drawList->AddText(ImVec2(sliderMax.x - valueLabelSize.x - textPadding, textY), color, valueLabel);
+}
+
+inline void DrawIntSlider(int* value, int min, int max, const char* id, const char* label, const char* valueFormat = "%d")
+{
+	// Draw the slider
+	ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x);
+	ImGui::SliderInt(id, value, min, max, "");
+	ImGui::PopItemWidth();
+
+	// Get the bounds of the slider
+	ImVec2 sliderMin = ImGui::GetItemRectMin();
+	ImVec2 sliderMax = ImGui::GetItemRectMax();
+	ImVec2 sliderSize = ImGui::GetItemRectSize();
+
+	ImDrawList* drawList = ImGui::GetWindowDrawList();
+	ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+
+	// Draw the label left-aligned inside the slider
+	constexpr int textPadding = 6;
+	ImVec2 labelSize = ImGui::CalcTextSize(label);
+	float textY = sliderMin.y + (sliderSize.y - labelSize.y) * 0.5f;
+	drawList->AddText(ImVec2(sliderMin.x + textPadding, textY), color, label);
+
+	// Draw the value label right-aligned inside the slider
+	char valueLabel[32];
+	snprintf(valueLabel, sizeof(valueLabel), valueFormat, *value);
+	ImVec2 valueLabelSize = ImGui::CalcTextSize(valueLabel);
+	drawList->AddText(ImVec2(sliderMax.x - valueLabelSize.x - textPadding, textY), color, valueLabel);
+}
+
+inline void DrawRightAlignedText(const char* format, ...)
+{
+	static char text[2048];
+
+	va_list args;
+	va_start(args, format);
+	vsnprintf(text, sizeof(text), format, args);
+	va_end(args);
+
+	float textWidth = ImGui::CalcTextSize(text).x;
+	float parentWidth = ImGui::GetContentRegionAvail().x;
+
+	ImGui::SetCursorPosX(ImGui::GetCursorPosX() + parentWidth - textWidth);
+	ImGui::Text("%s", text);
+}

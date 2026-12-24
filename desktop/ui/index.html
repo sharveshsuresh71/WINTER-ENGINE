@@ -1,4 +1,107 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>WINTER ENGINE</title></head>
-<body><h1>WINTER ENGINE</h1><p id="status">shell loading</p>
-<script>document.getElementById('status').textContent = 'shell loaded';</script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>WINTER ENGINE</title>
+  <style>
+    :root { color-scheme: dark; --bg:#1b1f27; --panel:#232a35; --line:#384355; --text:#dfe6f0; --muted:#8c99ab; --accent:#4f8cd9; --warn:#e7b35a; --bad:#e0686b; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; }
+    #app { display: grid; height: 100vh; grid-template-columns: 230px 1fr 290px; grid-template-rows: auto 1fr 170px 24px; }
+    .panel { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .panel h2 { margin: 0; padding: 6px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    button, input, select { font: inherit; color: var(--text); background: #2c3443; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
+    button { cursor: pointer; white-space: nowrap; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    input:focus, select:focus { outline: 1px solid var(--accent); }
+    #toolbar { grid-column: 1 / 4; display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+    #toolbar input { min-width: 0; }
+    #toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
+    #hierarchy { grid-column: 1; grid-row: 2; }
+    #viewportWrap { grid-column: 2; grid-row: 2; position: relative; min-width: 0; min-height: 0; }
+    #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+    #hint { position: absolute; left: 12px; top: 10px; color: var(--muted); pointer-events: none; text-shadow: 0 1px 2px #000; }
+    #inspector { grid-column: 3; grid-row: 2; overflow: auto; }
+    #tree { list-style: none; margin: 0; padding: 4px 0; overflow: auto; flex: 1; }
+    #tree li { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #tree li:hover { background: #2c3443; }
+    #tree li.sel { background: var(--accent); }
+    #tree li.missing::after { content: " (missing asset)"; color: var(--warn); }
+    .form { padding: 8px 10px; display: grid; grid-template-columns: 78px 1fr; gap: 6px 8px; align-items: center; }
+    .form label { color: var(--muted); }
+    .form .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .form input, .form select { width: 100%; }
+    .form .ro { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
+    .form .full { grid-column: 1 / 3; }
+    .form .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    .form .chk { display: flex; gap: 6px; align-items: center; color: var(--text); }
+    .form .chk input { width: auto; }
+    body[data-mode="play"] #toolbar { border-bottom: 2px solid var(--warn); }
+    #console { grid-column: 1 / 4; grid-row: 3; background: #181c23; border-top: 1px solid var(--line); overflow: auto; padding: 4px 10px; font: 12px ui-monospace, monospace; }
+    #console div { white-space: pre-wrap; }
+    #console .warn { color: var(--warn); } #console .error { color: var(--bad); } #console .info { color: var(--muted); }
+    #status { grid-column: 1 / 4; grid-row: 4; display: flex; gap: 16px; align-items: center; padding: 0 10px; background: var(--accent); color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; }
+    #status .msg { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="toolbar">
+    <input id="projPath" placeholder="Project folder, e.g. /home/you/Games/MyGame" style="width:300px">
+    <input id="projName" placeholder="Project name" style="width:150px">
+    <button id="btnNew">New project</button>
+    <button id="btnOpen">Open project</button>
+    <span class="sep"></span>
+    <input id="importPath" placeholder="GLB file to import, e.g. /home/you/robot.glb" style="width:260px">
+    <button id="btnImport">Import GLB</button>
+    <span class="sep"></span>
+    <button id="btnSave" title="Save scene (Ctrl+S)">Save</button>
+    <button id="btnPlay" disabled title="Run the scene with physics (Esc to stop)">Play</button>
+    <button id="btnStop" disabled title="Stop and restore the scene as it was before Play">Stop</button>
+  </div>
+
+  <section id="hierarchy" class="panel">
+    <h2>Hierarchy <span><button id="btnAdd" title="Add an entity at the root" disabled>+ Entity</button> <button id="btnAddChild" title="Add a child of the selected entity" disabled>+ Child</button> <button id="btnDelete" title="Delete selected (and its children)" disabled>Delete</button></span></h2>
+    <ul id="tree"></ul>
+  </section>
+
+  <section id="viewportWrap">
+    <canvas id="view"></canvas>
+    <div id="hint">Open or create a project to begin. Drag to orbit, wheel to zoom.</div>
+  </section>
+
+  <section id="inspector" class="panel">
+    <h2>Inspector</h2>
+    <div class="form" id="form">
+      <label>Name</label><input id="fName" disabled>
+      <label>Parent</label><div class="ro" id="fParent">none</div>
+      <label>Position</label><div class="row3"><input id="px" type="number" step="0.1" disabled><input id="py" type="number" step="0.1" disabled><input id="pz" type="number" step="0.1" disabled></div>
+      <label>Rotation</label><div class="ro" id="fRot">identity</div>
+      <label></label><div><button id="btnResetRot" disabled>Reset rotation</button></div>
+      <label>Scale</label><div class="row3"><input id="sx" type="number" step="0.1" disabled><input id="sy" type="number" step="0.1" disabled><input id="sz" type="number" step="0.1" disabled></div>
+      <label>Mesh</label><select id="fMesh" disabled></select>
+      <label>Body</label><select id="bMotion" disabled><option value="">none</option><option value="static">static</option><option value="dynamic">dynamic</option><option value="kinematic">kinematic</option></select>
+      <label>Shape</label><select id="bShape" disabled><option value="box">box</option><option value="sphere">sphere</option><option value="capsule">capsule</option></select>
+      <label id="bLabel">Half size</label><div class="row3"><input id="b1" type="number" step="0.1" disabled><input id="b2" type="number" step="0.1" disabled><input id="b3" type="number" step="0.1" disabled></div>
+      <label>Character</label><label class="chk"><input id="cOn" type="checkbox" disabled> player controlled</label>
+      <label>Radius, height</label><div class="row2"><input id="cR" type="number" step="0.1" disabled><input id="cH" type="number" step="0.1" disabled></div>
+      <label>Move, jump</label><div class="row2"><input id="cS" type="number" step="0.1" disabled><input id="cJ" type="number" step="0.1" disabled></div>
+      <div class="full ro" id="fNote"></div>
+    </div>
+  </section>
+
+  <section id="console"></section>
+
+  <section id="status">
+    <span id="sProject">No project</span>
+    <span id="sScene"></span>
+    <span id="sCount"></span>
+    <span id="sDrawn"></span>
+    <span id="sDirty"></span>
+    <span class="msg" id="sMsg">Ready</span>
+  </section>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -25,66 +25,162 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_TEST_BASE_IO_ARCHIVE_TESTS_OBJECTS_H_
-#define OZZ_TEST_BASE_IO_ARCHIVE_TESTS_OBJECTS_H_
+#include <stdint.h>
 
-#include "ozz/base/io/archive_traits.h"
+#include <limits>
+
+#include "gtest/gtest.h"
+#include "ozz/base/io/stream.h"
 #include "ozz/base/platform.h"
 
-namespace ozz {
-namespace io {
-class OArchive;
-class IArchive;
-}  // namespace io
-}  // namespace ozz
+void TestStream(ozz::io::Stream* _stream) {
+  ASSERT_TRUE(_stream->opened());
+  EXPECT_EQ(_stream->Size(), 0u);
+  EXPECT_EQ(_stream->Seek(0, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  typedef int Type;
+  const Type to_write = 46;
+  EXPECT_EQ(_stream->Write(&to_write, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(_stream->Tell(), static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Seek(0, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
+  Type to_read = 0;
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(to_read, to_write);
+  EXPECT_EQ(_stream->Tell(), static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
+}
 
-struct Intrusive {
-  explicit Intrusive(int32_t _i = 12) : i(_i) {}
-  void Save(ozz::io::OArchive& _archive) const;
-  void Load(ozz::io::IArchive& _archive, uint32_t _version);
-  int32_t i;
-};
+void TestSeek(ozz::io::Stream* _stream) {
+  ASSERT_TRUE(_stream->opened());
+  EXPECT_EQ(_stream->Seek(0, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_EQ(_stream->Size(), 0u);
 
-struct Extrusive {
-  uint64_t i;
-};
+  // Seeking before file's begin.
+  EXPECT_NE(_stream->Seek(-1, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_NE(_stream->Seek(-1, ozz::io::Stream::kCurrent), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_NE(_stream->Seek(-1, ozz::io::Stream::kEnd), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_EQ(_stream->Size(), 0u);
 
-namespace ozz {
-namespace io {
-// Give Intrusive type a version.
-OZZ_IO_TYPE_VERSION(46, Intrusive)
+  // Bad seek argument.
+  EXPECT_EQ(_stream->Seek(46, ozz::io::Stream::Origin(27)), -1);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_EQ(_stream->Size(), 0u);
 
-// Extrusive is not versionable.
-OZZ_IO_TYPE_NOT_VERSIONABLE(Extrusive)
+  typedef int Type;
+  const Type to_write = 46;
+  EXPECT_EQ(_stream->Write(&to_write, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(_stream->Tell(), static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
 
-// Specializes Extrusive type external Save and Load functions.
-template <>
-struct Extern<Extrusive> {
-  static void Save(OArchive& _archive, const Extrusive* _test, size_t _count);
-  static void Load(IArchive& _archive, Extrusive* _test, size_t _count,
-                   uint32_t _version);
-};
-}  // namespace io
-}  // namespace ozz
+  const int64_t kEnd = 465827;
+  // Force file length to kEnd but do not write to the stream.
+  EXPECT_EQ(_stream->Seek(kEnd - _stream->Tell(), ozz::io::Stream::kCurrent),
+            0);
+  EXPECT_EQ(_stream->Tell(), kEnd);
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
 
-class Tagged1 {
- public:
-  void Save(ozz::io::OArchive& _archive) const;
-  void Load(ozz::io::IArchive& _archive, uint32_t _version);
-};
+  Type to_read = 0;
+  EXPECT_EQ(_stream->Seek(0, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(to_read, to_write);
+  EXPECT_EQ(_stream->Tell(), static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), 0u);
+  EXPECT_EQ(_stream->Tell(), static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Size(), sizeof(Type));
 
-class Tagged2 {
- public:
-  void Save(ozz::io::OArchive& _archive) const;
-  void Load(ozz::io::IArchive& _archive, uint32_t _version);
-};
+  // Force file length to kEnd + sizeof(Type) and write to the stream.
+  EXPECT_EQ(
+      _stream->Seek(kEnd - _stream->Tell() - static_cast<int>(sizeof(Type)),
+                    ozz::io::Stream::kCurrent),
+      0);
+  EXPECT_EQ(_stream->Tell(), kEnd - static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Write(&to_write, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(_stream->Tell(), kEnd);
+  EXPECT_EQ(
+      _stream->Seek(-static_cast<int>(sizeof(Type)), ozz::io::Stream::kEnd), 0);
+  EXPECT_EQ(_stream->Tell(), kEnd - static_cast<int>(sizeof(Type)));
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(to_read, to_write);
+  EXPECT_EQ(_stream->Tell(), kEnd);
+  EXPECT_EQ(
+      _stream->Seek(-static_cast<int>(sizeof(Type)) * 2, ozz::io::Stream::kEnd),
+      0);
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), sizeof(Type));
+  EXPECT_EQ(to_read, 0);
+  EXPECT_EQ(_stream->Tell(), kEnd - static_cast<int>(sizeof(Type)));
+  // Rewind from kEnd.
+  EXPECT_EQ(_stream->Seek(-kEnd, ozz::io::Stream::kEnd), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+  EXPECT_EQ(_stream->Seek(kEnd, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), kEnd);
 
-namespace ozz {
-namespace io {
-OZZ_IO_TYPE_NOT_VERSIONABLE(Tagged1)
-OZZ_IO_TYPE_TAG("tagged1", Tagged1)
-OZZ_IO_TYPE_NOT_VERSIONABLE(Tagged2)
-OZZ_IO_TYPE_TAG("tagged2", Tagged2)
-}  // namespace io
-}  // namespace ozz
-#endif  // OZZ_TEST_BASE_IO_ARCHIVE_TESTS_OBJECTS_H_
+  // Read at the end of the file.
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), 0u);
+  EXPECT_EQ(_stream->Tell(), kEnd);
+
+  // Read after a seek beyond the end of the file.
+  EXPECT_EQ(_stream->Seek(4, ozz::io::Stream::kCurrent), 0);
+  EXPECT_EQ(_stream->Tell(), kEnd + 4);
+  EXPECT_EQ(_stream->Read(&to_read, sizeof(Type)), 0u);
+  EXPECT_EQ(_stream->Tell(), kEnd + 4);
+  EXPECT_EQ(_stream->Size(), static_cast<size_t>(kEnd));
+}
+
+void TestTooBigStream(ozz::io::Stream* _stream) {
+  const int max_size = std::numeric_limits<int>::max();
+  ASSERT_TRUE(_stream->opened());
+  EXPECT_EQ(_stream->Seek(0, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 0);
+
+  // Seeks outside of Stream valid range.
+  EXPECT_EQ(_stream->Seek(max_size, ozz::io::Stream::kCurrent), 0);
+  EXPECT_EQ(_stream->Tell(), max_size);
+  EXPECT_EQ(_stream->Size(), 0u);
+  EXPECT_NE(_stream->Seek(max_size, ozz::io::Stream::kCurrent), 0);
+  EXPECT_EQ(_stream->Tell(), max_size);
+  EXPECT_EQ(_stream->Size(), 0u);
+
+  // Writes/Reads outside of Stream valid range.
+  EXPECT_EQ(_stream->Seek(1, ozz::io::Stream::kSet), 0);
+  EXPECT_EQ(_stream->Tell(), 1);
+  char c = 0;
+  EXPECT_EQ(_stream->Write(&c, max_size), 0u);
+  EXPECT_EQ(_stream->Read(&c, max_size), 0u);
+  EXPECT_EQ(_stream->Size(), 0u);
+}
+
+TEST(File, Stream) {
+  {
+    ozz::io::File file(nullptr);
+    EXPECT_FALSE(file.opened());
+  }
+  { EXPECT_FALSE(ozz::io::File::Exist("unexisting.file")); }
+  {
+    ozz::io::File file("test.bin", "w+t");
+    EXPECT_TRUE(file.opened());
+    TestSeek(&file);
+  }
+  { EXPECT_TRUE(ozz::io::File::Exist("test.bin")); }
+}
+
+TEST(MemoryStream, Stream) {
+  {
+    ozz::io::MemoryStream stream;
+    TestStream(&stream);
+  }
+  {
+    ozz::io::MemoryStream stream;
+    TestSeek(&stream);
+  }
+  {
+    ozz::io::MemoryStream stream;
+    TestTooBigStream(&stream);
+  }
+}

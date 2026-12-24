@@ -2,13 +2,13 @@
 
 importer="glsl"
 type="RDShaderFile"
-uid="uid://b7oo6ngkleqj0"
-path="res://.godot/imported/fft_unpack.glsl-316729fa6cae964c4bd1b7768560f2f9.res"
+uid="uid://q3s7nsixj1nn"
+path="res://.godot/imported/spectrum_modulate.glsl-342b85f4b9b592b4d17a02c17e266ed8.res"
 
 [deps]
 
-source_file="res://assets/shaders/compute/fft_unpack.glsl"
-dest_files=["res://.godot/imported/fft_unpack.glsl-316729fa6cae964c4bd1b7768560f2f9.res"]
+source_file="res://assets/shaders/compute/spectrum_modulate.glsl"
+dest_files=["res://.godot/imported/spectrum_modulate.glsl-342b85f4b9b592b4d17a02c17e266ed8.res"]
 
 [params]
 

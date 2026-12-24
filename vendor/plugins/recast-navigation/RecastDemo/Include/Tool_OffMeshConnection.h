@@ -18,39 +18,89 @@
 
 #pragma once
 
+#include "Recast.h"
 #include "Sample.h"
 
-/// Tool to create off-mesh connections for InputGeom
-class OffMeshConnectionTool : public SampleTool
+#include <cstdint>
+
+class Sample_TileMesh : public Sample
 {
-	Sample* sample = nullptr;
-	float hitPos[3];
-	bool hitPosSet = false;
-	bool bidirectional = true;
-	unsigned char oldFlags = 0;
+private:
+	bool buildAll = true;
+	float totalBuildTimeMs = 0.0f;
+
+	// Recast state
+	rcConfig config{};
+	unsigned char* triareas = nullptr;
+	rcHeightfield* heightfield = nullptr;
+	rcCompactHeightfield* compactHeightfield = nullptr;
+	rcContourSet* contourSet = nullptr;
+	rcPolyMesh* polyMesh = nullptr;
+	rcPolyMeshDetail* detailPolyMesh = nullptr;
+
+	enum class DrawMode : uint8_t
+	{
+		MESH,
+		NAVMESH,
+		NAVMESH_INVIS,
+		NAVMESH_TRANS,
+		NAVMESH_BVTREE,
+		NAVMESH_NODES,
+		NAVMESH_PORTALS,
+		VOXELS,
+		VOXELS_WALKABLE,
+		COMPACT,
+		COMPACT_DISTANCE,
+		COMPACT_REGIONS,
+		REGION_CONNECTIONS,
+		RAW_CONTOURS,
+		BOTH_CONTOURS,
+		CONTOURS,
+		POLYMESH,
+		POLYMESH_DETAIL
+	};
+	DrawMode currentDrawMode = DrawMode::NAVMESH;
+	static const char* drawModeNames[];
+
+	int maxTiles = 0;
+	int maxPolysPerTile = 0;
+	/// In cells
+	int tileSize = 32;
+
+	unsigned int tileColor = duRGBA(0, 0, 0, 32);
+	float lastBuiltTileBoundsMin[3] = {0.0f, 0.0f, 0.0f};
+	float lastBuiltTileBoundsMax[3] = {0.0f, 0.0f, 0.0f};
+	float tileBuildTime = 0.0f;
+	float tileMemUsage = 0.0f;
+	int tileTriCount = 0;
+
+	unsigned char* buildTileMesh(int tileX, int tileY, const float* boundsMin, const float* boundsMax, int& outDataSize);
+
+	void cleanup();
+	void UI_DrawModeOption(DrawMode drawMode, bool enabled);
 
 public:
-	OffMeshConnectionTool() = default;
-	~OffMeshConnectionTool() override
-	{
-		if (sample)
-		{
-			sample->navMeshDrawFlags = oldFlags;
-		}
-	}
+	Sample_TileMesh();
+	~Sample_TileMesh() override;
+	Sample_TileMesh(const Sample_TileMesh&) = delete;
+	Sample_TileMesh& operator=(const Sample_TileMesh&) = delete;
+	Sample_TileMesh(const Sample_TileMesh&&) = delete;
+	Sample_TileMesh& operator=(const Sample_TileMesh&&) = delete;
 
-	SampleToolType type() override { return SampleToolType::OFFMESH_CONNECTION; }
-
-	void init(Sample* sample) override;
-	void reset() override;
-
-	void singleStep() override {}
-	void update(const float /*dt*/) override {}
+	// Sample methods
+	void drawSettingsUI() override;
+	void drawToolsUI() override;
+	void drawDebugUI() override;
 	void render() override;
+	void renderOverlay() override;
+	void onMeshChanged(InputGeom* geom) override;
+	bool build() override;
+	void collectSettings(BuildSettings& settings) override;
 
-	void drawMenuUI() override;
-	void drawOverlayUI() override;
+	void getTilePos(const float* pos, int& outTileX, int& outTileY) const;
 
-	void onClick(const float* rayStartTime, const float* rayHitPos, bool shift) override;
-	void onToggle() override {}
+	void buildTile(const float* pos);
+	void removeTile(const float* pos);
+	void buildAllTiles();
+	void removeAllTiles() const;
 };

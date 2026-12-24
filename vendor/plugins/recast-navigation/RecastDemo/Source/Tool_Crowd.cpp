@@ -16,1187 +16,479 @@
 // 3. This notice may not be removed or altered from any source distribution.
 //
 
-#include "Tool_Crowd.h"
+#include "Sample.h"
 
-#include "DetourCommon.h"
+#include "DetourCrowd.h"
 #include "DetourDebugDraw.h"
-#include "DetourNode.h"
-#include "Recast.h"
+#include "InputGeom.h"
+#include "RecastDebugDraw.h"
 #include "imguiHelpers.h"
 
 #include <imgui.h>
 
-#ifdef WIN32
-#	define snprintf _snprintf
-#endif
+const char* toolNames[] = {
+	"None",
+	"Create Tiles",
+	"Highlight Tile Cache",
+	"Create Temp Obstacles",
+	"Test Navmesh",
+	"Prune Navmesh",
+	"Create Off-Mesh Connections",
+	"Create Convex Volumes",
+	"Create Crowds",
+};
 
 namespace
 {
-bool isectSegAABB(const float* sp, const float* sq, const float* amin, const float* amax, float& tmin, float& tmax)
+
+constexpr int NAVMESHSET_MAGIC = 'M' << 24 | 'S' << 16 | 'E' << 8 | 'T';  //'MSET';
+constexpr int NAVMESHSET_VERSION = 1;
+
+struct NavMeshSetHeader
 {
-	static const float EPS = 1e-6f;
+	int magic;
+	int version;
+	int numTiles;
+	dtNavMeshParams params;
+};
 
-	float d[3];
-	dtVsub(d, sq, sp);
-	tmin = 0;        // set to -FLT_MAX to get first hit on line
-	tmax = FLT_MAX;  // set to max distance ray can travel (for segment)
+struct NavMeshTileHeader
+{
+	dtTileRef tileRef;
+	int dataSize;
+};
 
-	// For all three slabs
-	for (int i = 0; i < 3; i++)
+}
+
+unsigned int SampleDebugDraw::areaToCol(unsigned int area)
+{
+	switch (area)
 	{
-		if (fabsf(d[i]) < EPS)
-		{
-			// Ray is parallel to slab. No hit if origin not within slab
-			if (sp[i] < amin[i] || sp[i] > amax[i])
-			{
-				return false;
-			}
-		}
-		else
-		{
-			// Compute intersection t value of ray with near and far plane of slab
-			const float ood = 1.0f / d[i];
-			float t1 = (amin[i] - sp[i]) * ood;
-			float t2 = (amax[i] - sp[i]) * ood;
-			// Make t1 be intersection with near plane, t2 with far plane
-			if (t1 > t2)
-			{
-				dtSwap(t1, t2);
-			}
-			// Compute the intersection of slab intersections intervals
-			tmin = std::max(t1, tmin);
-			tmax = std::min(t2, tmax);
-			// Exit with no collision as soon as slab intersection becomes empty
-			if (tmin > tmax)
-			{
-				return false;
-			}
-		}
+	// Ground (0) : light blue
+	case SAMPLE_POLYAREA_GROUND:
+		return duRGBA(0, 192, 255, 255);
+	// Water : blue
+	case SAMPLE_POLYAREA_WATER:
+		return duRGBA(0, 0, 255, 255);
+	// Road : brown
+	case SAMPLE_POLYAREA_ROAD:
+		return duRGBA(50, 20, 12, 255);
+	// Door : cyan
+	case SAMPLE_POLYAREA_DOOR:
+		return duRGBA(0, 255, 255, 255);
+	// Grass : green
+	case SAMPLE_POLYAREA_GRASS:
+		return duRGBA(0, 255, 0, 255);
+	// Jump : yellow
+	case SAMPLE_POLYAREA_JUMP:
+		return duRGBA(255, 255, 0, 255);
+	// Unexpected : red
+	default:
+		return duRGBA(255, 0, 0, 255);
+	}
+}
+
+Sample::Sample() : navMeshDrawFlags(DU_DRAWNAVMESH_OFFMESHCONS | DU_DRAWNAVMESH_CLOSEDLIST)
+{
+	resetCommonSettings();
+	navQuery = dtAllocNavMeshQuery();
+	crowd = dtAllocCrowd();
+}
+
+Sample::~Sample()
+{
+	dtFreeNavMeshQuery(navQuery);
+	dtFreeNavMesh(navMesh);
+	dtFreeCrowd(crowd);
+	delete tool;
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		delete toolStates[i];
+	}
+}
+
+void Sample::setTool(SampleTool* newTool)
+{
+	delete tool;
+	tool = newTool;
+	if (tool)
+	{
+		tool->init(this);
+	}
+}
+
+void Sample::drawSettingsUI() {}
+
+void Sample::drawToolsUI() {}
+
+void Sample::drawDebugUI() {}
+
+void Sample::render()
+{
+	if (!inputGeometry)
+	{
+		return;
 	}
 
+	// Draw mesh
+	duDebugDrawTriMesh(
+		&debugDraw,
+		inputGeometry->mesh.verts.data(),
+		inputGeometry->mesh.getVertCount(),
+		inputGeometry->mesh.tris.data(),
+		inputGeometry->mesh.normals.data(),
+		inputGeometry->mesh.getTriCount(),
+		0,
+		1.0f);
+	// Draw bounds
+	duDebugDrawBoxWire(
+		&debugDraw,
+		inputGeometry->meshBoundsMin[0],
+		inputGeometry->meshBoundsMin[1],
+		inputGeometry->meshBoundsMin[2],
+		inputGeometry->meshBoundsMax[0],
+		inputGeometry->meshBoundsMax[1],
+		inputGeometry->meshBoundsMax[2],
+		duRGBA(255, 255, 255, 128),
+		1.0f);
+}
+
+void Sample::renderOverlay() {}
+
+void Sample::onMeshChanged(InputGeom* geom)
+{
+	inputGeometry = geom;
+
+	if (const BuildSettings* buildSettings = geom->getBuildSettings())
+	{
+		cellSize = buildSettings->cellSize;
+		cellHeight = buildSettings->cellHeight;
+		agentHeight = buildSettings->agentHeight;
+		agentRadius = buildSettings->agentRadius;
+		agentMaxClimb = buildSettings->agentMaxClimb;
+		agentMaxSlope = buildSettings->agentMaxSlope;
+		regionMinSize = buildSettings->regionMinSize;
+		regionMergeSize = buildSettings->regionMergeSize;
+		edgeMaxLen = buildSettings->edgeMaxLen;
+		edgeMaxError = buildSettings->edgeMaxError;
+		detailSampleDist = buildSettings->detailSampleDist;
+		detailSampleMaxError = buildSettings->detailSampleMaxError;
+		partitionType = static_cast<SamplePartitionType>(buildSettings->partitionType);
+	}
+}
+
+void Sample::collectSettings(BuildSettings& settings)
+{
+	settings.cellSize = cellSize;
+	settings.cellHeight = cellHeight;
+	settings.agentHeight = agentHeight;
+	settings.agentRadius = agentRadius;
+	settings.agentMaxClimb = agentMaxClimb;
+	settings.agentMaxSlope = agentMaxSlope;
+	settings.regionMinSize = regionMinSize;
+	settings.regionMergeSize = regionMergeSize;
+	settings.edgeMaxLen = edgeMaxLen;
+	settings.edgeMaxError = edgeMaxError;
+	settings.detailSampleDist = detailSampleDist;
+	settings.detailSampleMaxError = detailSampleMaxError;
+	settings.partitionType = static_cast<int>(partitionType);
+}
+
+void Sample::resetCommonSettings()
+{
+	cellSize = 0.3f;
+	cellHeight = 0.2f;
+	agentHeight = 2.0f;
+	agentRadius = 0.6f;
+	agentMaxClimb = 0.9f;
+	agentMaxSlope = 45.0f;
+	regionMinSize = 8;
+	regionMergeSize = 20;
+	edgeMaxLen = 12.0f;
+	edgeMaxError = 1.3f;
+	vertsPerPoly = 6;
+	detailSampleDist = 6.0f;
+	detailSampleMaxError = 1.0f;
+	partitionType = SamplePartitionType::WATERSHED;
+}
+
+void Sample::drawCommonSettingsUI()
+{
+	ImGui::SeparatorText("Rasterization");
+	DrawFloatSlider(&cellSize, 0.1f, 1.0f, "##Cell Size", "Cell Size", "%.2f");
+	DrawFloatSlider(&cellHeight, 0.1f, 1.0f, "##Cell Height", "Cell Height", "%.2f");
+
+	if (inputGeometry)
+	{
+		int gridWidth = 0;
+		int gridHeight = 0;
+		rcCalcGridSize(
+			inputGeometry->getNavMeshBoundsMin(),
+			inputGeometry->getNavMeshBoundsMax(),
+			cellSize,
+			&gridWidth,
+			&gridHeight);
+		DrawRightAlignedText("Voxels  %d x %d", gridWidth, gridHeight);
+	}
+
+	ImGui::SeparatorText("Agent");
+	DrawFloatSlider(&agentHeight, 0.1f, 5.0f, "##Height", "Height");
+	DrawFloatSlider(&agentRadius, 0.001f, 5.0f, "##Radius", "Radius");
+	DrawFloatSlider(&agentMaxClimb, 0.1f, 5.0f,  "##MaxClimb", "Max Climb");
+	DrawFloatSlider(&agentMaxSlope, 0.0f, 90.0f,  "##MaxSlope", "Max Slope");
+
+	ImGui::SeparatorText("Region");
+	DrawFloatSlider(&regionMinSize, 0.0f, 150.0f, "##Min Region Size", "Min Region Size");
+	DrawFloatSlider(&regionMergeSize, 0.0f, 150.0f, "##Merged Region Size", "Merged Region Size");
+
+	ImGui::SeparatorText("Partitioning");
+	if (ImGui::RadioButton("Watershed", partitionType == SamplePartitionType::WATERSHED))
+	{
+		partitionType = SamplePartitionType::WATERSHED;
+	}
+	if (ImGui::RadioButton("Monotone", partitionType == SamplePartitionType::MONOTONE))
+	{
+		partitionType = SamplePartitionType::MONOTONE;
+	}
+	if (ImGui::RadioButton("Layers", partitionType == SamplePartitionType::LAYERS))
+	{
+		partitionType = SamplePartitionType::LAYERS;
+	}
+
+	ImGui::SeparatorText("Filtering");
+	ImGui::Checkbox("Low Hanging Obstacles", &filterLowHangingObstacles);
+	ImGui::Checkbox("Ledge Spans", &filterLedgeSpans);
+	ImGui::Checkbox("Walkable Low Height Spans", &filterWalkableLowHeightSpans);
+
+	ImGui::SeparatorText("Polygonization");
+	DrawFloatSlider(&edgeMaxLen, 0.0f, 50.0f, "##Max Edge Length", "Max Edge Length");
+	DrawFloatSlider(&edgeMaxError, 0.1f, 3.0f, "##Max Edge Error", "Max Edge Error");
+	DrawIntSlider(&vertsPerPoly, 3, 12, "##Verts Per Poly", "Verts Per Poly");
+
+	ImGui::SeparatorText("Detail Mesh");
+	DrawFloatSlider(&detailSampleDist, 0.0f, 16.0f, "##Sample Distance", "Sample Distance");
+	DrawFloatSlider(&detailSampleMaxError, 0.0f, 16.0f, "##Max Sample Error", "Max Sample Error");
+
+	ImGui::Separator();
+}
+
+void Sample::onClick(const float* rayStartPos, const float* rayHitPos, bool shift)
+{
+	if (tool)
+	{
+		tool->onClick(rayStartPos, rayHitPos, shift);
+	}
+}
+
+void Sample::onToggle()
+{
+	if (tool)
+	{
+		tool->onToggle();
+	}
+}
+
+void Sample::singleStep()
+{
+	if (tool)
+	{
+		tool->singleStep();
+	}
+}
+
+bool Sample::build()
+{
 	return true;
 }
 
-void getAgentBounds(const dtCrowdAgent* ag, float* bmin, float* bmax)
+void Sample::update(const float dt)
 {
-	const float* p = ag->npos;
-	const float r = ag->params.radius;
-	const float h = ag->params.height;
-	bmin[0] = p[0] - r;
-	bmin[1] = p[1];
-	bmin[2] = p[2] - r;
-	bmax[0] = p[0] + r;
-	bmax[1] = p[1] + h;
-	bmax[2] = p[2] + r;
-}
+	if (tool)
+	{
+		tool->update(dt);
+	}
+	updateToolStates(dt);
 }
 
-CrowdToolState::CrowdToolState()
+void Sample::updateToolStates(const float dt) const
 {
-	memset(trails, 0, sizeof(trails));
-
-	obstacleAvoidanceDebugData = dtAllocObstacleAvoidanceDebugData();
-	obstacleAvoidanceDebugData->init(2048);
-
-	memset(&agentDebug, 0, sizeof(agentDebug));
-	agentDebug.idx = -1;
-	agentDebug.vod = obstacleAvoidanceDebugData;
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		if (toolStates[i])
+		{
+			toolStates[i]->update(dt);
+		}
+	}
 }
 
-CrowdToolState::~CrowdToolState()
+void Sample::initToolStates(Sample* sample) const
 {
-	dtFreeObstacleAvoidanceDebugData(obstacleAvoidanceDebugData);
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		if (toolStates[i])
+		{
+			toolStates[i]->init(sample);
+		}
+	}
 }
 
-void CrowdToolState::init(Sample* newSample)
+void Sample::resetToolStates() const
 {
-	sample = newSample;
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		if (toolStates[i])
+		{
+			toolStates[i]->reset();
+		}
+	}
+}
 
-	dtNavMesh* navmesh = sample->navMesh;
-	if (!navmesh)
+void Sample::renderToolStates() const
+{
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		if (toolStates[i])
+		{
+			toolStates[i]->render();
+		}
+	}
+}
+
+void Sample::renderOverlayToolStates() const
+{
+	for (int i = 0; i < static_cast<int>(SampleToolType::MAX_TOOLS); i++)
+	{
+		if (toolStates[i])
+		{
+			toolStates[i]->renderOverlay();
+		}
+	}
+}
+
+dtNavMesh* Sample::loadAll(const char* path)
+{
+	FILE* file = fopen(path, "rb");
+	if (!file)
+	{
+		return 0;
+	}
+
+	// Read header.
+	NavMeshSetHeader header;
+	size_t readLen = fread(&header, sizeof(NavMeshSetHeader), 1, file);
+	if (readLen != 1)
+	{
+		fclose(file);
+		return nullptr;
+	}
+	if (header.magic != NAVMESHSET_MAGIC)
+	{
+		fclose(file);
+		return nullptr;
+	}
+	if (header.version != NAVMESHSET_VERSION)
+	{
+		fclose(file);
+		return nullptr;
+	}
+
+	dtNavMesh* mesh = dtAllocNavMesh();
+	if (!mesh)
+	{
+		fclose(file);
+		return nullptr;
+	}
+	dtStatus status = mesh->init(&header.params);
+	if (dtStatusFailed(status))
+	{
+		fclose(file);
+		return nullptr;
+	}
+
+	// Read tiles.
+	for (int i = 0; i < header.numTiles; ++i)
+	{
+		NavMeshTileHeader tileHeader;
+		readLen = fread(&tileHeader, sizeof(tileHeader), 1, file);
+		if (readLen != 1)
+		{
+			fclose(file);
+			return 0;
+		}
+
+		if (!tileHeader.tileRef || !tileHeader.dataSize)
+		{
+			break;
+		}
+
+		unsigned char* data = (unsigned char*)dtAlloc(tileHeader.dataSize, DT_ALLOC_PERM);
+		if (!data)
+		{
+			break;
+		}
+		memset(data, 0, tileHeader.dataSize);
+		readLen = fread(data, tileHeader.dataSize, 1, file);
+		if (readLen != 1)
+		{
+			dtFree(data);
+			fclose(file);
+			return 0;
+		}
+
+		mesh->addTile(data, tileHeader.dataSize, DT_TILE_FREE_DATA, tileHeader.tileRef, 0);
+	}
+
+	fclose(file);
+
+	return mesh;
+}
+
+void Sample::saveAll(const char* path, const dtNavMesh* mesh)
+{
+	if (!mesh)
 	{
 		return;
 	}
 
-	dtCrowd* crowd = sample->crowd;
-	if (!crowd)
+	FILE* file = fopen(path, "wb");
+	if (!file)
 	{
 		return;
 	}
 
-	crowd->init(MAX_AGENTS, sample->agentRadius, navmesh);
-
-	// Make polygons with 'disabled' flag invalid.
-	crowd->getEditableFilter(0)->setExcludeFlags(SAMPLE_POLYFLAGS_DISABLED);
-
-	// Setup local avoidance params to different qualities.
-	dtObstacleAvoidanceParams params;
-	// Use mostly default settings, copy from dtCrowd.
-	memcpy(&params, crowd->getObstacleAvoidanceParams(0), sizeof(dtObstacleAvoidanceParams));
-
-	// Low (11)
-	params.velBias = 0.5f;
-	params.adaptiveDivs = 5;
-	params.adaptiveRings = 2;
-	params.adaptiveDepth = 1;
-	crowd->setObstacleAvoidanceParams(0, &params);
-
-	// Medium (22)
-	params.velBias = 0.5f;
-	params.adaptiveDivs = 5;
-	params.adaptiveRings = 2;
-	params.adaptiveDepth = 2;
-	crowd->setObstacleAvoidanceParams(1, &params);
-
-	// Good (45)
-	params.velBias = 0.5f;
-	params.adaptiveDivs = 7;
-	params.adaptiveRings = 2;
-	params.adaptiveDepth = 3;
-	crowd->setObstacleAvoidanceParams(2, &params);
-
-	// High (66)
-	params.velBias = 0.5f;
-	params.adaptiveDivs = 7;
-	params.adaptiveRings = 3;
-	params.adaptiveDepth = 3;
-
-	crowd->setObstacleAvoidanceParams(3, &params);
-}
-
-void CrowdToolState::reset() {}
-
-void CrowdToolState::render()
-{
-	duDebugDraw& dd = sample->debugDraw;
-	const float rad = sample->agentRadius;
-
-	dtNavMesh* nav = sample->navMesh;
-	dtCrowd* crowd = sample->crowd;
-	if (!nav || !crowd)
+	// Store header.
+	NavMeshSetHeader header;
+	header.magic = NAVMESHSET_MAGIC;
+	header.version = NAVMESHSET_VERSION;
+	header.numTiles = 0;
+	for (int i = 0; i < mesh->getMaxTiles(); ++i)
 	{
-		return;
-	}
-
-	if (toolParams.showNodes && crowd->getPathQueue())
-	{
-		const dtNavMeshQuery* navquery = crowd->getPathQueue()->getNavQuery();
-		if (navquery)
+		const dtMeshTile* tile = mesh->getTile(i);
+		if (!tile || !tile->header || !tile->dataSize)
 		{
-			duDebugDrawNavMeshNodes(&dd, *navquery);
+			continue;
 		}
+		header.numTiles++;
 	}
+	memcpy(&header.params, mesh->getParams(), sizeof(dtNavMeshParams));
+	fwrite(&header, sizeof(NavMeshSetHeader), 1, file);
 
-	dd.depthMask(false);
-
-	// Draw paths
-	if (toolParams.showPath)
+	// Store tiles.
+	for (int i = 0; i < mesh->getMaxTiles(); ++i)
 	{
-		for (int i = 0; i < crowd->getAgentCount(); i++)
-		{
-			if (toolParams.showDetailAll == false && i != agentDebug.idx)
-			{
-				continue;
-			}
-			const dtCrowdAgent* ag = crowd->getAgent(i);
-			if (!ag->active)
-			{
-				continue;
-			}
-			const dtPolyRef* path = ag->corridor.getPath();
-			const int npath = ag->corridor.getPathCount();
-			for (int j = 0; j < npath; ++j)
-			{
-				duDebugDrawNavMeshPoly(&dd, *nav, path[j], duRGBA(255, 255, 255, 24));
-			}
-		}
-	}
-
-	if (targetPolyRef)
-	{
-		duDebugDrawCross(
-			&dd,
-			targetPosition[0],
-			targetPosition[1] + 0.1f,
-			targetPosition[2],
-			rad,
-			duRGBA(255, 255, 255, 192),
-			2.0f);
-	}
-
-	// Occupancy grid.
-	if (toolParams.showGrid)
-	{
-		float gridy = -FLT_MAX;
-		for (int i = 0; i < crowd->getAgentCount(); ++i)
-		{
-			const dtCrowdAgent* ag = crowd->getAgent(i);
-			if (!ag->active)
-			{
-				continue;
-			}
-			const float* pos = ag->corridor.getPos();
-			gridy = dtMax(gridy, pos[1]);
-		}
-		gridy += 1.0f;
-
-		dd.begin(DU_DRAW_QUADS);
-		const dtProximityGrid* grid = crowd->getGrid();
-		const int* bounds = grid->getBounds();
-		const float cs = grid->getCellSize();
-		for (int y = bounds[1]; y <= bounds[3]; ++y)
-		{
-			for (int x = bounds[0]; x <= bounds[2]; ++x)
-			{
-				const int count = grid->getItemCountAt(x, y);
-				if (!count)
-				{
-					continue;
-				}
-				unsigned int col = duRGBA(128, 0, 0, dtMin(count * 40, 255));
-				dd.vertex(static_cast<float>(x) * cs, gridy, static_cast<float>(y) * cs, col);
-				dd.vertex(static_cast<float>(x) * cs, gridy, static_cast<float>(y) * cs + cs, col);
-				dd.vertex(static_cast<float>(x) * cs + cs, gridy, static_cast<float>(y) * cs + cs, col);
-				dd.vertex(static_cast<float>(x) * cs + cs, gridy, static_cast<float>(y) * cs, col);
-			}
-		}
-		dd.end();
-	}
-
-	// Trail
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
+		const dtMeshTile* tile = mesh->getTile(i);
+		if (!tile || !tile->header || !tile->dataSize)
 		{
 			continue;
 		}
 
-		const AgentTrail* trail = &trails[i];
-		const float* pos = ag->npos;
+		NavMeshTileHeader tileHeader;
+		tileHeader.tileRef = mesh->getTileRef(tile);
+		tileHeader.dataSize = tile->dataSize;
+		fwrite(&tileHeader, sizeof(tileHeader), 1, file);
 
-		dd.begin(DU_DRAW_LINES, 3.0f);
-		float prev[3], preva = 1;
-		dtVcopy(prev, pos);
-		for (int j = 0; j < AGENT_MAX_TRAIL - 1; ++j)
-		{
-			const int idx = (trail->htrail + AGENT_MAX_TRAIL - j) % AGENT_MAX_TRAIL;
-			const float* v = &trail->trail[idx * 3];
-			float a = 1 - j / static_cast<float>(AGENT_MAX_TRAIL);
-			dd.vertex(prev[0], prev[1] + 0.1f, prev[2], duRGBA(0, 0, 0, static_cast<int>(128 * preva)));
-			dd.vertex(v[0], v[1] + 0.1f, v[2], duRGBA(0, 0, 0, static_cast<int>(128 * a)));
-			preva = a;
-			dtVcopy(prev, v);
-		}
-		dd.end();
+		fwrite(tile->data, tile->dataSize, 1, file);
 	}
 
-	// Corners & co
-	for (int i = 0; i < crowd->getAgentCount(); i++)
-	{
-		if (toolParams.showDetailAll == false && i != agentDebug.idx)
-		{
-			continue;
-		}
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-
-		const float radius = ag->params.radius;
-		const float* pos = ag->npos;
-
-		if (toolParams.showCorners)
-		{
-			if (ag->ncorners)
-			{
-				dd.begin(DU_DRAW_LINES, 2.0f);
-				for (int j = 0; j < ag->ncorners; ++j)
-				{
-					const float* va = j == 0 ? pos : &ag->cornerVerts[(j - 1) * 3];
-					const float* vb = &ag->cornerVerts[j * 3];
-					dd.vertex(va[0], va[1] + radius, va[2], duRGBA(128, 0, 0, 192));
-					dd.vertex(vb[0], vb[1] + radius, vb[2], duRGBA(128, 0, 0, 192));
-				}
-				if (ag->ncorners && ag->cornerFlags[ag->ncorners - 1] & DT_STRAIGHTPATH_OFFMESH_CONNECTION)
-				{
-					const float* v = &ag->cornerVerts[(ag->ncorners - 1) * 3];
-					dd.vertex(v[0], v[1], v[2], duRGBA(192, 0, 0, 192));
-					dd.vertex(v[0], v[1] + radius * 2, v[2], duRGBA(192, 0, 0, 192));
-				}
-
-				dd.end();
-
-				if (toolParams.anticipateTurns)
-				{
-					/*					float dvel[3], pos[3];
-					 calcSmoothSteerDirection(ag->pos, ag->cornerVerts, ag->ncorners, dvel);
-					 pos[0] = ag->pos[0] + dvel[0];
-					 pos[1] = ag->pos[1] + dvel[1];
-					 pos[2] = ag->pos[2] + dvel[2];
-
-					 const float off = ag->radius+0.1f;
-					 const float* tgt = &ag->cornerVerts[0];
-					 const float y = ag->pos[1]+off;
-
-					 dd.begin(DU_DRAW_LINES, 2.0f);
-
-					 dd.vertex(ag->pos[0],y,ag->pos[2], duRGBA(255,0,0,192));
-					 dd.vertex(pos[0],y,pos[2], duRGBA(255,0,0,192));
-
-					 dd.vertex(pos[0],y,pos[2], duRGBA(255,0,0,192));
-					 dd.vertex(tgt[0],y,tgt[2], duRGBA(255,0,0,192));
-
-					 dd.end();*/
-				}
-			}
-		}
-
-		if (toolParams.showCollisionSegments)
-		{
-			const float* center = ag->boundary.getCenter();
-			duDebugDrawCross(&dd, center[0], center[1] + radius, center[2], 0.2f, duRGBA(192, 0, 128, 255), 2.0f);
-			duDebugDrawCircle(
-				&dd,
-				center[0],
-				center[1] + radius,
-				center[2],
-				ag->params.collisionQueryRange,
-				duRGBA(192, 0, 128, 128),
-				2.0f);
-
-			dd.begin(DU_DRAW_LINES, 3.0f);
-			for (int j = 0; j < ag->boundary.getSegmentCount(); ++j)
-			{
-				const float* s = ag->boundary.getSegment(j);
-				unsigned int col = duRGBA(192, 0, 128, 192);
-				if (dtTriArea2D(pos, s, s + 3) < 0.0f)
-				{
-					col = duDarkenCol(col);
-				}
-
-				duAppendArrow(&dd, s[0], s[1] + 0.2f, s[2], s[3], s[4] + 0.2f, s[5], 0.0f, 0.3f, col);
-			}
-			dd.end();
-		}
-
-		if (toolParams.showNeighbors)
-		{
-			duDebugDrawCircle(
-				&dd,
-				pos[0],
-				pos[1] + radius,
-				pos[2],
-				ag->params.collisionQueryRange,
-				duRGBA(0, 192, 128, 128),
-				2.0f);
-
-			dd.begin(DU_DRAW_LINES, 2.0f);
-			for (int j = 0; j < ag->nneis; ++j)
-			{
-				// Get 'n'th active agent.
-				// TODO: fix this properly.
-				const dtCrowdAgent* nei = crowd->getAgent(ag->neis[j].idx);
-				if (nei)
-				{
-					dd.vertex(pos[0], pos[1] + radius, pos[2], duRGBA(0, 192, 128, 128));
-					dd.vertex(nei->npos[0], nei->npos[1] + radius, nei->npos[2], duRGBA(0, 192, 128, 128));
-				}
-			}
-			dd.end();
-		}
-
-		if (toolParams.showOpt)
-		{
-			dd.begin(DU_DRAW_LINES, 2.0f);
-			dd.vertex(agentDebug.optStart[0], agentDebug.optStart[1] + 0.3f, agentDebug.optStart[2], duRGBA(0, 128, 0, 192));
-			dd.vertex(agentDebug.optEnd[0], agentDebug.optEnd[1] + 0.3f, agentDebug.optEnd[2], duRGBA(0, 128, 0, 192));
-			dd.end();
-		}
-	}
-
-	// Agent cylinders.
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-
-		const float radius = ag->params.radius;
-		const float* pos = ag->npos;
-
-		unsigned int col = duRGBA(0, 0, 0, 32);
-		if (agentDebug.idx == i)
-		{
-			col = duRGBA(255, 0, 0, 128);
-		}
-
-		duDebugDrawCircle(&dd, pos[0], pos[1], pos[2], radius, col, 2.0f);
-	}
-
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-
-		const float height = ag->params.height;
-		const float radius = ag->params.radius;
-		const float* pos = ag->npos;
-
-		unsigned int col = duRGBA(220, 220, 220, 128);
-		if (ag->targetState == DT_CROWDAGENT_TARGET_REQUESTING || ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE)
-		{
-			col = duLerpCol(col, duRGBA(128, 0, 255, 128), 32);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
-		{
-			col = duLerpCol(col, duRGBA(128, 0, 255, 128), 128);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_FAILED)
-		{
-			col = duRGBA(255, 32, 16, 128);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
-		{
-			col = duLerpCol(col, duRGBA(64, 255, 0, 128), 128);
-		}
-
-		duDebugDrawCylinder(
-			&dd,
-			pos[0] - radius,
-			pos[1] + radius * 0.1f,
-			pos[2] - radius,
-			pos[0] + radius,
-			pos[1] + height,
-			pos[2] + radius,
-			col);
-	}
-
-	if (toolParams.showVO)
-	{
-		for (int i = 0; i < crowd->getAgentCount(); i++)
-		{
-			if (toolParams.showDetailAll == false && i != agentDebug.idx)
-			{
-				continue;
-			}
-			const dtCrowdAgent* ag = crowd->getAgent(i);
-			if (!ag->active)
-			{
-				continue;
-			}
-
-			// Draw detail about agent sela
-			const dtObstacleAvoidanceDebugData* vod = agentDebug.vod;
-
-			const float dx = ag->npos[0];
-			const float dy = ag->npos[1] + ag->params.height;
-			const float dz = ag->npos[2];
-
-			duDebugDrawCircle(&dd, dx, dy, dz, ag->params.maxSpeed, duRGBA(255, 255, 255, 64), 2.0f);
-
-			dd.begin(DU_DRAW_QUADS);
-			for (int j = 0; j < vod->getSampleCount(); ++j)
-			{
-				const float* p = vod->getSampleVelocity(j);
-				const float sr = vod->getSampleSize(j);
-				const float pen = vod->getSamplePenalty(j);
-				const float pen2 = vod->getSamplePreferredSidePenalty(j);
-				unsigned int col = duLerpCol(duRGBA(255, 255, 255, 220), duRGBA(128, 96, 0, 220), (int)(pen * 255));
-				col = duLerpCol(col, duRGBA(128, 0, 0, 220), (int)(pen2 * 128));
-				dd.vertex(dx + p[0] - sr, dy, dz + p[2] - sr, col);
-				dd.vertex(dx + p[0] - sr, dy, dz + p[2] + sr, col);
-				dd.vertex(dx + p[0] + sr, dy, dz + p[2] + sr, col);
-				dd.vertex(dx + p[0] + sr, dy, dz + p[2] - sr, col);
-			}
-			dd.end();
-		}
-	}
-
-	// Velocity stuff.
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-
-		const float radius = ag->params.radius;
-		const float height = ag->params.height;
-		const float* pos = ag->npos;
-		const float* vel = ag->vel;
-		const float* dvel = ag->dvel;
-
-		unsigned int col = duRGBA(220, 220, 220, 192);
-		if (ag->targetState == DT_CROWDAGENT_TARGET_REQUESTING || ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE)
-		{
-			col = duLerpCol(col, duRGBA(128, 0, 255, 192), 32);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
-		{
-			col = duLerpCol(col, duRGBA(128, 0, 255, 192), 128);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_FAILED)
-		{
-			col = duRGBA(255, 32, 16, 192);
-		}
-		else if (ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
-		{
-			col = duLerpCol(col, duRGBA(64, 255, 0, 192), 128);
-		}
-
-		duDebugDrawCircle(&dd, pos[0], pos[1] + height, pos[2], radius, col, 2.0f);
-
-		duDebugDrawArrow(
-			&dd,
-			pos[0],
-			pos[1] + height,
-			pos[2],
-			pos[0] + dvel[0],
-			pos[1] + height + dvel[1],
-			pos[2] + dvel[2],
-			0.0f,
-			0.4f,
-			duRGBA(0, 192, 255, 192),
-			(agentDebug.idx == i) ? 2.0f : 1.0f);
-
-		duDebugDrawArrow(
-			&dd,
-			pos[0],
-			pos[1] + height,
-			pos[2],
-			pos[0] + vel[0],
-			pos[1] + height + vel[1],
-			pos[2] + vel[2],
-			0.0f,
-			0.4f,
-			duRGBA(0, 0, 0, 160),
-			2.0f);
-	}
-
-	dd.depthMask(true);
-}
-
-void CrowdToolState::renderOverlay()
-{
-	// Draw start and end point labels
-	if (targetPolyRef)
-	{
-		DrawWorldspaceText(targetPosition[0], targetPosition[1], targetPosition[2], IM_COL32(0, 0, 0, 220), "TARGET", true);
-	}
-
-	char label[32];
-
-	if (toolParams.showNodes)
-	{
-		dtCrowd* crowd = sample->crowd;
-		if (crowd && crowd->getPathQueue())
-		{
-			const dtNavMeshQuery* navquery = crowd->getPathQueue()->getNavQuery();
-			const dtNodePool* pool = navquery->getNodePool();
-			if (pool)
-			{
-				for (int i = 0; i < pool->getHashSize(); ++i)
-				{
-					for (dtNodeIndex j = pool->getFirst(i); j != DT_NULL_IDX; j = pool->getNext(j))
-					{
-						const dtNode* node = pool->getNodeAtIdx(j + 1);
-						if (!node)
-						{
-							continue;
-						}
-
-						snprintf(label, 32, "%.2f", node->total);
-						DrawWorldspaceText(
-							node->pos[0],
-							node->pos[1] + 0.5f,
-							node->pos[2],
-							IM_COL32(0, 0, 0, 220),
-							label,
-							true,
-							15);
-					}
-				}
-			}
-		}
-	}
-
-	if (toolParams.showLabels)
-	{
-		dtCrowd* crowd = sample->crowd;
-		if (crowd)
-		{
-			for (int i = 0; i < crowd->getAgentCount(); ++i)
-			{
-				const dtCrowdAgent* agent = crowd->getAgent(i);
-				if (!agent->active)
-				{
-					continue;
-				}
-
-				snprintf(label, 32, "%d", i);
-				DrawWorldspaceText(
-					agent->npos[0],
-					agent->npos[1] + agent->params.height,
-					agent->npos[2],
-					IM_COL32(0, 0, 0, 220),
-					label,
-					true,
-					15);
-			}
-		}
-	}
-	if (agentDebug.idx != -1)
-	{
-		dtCrowd* crowd = sample->crowd;
-		if (crowd)
-		{
-			for (int i = 0; i < crowd->getAgentCount(); i++)
-			{
-				if (toolParams.showDetailAll == false && i != agentDebug.idx)
-				{
-					continue;
-				}
-				const dtCrowdAgent* agent = crowd->getAgent(i);
-				if (!agent->active)
-				{
-					continue;
-				}
-
-				if (toolParams.showNeighbors)
-				{
-					for (int neighborIndex = 0; neighborIndex < agent->nneis; ++neighborIndex)
-					{
-						const dtCrowdNeighbour& neighborData = agent->neis[neighborIndex];
-						const dtCrowdAgent* neighbor = crowd->getAgent(neighborData.idx);
-						if (!neighbor->active)
-						{
-							continue;
-						}
-
-						snprintf(label, 32, "%.3f", neighborData.dist);
-						DrawWorldspaceText(
-							neighbor->npos[0],
-							neighbor->npos[1] + agent->params.radius,
-							neighbor->npos[2],
-							IM_COL32(255, 255, 255, 220),
-							label,
-							true,
-							15);
-					}
-				}
-			}
-		}
-	}
-
-	if (toolParams.showPerfGraph)
-	{
-		GraphParams gp;
-		gp.setRect(300, 10, 500, 200, 8);
-		gp.setValueRange(0.0f, 2.0f, 4, "ms");
-
-		drawGraphBackground(&gp);
-		drawGraph(&gp, &crowdTotalTime, 1, "Total", duRGBA(255, 128, 0, 255));
-
-		gp.setRect(300, 10, 500, 50, 8);
-		gp.setValueRange(0.0f, 2000.0f, 1, "");
-		drawGraph(&gp, &crowdSampleCount, 0, "Sample Count", duRGBA(96, 96, 96, 128));
-	}
-}
-
-void CrowdToolState::update(const float dt)
-{
-	if (run)
-	{
-		updateTick(dt);
-	}
-}
-
-void CrowdToolState::addAgent(const float* p)
-{
-	if (!sample)
-	{
-		return;
-	}
-	dtCrowd* crowd = sample->crowd;
-
-	dtCrowdAgentParams ap;
-	memset(&ap, 0, sizeof(ap));
-	ap.radius = sample->agentRadius;
-	ap.height = sample->agentHeight;
-	ap.maxAcceleration = 8.0f;
-	ap.maxSpeed = 3.5f;
-	ap.collisionQueryRange = ap.radius * 12.0f;
-	ap.pathOptimizationRange = ap.radius * 30.0f;
-	ap.updateFlags = 0;
-	if (toolParams.anticipateTurns)
-	{
-		ap.updateFlags |= DT_CROWD_ANTICIPATE_TURNS;
-	}
-	if (toolParams.optimizeVis)
-	{
-		ap.updateFlags |= DT_CROWD_OPTIMIZE_VIS;
-	}
-	if (toolParams.optimizeTopo)
-	{
-		ap.updateFlags |= DT_CROWD_OPTIMIZE_TOPO;
-	}
-	if (toolParams.obstacleAvoidance)
-	{
-		ap.updateFlags |= DT_CROWD_OBSTACLE_AVOIDANCE;
-	}
-	if (toolParams.separation)
-	{
-		ap.updateFlags |= DT_CROWD_SEPARATION;
-	}
-	ap.obstacleAvoidanceType = static_cast<unsigned char>(toolParams.obstacleAvoidanceType);
-	ap.separationWeight = toolParams.separationWeight;
-
-	int idx = crowd->addAgent(p, &ap);
-	if (idx != -1)
-	{
-		if (targetPolyRef)
-		{
-			crowd->requestMoveTarget(idx, targetPolyRef, targetPosition);
-		}
-
-		// Init trail
-		AgentTrail* trail = &trails[idx];
-		for (int i = 0; i < AGENT_MAX_TRAIL; ++i)
-		{
-			dtVcopy(&trail->trail[i * 3], p);
-		}
-		trail->htrail = 0;
-	}
-}
-
-void CrowdToolState::removeAgent(const int idx)
-{
-	if (!sample)
-	{
-		return;
-	}
-	dtCrowd* crowd = sample->crowd;
-
-	crowd->removeAgent(idx);
-
-	if (idx == agentDebug.idx)
-	{
-		agentDebug.idx = -1;
-	}
-}
-
-void CrowdToolState::highlightAgent(const int idx)
-{
-	agentDebug.idx = idx;
-}
-
-static void calcVel(float* vel, const float* pos, const float* tgt, const float speed)
-{
-	dtVsub(vel, tgt, pos);
-	vel[1] = 0.0;
-	dtVnormalize(vel);
-	dtVscale(vel, vel, speed);
-}
-
-void CrowdToolState::setMoveTarget(const float* p, bool adjust)
-{
-	if (!sample)
-	{
-		return;
-	}
-
-	// Find nearest point on navmesh and set move request to that location.
-	dtNavMeshQuery* navquery = sample->navQuery;
-	dtCrowd* crowd = sample->crowd;
-	const dtQueryFilter* filter = crowd->getFilter(0);
-	const float* halfExtents = crowd->getQueryExtents();
-
-	if (adjust)
-	{
-		float vel[3];
-		// Request velocity
-		if (agentDebug.idx != -1)
-		{
-			const dtCrowdAgent* ag = crowd->getAgent(agentDebug.idx);
-			if (ag && ag->active)
-			{
-				calcVel(vel, ag->npos, p, ag->params.maxSpeed);
-				crowd->requestMoveVelocity(agentDebug.idx, vel);
-			}
-		}
-		else
-		{
-			for (int i = 0; i < crowd->getAgentCount(); ++i)
-			{
-				const dtCrowdAgent* ag = crowd->getAgent(i);
-				if (!ag->active)
-				{
-					continue;
-				}
-				calcVel(vel, ag->npos, p, ag->params.maxSpeed);
-				crowd->requestMoveVelocity(i, vel);
-			}
-		}
-	}
-	else
-	{
-		navquery->findNearestPoly(p, halfExtents, filter, &targetPolyRef, targetPosition);
-
-		if (agentDebug.idx != -1)
-		{
-			const dtCrowdAgent* ag = crowd->getAgent(agentDebug.idx);
-			if (ag && ag->active)
-			{
-				crowd->requestMoveTarget(agentDebug.idx, targetPolyRef, targetPosition);
-			}
-		}
-		else
-		{
-			for (int i = 0; i < crowd->getAgentCount(); ++i)
-			{
-				const dtCrowdAgent* ag = crowd->getAgent(i);
-				if (!ag->active)
-				{
-					continue;
-				}
-				crowd->requestMoveTarget(i, targetPolyRef, targetPosition);
-			}
-		}
-	}
-}
-
-int CrowdToolState::hitTestAgents(const float* s, const float* p)
-{
-	if (!sample)
-	{
-		return -1;
-	}
-	dtCrowd* crowd = sample->crowd;
-
-	int isel = -1;
-	float tsel = FLT_MAX;
-
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-		float bmin[3], bmax[3];
-		getAgentBounds(ag, bmin, bmax);
-		float tmin, tmax;
-		if (isectSegAABB(s, p, bmin, bmax, tmin, tmax))
-		{
-			if (tmin > 0 && tmin < tsel)
-			{
-				isel = i;
-				tsel = tmin;
-			}
-		}
-	}
-
-	return isel;
-}
-
-void CrowdToolState::updateAgentParams()
-{
-	if (!sample)
-	{
-		return;
-	}
-	dtCrowd* crowd = sample->crowd;
-	if (!crowd)
-	{
-		return;
-	}
-
-	unsigned char updateFlags = 0;
-	updateFlags |= toolParams.anticipateTurns ? DT_CROWD_ANTICIPATE_TURNS : 0;
-	updateFlags |= toolParams.optimizeVis ? DT_CROWD_OPTIMIZE_VIS : 0;
-	updateFlags |= toolParams.optimizeTopo ? DT_CROWD_OPTIMIZE_TOPO : 0;
-	updateFlags |= toolParams.obstacleAvoidance ? DT_CROWD_OBSTACLE_AVOIDANCE : 0;
-	updateFlags |= toolParams.separation ? DT_CROWD_SEPARATION : 0;
-
-	unsigned char obstacleAvoidanceType = static_cast<unsigned char>(toolParams.obstacleAvoidanceType);
-
-	dtCrowdAgentParams params;
-
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		if (!ag->active)
-		{
-			continue;
-		}
-		memcpy(&params, &ag->params, sizeof(dtCrowdAgentParams));
-		params.updateFlags = updateFlags;
-		params.obstacleAvoidanceType = obstacleAvoidanceType;
-		params.separationWeight = toolParams.separationWeight;
-		crowd->updateAgentParameters(i, &params);
-	}
-}
-
-void CrowdToolState::updateTick(const float dt)
-{
-	if (!sample)
-	{
-		return;
-	}
-	dtNavMesh* nav = sample->navMesh;
-	dtCrowd* crowd = sample->crowd;
-	if (!nav || !crowd)
-	{
-		return;
-	}
-
-	TimeVal startTime = getPerfTime();
-
-	crowd->update(dt, &agentDebug);
-
-	TimeVal endTime = getPerfTime();
-
-	// Update agent trails
-	for (int i = 0; i < crowd->getAgentCount(); ++i)
-	{
-		const dtCrowdAgent* ag = crowd->getAgent(i);
-		AgentTrail* trail = &trails[i];
-		if (!ag->active)
-		{
-			continue;
-		}
-		// Update agent movement trail.
-		trail->htrail = (trail->htrail + 1) % AGENT_MAX_TRAIL;
-		dtVcopy(&trail->trail[trail->htrail * 3], ag->npos);
-	}
-
-	agentDebug.vod->normalizeSamples();
-
-	crowdSampleCount.addSample((float)crowd->getVelocitySampleCount());
-	crowdTotalTime.addSample(getPerfTimeUsec(endTime - startTime) / 1000.0f);
-}
-
-void CrowdTool::init(Sample* newSample)
-{
-	sample = newSample;
-	if (!sample)
-	{
-		return;
-	}
-
-	state = static_cast<CrowdToolState*>(sample->toolStates[static_cast<int>(type())]);
-	if (!state)
-	{
-		state = new CrowdToolState();
-		sample->toolStates[static_cast<int>(type())] = state;
-	}
-	state->init(sample);
-}
-
-void CrowdTool::reset() {}
-
-void CrowdTool::drawMenuUI()
-{
-	if (!state)
-	{
-		return;
-	}
-
-	if (ImGui::RadioButton("Create Agents", mode == ToolMode::CREATE))
-	{
-		mode = ToolMode::CREATE;
-	}
-	if (ImGui::RadioButton("Move Target", mode == ToolMode::MOVE_TARGET))
-	{
-		mode = ToolMode::MOVE_TARGET;
-	}
-	if (ImGui::RadioButton("Select Agent", mode == ToolMode::SELECT))
-	{
-		mode = ToolMode::SELECT;
-	}
-	if (ImGui::RadioButton("Toggle Polys", mode == ToolMode::TOGGLE_POLYS))
-	{
-		mode = ToolMode::TOGGLE_POLYS;
-	}
-
-	ImGui::Separator();
-
-	CrowdToolParams* params = state->getToolParams();
-
-	if (ImGui::TreeNode("Options"))
-	{
-		bool paramsChanged = false;
-		paramsChanged |= ImGui::Checkbox("Optimize Visibility", &params->optimizeVis);
-		paramsChanged |= ImGui::Checkbox("Optimize Topology", &params->optimizeTopo);
-		paramsChanged |= ImGui::Checkbox("Anticipate Turns", &params->anticipateTurns);
-		paramsChanged |= ImGui::Checkbox("Obstacle Avoidance", &params->obstacleAvoidance);
-		paramsChanged |= ImGui::SliderInt("Avoidance Quality", &params->obstacleAvoidanceType, 0, 3);
-		paramsChanged |= ImGui::Checkbox("Separation", &params->separation);
-		paramsChanged |= ImGui::SliderFloat("##Separation Weight", &params->separationWeight, 0.0f, 20.0f, "Separation Weight = %.2f");
-
-		if (paramsChanged)
-		{
-			state->updateAgentParams();
-		}
-		ImGui::TreePop();
-	}
-
-	if (ImGui::TreeNode("Selected Debug Draw"))
-	{
-		ImGui::Checkbox("Show Corners", &params->showCorners);
-		ImGui::Checkbox("Show Collision Segments", &params->showCollisionSegments);
-		ImGui::Checkbox("Show Path", &params->showPath);
-		ImGui::Checkbox("Show VO", &params->showVO);
-		ImGui::Checkbox("Show Path Optimization", &params->showOpt);
-		ImGui::Checkbox("Show Neighbors", &params->showNeighbors);
-		ImGui::TreePop();
-	}
-
-	if (ImGui::TreeNode("Debug Draw"))
-	{
-		ImGui::Checkbox("Show Labels", &params->showLabels);
-		ImGui::Checkbox("Show Prox Grid", &params->showGrid);
-		ImGui::Checkbox("Show Nodes", &params->showNodes);
-		ImGui::Checkbox("Show Perf Graph", &params->showPerfGraph);
-		ImGui::Checkbox("Show Detail All", &params->showDetailAll);
-		ImGui::TreePop();
-	}
-}
-
-void CrowdTool::onClick(const float* s, const float* p, bool shift)
-{
-	if (!sample)
-	{
-		return;
-	}
-	if (!state)
-	{
-		return;
-	}
-	InputGeom* geom = sample->inputGeometry;
-	if (!geom)
-	{
-		return;
-	}
-	dtCrowd* crowd = sample->crowd;
-	if (!crowd)
-	{
-		return;
-	}
-
-	if (mode == ToolMode::CREATE)
-	{
-		if (shift)
-		{
-			// Delete
-			int ahit = state->hitTestAgents(s, p);
-			if (ahit != -1)
-			{
-				state->removeAgent(ahit);
-			}
-		}
-		else
-		{
-			// Add
-			state->addAgent(p);
-		}
-	}
-	else if (mode == ToolMode::MOVE_TARGET)
-	{
-		state->setMoveTarget(p, shift);
-	}
-	else if (mode == ToolMode::SELECT)
-	{
-		// Highlight
-		int ahit = state->hitTestAgents(s, p);
-		state->highlightAgent(ahit);
-	}
-	else if (mode == ToolMode::TOGGLE_POLYS)
-	{
-		dtNavMesh* nav = sample->navMesh;
-		dtNavMeshQuery* navquery = sample->navQuery;
-		if (nav && navquery)
-		{
-			dtQueryFilter filter;
-			const float* halfExtents = crowd->getQueryExtents();
-			float tgt[3];
-			dtPolyRef ref;
-			navquery->findNearestPoly(p, halfExtents, &filter, &ref, tgt);
-			if (ref)
-			{
-				unsigned short flags = 0;
-				if (dtStatusSucceed(nav->getPolyFlags(ref, &flags)))
-				{
-					flags ^= SAMPLE_POLYFLAGS_DISABLED;
-					nav->setPolyFlags(ref, flags);
-				}
-			}
-		}
-	}
-}
-
-void CrowdTool::singleStep()
-{
-	if (!state)
-	{
-		return;
-	}
-
-	const float dt = 1.0f / 20.0f;
-	state->updateTick(dt);
-
-	state->setRunning(false);
-}
-
-void CrowdTool::onToggle()
-{
-	if (!state)
-	{
-		return;
-	}
-	state->setRunning(!state->isRunning());
-}
-
-void CrowdTool::update(const float dt)
-{
-	rcIgnoreUnused(dt);
-}
-
-void CrowdTool::render() {}
-
-void CrowdTool::drawOverlayUI()
-{
-	// Tool help
-	if (mode == ToolMode::CREATE)
-	{
-		DrawScreenspaceText(280, 40, IM_COL32(255, 255, 255, 192), "LMB: add agent.  Shift+LMB: remove agent.");
-	}
-	else if (mode == ToolMode::MOVE_TARGET)
-	{
-		DrawScreenspaceText(280, 40, IM_COL32(255, 255, 255, 192), "LMB: set move target.  Shift+LMB: adjust set velocity.");
-		DrawScreenspaceText(280, 60, IM_COL32(255, 255, 255, 192), "Setting velocity will move the agents without pathfinder.");
-	}
-	else if (mode == ToolMode::SELECT)
-	{
-		DrawScreenspaceText(280, 40, IM_COL32(255, 255, 255, 192), "LMB: select agent.");
-	}
-
-	DrawScreenspaceText(280, 60, IM_COL32(255, 255, 255, 192), "SPACE: Run/Pause simulation.  1: Step simulation.");
-
-	if (state && state->isRunning())
-	{
-		DrawScreenspaceText(280, 80, IM_COL32(255, 32, 16, 255), "- RUNNING -");
-	}
-	else
-	{
-		DrawScreenspaceText(280, 80, IM_COL32(255, 255, 255, 128), "- PAUSED -");
-	}
+	fclose(file);
 }

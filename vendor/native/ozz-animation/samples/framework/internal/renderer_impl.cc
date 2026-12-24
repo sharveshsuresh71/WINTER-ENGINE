@@ -27,1962 +27,1514 @@
 
 #define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
 
-#include "renderer_impl.h"
+#include "imgui_impl.h"
 
-#include "camera.h"
-#include "framework/mesh.h"
-#include "icosphere.h"
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
 #include "immediate.h"
-#include "ozz/animation/runtime/local_to_model_job.h"
-#include "ozz/animation/runtime/skeleton.h"
-#include "ozz/animation/runtime/skeleton_utils.h"
-#include "ozz/base/maths/box.h"
+#include "ozz/base/maths/math_constant.h"
 #include "ozz/base/maths/math_ex.h"
-#include "ozz/base/maths/simd_math.h"
 #include "ozz/base/maths/vec_float.h"
 #include "ozz/base/memory/allocator.h"
-#include "ozz/base/platform.h"
-#include "ozz/geometry/runtime/skinning_job.h"
-#include "shader.h"
+#include "renderer_impl.h"
 
 namespace ozz {
 namespace sample {
 namespace internal {
 
-namespace {
-// A vertex made of positions and normals.
-struct VertexPNC {
-  math::Float3 pos;
-  math::Float3 normal;
-  Color color;
-};
-}  // namespace
+const Color kPanelBackgroundColor = {.19f, .19f, .19f, .5f};
+const Color kPanelBorderColor = {.12f, .12f, .12f, 1.f};
+const Color kPanelTitleColor = {.12f, .12f, .12f, .94f};
+const Color kPanelTitleTextColor = {.8f, .8f, .8f, 1.f};
 
-RendererImpl::Model::Model() : vbo(0), mode(GL_POINTS), count(0) {}
+const Color kWidgetBackgroundColor = {.12f, .12f, .12f, 1.f};
+const Color kWidgetBorderColor = {.44f, .44f, .44f, 1.f};
 
-RendererImpl::Model::~Model() {
-  if (vbo) {
-    GL(DeleteBuffers(1, &vbo));
-    vbo = 0;
-  }
+const Color kWidgetDisabledBackgroundColor = {.19f, .19f, .19f, 1.f};
+const Color kWidgetDisabledBorderColor = {.31f, .31f, .31f, 1.f};
+
+const Color kWidgetHotBackgroundColor = {.26f, .26f, .26f, 1.f};
+const Color kWidgetHotBorderColor = {.78f, .6f, .26f, 1.f};
+
+const Color kWidgetActiveBackgroundColor = {.78f, .6f, .26f, 1.f};
+const Color kWidgetActiveBorderColor = {.19f, .19f, .19f, 1.f};
+
+const Color kWidgetTextColor = {.8f, .8f, .8f, 1.f};
+const Color kWidgetDisabledTextColor = {.45f, .45f, .45f, 1.f};
+
+const Color kGraphBackgroundColor = {.12f, .12f, .12f, 1.f};
+const Color kGraphPlotColor = {.78f, .6f, .26f, 1.f};
+
+const Color kSliderBackgroundColor = {.12f, .12f, .12f, 1.f};
+const Color kSliderCursorColor = {.44f, .44f, .44f, 1.f};
+const Color kSliderCursorHotColor = {.5f, .5f, .5f, 1.f};
+const Color kSliderDisabledCursorColor = {.44f, .44f, .44f, 1.f};
+
+const Color kCursorColor = {.94f, .94f, .94f, 1.f};
+const float kCursorSize = 16.f;
+
+const float kGraphHeightFactor = 3.f;
+const int kGraphLabelDigits = 5;
+
+const float kTextMarginX = 2.f;
+const float kWidgetRoundRectRadius = 2.f;
+const float kWidgetCursorWidth = 8.f;
+const float kWidgetHeight = 13.f;
+const float kWidgetMarginX = 6.f;
+const float kWidgetMarginY = 4.f;
+const float kSliderRoundRectRadius = 1.f;
+const float kButtonRoundRectRadius = 4.f;
+const float kPanelRoundRectRadius = 1.f;
+const float kPanelMarginX = 2.f;
+const float kPanelTitleMarginY = 1.f;
+
+// The radius of the precomputed circle.
+const float kCircleRadius = 32.f;
+
+bool FormatFloat(float _value, char* _string, const char* _string_end) {
+  char buffer[16];
+  std::snprintf(buffer, sizeof(buffer), "%.03f", _value);
+  buffer[5] = '\0';  // Ensures as maximum of n characters.
+  const intptr_t buff_size = _string_end - _string;
+  const int ret = std::snprintf(_string, buff_size, "%s\n", buffer);
+  return ret > 0 && ret < buff_size;
 }
 
-RendererImpl::RendererImpl(Camera* _camera) : camera_(_camera) {}
-
-RendererImpl::~RendererImpl() {
-#ifndef __EMSCRIPTEN__
-  if (vertex_array_o_) {
-    GL(DeleteVertexArrays(1, &vertex_array_o_));
-    vertex_array_o_ = 0;
-  }
-#endif  // __EMSCRIPTEN__
-
-  if (dynamic_array_bo_) {
-    GL(DeleteBuffers(1, &dynamic_array_bo_));
-    dynamic_array_bo_ = 0;
-  }
-
-  if (dynamic_index_bo_) {
-    GL(DeleteBuffers(1, &dynamic_index_bo_));
-    dynamic_index_bo_ = 0;
-  }
-
-  if (checkered_texture_) {
-    GL(DeleteTextures(1, &checkered_texture_));
-    checkered_texture_ = 0;
-  }
+ImGuiImpl::ImGuiImpl()
+    : hot_item_(0),
+      active_item_(0),
+      auto_gen_id_(0),
+      glyph_texture_(0),
+      renderer_(nullptr) {
+  InitializeCircle();
+  InitalizeFont();
 }
 
-bool RendererImpl::Initialize() {
-  if (!InitOpenGLExtensions()) {
-    return false;
+ImGuiImpl::~ImGuiImpl() { DestroyFont(); }
+
+void ImGuiImpl::BeginFrame(const Inputs& _inputs, const math::RectInt& _rect,
+                           RendererImpl* _renderer) {
+  if (!containers_.empty()) {
+    return;
   }
 
-  if (!InitPostureRendering()) {
-    return false;
-  }
-  if (!InitCheckeredTexture()) {
-    return false;
-  }
+  // Stores renderer
+  renderer_ = _renderer;
 
-  // Build and bind vertex array once for all
-#ifndef __EMSCRIPTEN__
-  GL(GenVertexArrays(1, &vertex_array_o_));
-  GL(BindVertexArray(vertex_array_o_));
-#endif  // __EMSCRIPTEN__
+  // Store inputs.
+  inputs_ = _inputs;
 
-  // Builds the dynamic vbo
-  GL(GenBuffers(1, &dynamic_array_bo_));
-  GL(GenBuffers(1, &dynamic_index_bo_));
+  // Sets no widget to hot for the current frame.
+  hot_item_ = 0;
 
-  // Allocate immediate mode renderer;
-  immediate_ = make_unique<GlImmediateRenderer>(this);
-  if (!immediate_->Initialize()) {
-    return false;
-  }
+  // Regenerates widgets ids from scratch.
+  auto_gen_id_ = 0;
 
-  // Instantiate ambient rendering shader.
-  ambient_shader = AmbientShader::Build();
-  if (!ambient_shader) {
-    return false;
-  }
+  // Reset container stack info.
+  const math::RectFloat rect{
+      static_cast<float>(_rect.left), static_cast<float>(_rect.bottom),
+      static_cast<float>(_rect.width), static_cast<float>(_rect.height)};
+  Container container = {rect, rect.height - kWidgetHeight, false};
+  containers_.push_back(container);
 
-  // Instantiate ambient textured rendering shader.
-  ambient_textured_shader = AmbientTexturedShader::Build();
-  if (!ambient_textured_shader) {
-    return false;
-  }
+  // Setup GL context in order to render layered the widgets.
+  GL(Clear(GL_DEPTH_BUFFER_BIT));
 
-  // Instantiate instanced ambient rendering shader.
-  if (GL_ARB_instanced_arrays_supported) {
-    ambient_shader_instanced = AmbientShaderInstanced::Build();
-    if (!ambient_shader_instanced) {
-      return false;
-    }
-  }
-
-  // Instantiate instanced ambient rendering shader.
-  points_shader = PointsShader::Build();
-  if (!points_shader) {
-    return false;
-  }
-
-  return true;
-}
-
-bool RendererImpl::DrawAxes(const ozz::math::Float4x4& _transform) {
-  GlImmediatePC im(immediate_renderer(), GL_LINES, _transform);
-  GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f}, {0.f, 0.f, 0.f, 1.f}};
-
-  // X axis (green).
-  v.pos[0] = 0.f;
-  v.pos[1] = 0.f;
-  v.pos[2] = 0.f;
-  v.rgba[0] = 1.f;
-  v.rgba[1] = 0;
-  v.rgba[2] = 0;
-  im.PushVertex(v);
-  v.pos[0] = 1.f;
-  im.PushVertex(v);
-
-  // Y axis (green).
-  v.pos[0] = 0.f;
-  v.pos[1] = 0.f;
-  v.pos[2] = 0.f;
-  v.rgba[0] = 0;
-  v.rgba[1] = 1.f;
-  v.rgba[2] = 0;
-  im.PushVertex(v);
-  v.pos[1] = 1.f;
-  im.PushVertex(v);
-
-  // Z axis (green).
-  v.pos[0] = 0.f;
-  v.pos[1] = 0.f;
-  v.pos[2] = 0.f;
-  v.rgba[0] = 0;
-  v.rgba[1] = 0;
-  v.rgba[2] = 1.f;
-  im.PushVertex(v);
-  v.pos[2] = 1.f;
-  im.PushVertex(v);
-
-  return true;
-}
-
-bool RendererImpl::DrawGrid(int _cell_count, float _cell_size) {
-  const float extent = _cell_count * _cell_size;
-  const float half_extent = extent * 0.5f;
-  const ozz::math::Float3 corner(-half_extent, 0, -half_extent);
-
-  GL(DepthMask(GL_FALSE));
+  // Enables blending
   GL(Enable(GL_BLEND));
   GL(BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-  GL(Disable(GL_CULL_FACE));
-  {
-    GlImmediatePC im(immediate_renderer(), GL_TRIANGLE_STRIP,
-                     ozz::math::Float4x4::identity());
-    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f}, {.5f, .75f, .8f, .7f}};
-
-    v.pos[0] = corner.x;
-    v.pos[1] = corner.y;
-    v.pos[2] = corner.z;
-    im.PushVertex(v);
-    v.pos[2] = corner.z + extent;
-    im.PushVertex(v);
-    v.pos[0] = corner.x + extent;
-    v.pos[2] = corner.z;
-    im.PushVertex(v);
-    v.pos[2] = corner.z + extent;
-    im.PushVertex(v);
-  }
-
-  GL(Disable(GL_BLEND));
-  GL(Enable(GL_CULL_FACE));
-
-  {
-    GlImmediatePC im(immediate_renderer(), GL_LINES,
-                     ozz::math::Float4x4::identity());
-
-    // Renders lines along X axis.
-    GlImmediatePC::Vertex begin = {{corner.x, corner.y, corner.z},
-                                   {.32f, .33f, .3f, 1.f}};
-    GlImmediatePC::Vertex end = begin;
-    end.pos[0] += extent;
-    for (int i = 0; i < _cell_count + 1; ++i) {
-      im.PushVertex(begin);
-      im.PushVertex(end);
-      begin.pos[2] += _cell_size;
-      end.pos[2] += _cell_size;
-    }
-    // Renders lines along Z axis.
-    begin.pos[0] = corner.x;
-    begin.pos[1] = corner.y;
-    begin.pos[2] = corner.z;
-    end = begin;
-    end.pos[2] += extent;
-    for (int i = 0; i < _cell_count + 1; ++i) {
-      im.PushVertex(begin);
-      im.PushVertex(end);
-      begin.pos[0] += _cell_size;
-      end.pos[0] += _cell_size;
-    }
-  }
-
-  GL(DepthMask(GL_TRUE));
-
-  return true;
 }
 
-// Computes the model space rest pose and renders it.
-bool RendererImpl::DrawSkeleton(const ozz::animation::Skeleton& _skeleton,
-                                const ozz::math::Float4x4& _transform,
-                                bool _draw_joints) {
-  using ozz::math::Float4x4;
+void ImGuiImpl::EndFrame() {
+  // Pops the frame container.
+  containers_.pop_back();
 
-  const int num_joints = _skeleton.num_joints();
-  if (!num_joints) {
-    return true;
+  if (inputs_.lmb_pressed == false) {
+    // Clear the active item if the mouse isn't down.
+    active_item_ = 0;
+  } else {
+    // If the mouse is clicked, but no widget is active, we need to mark the
+    // active item unavailable so that we won't activate the next widget we drag
+    // the cursor onto.
+    if (active_item_ == 0) {
+      active_item_ = -1;
+    }
   }
 
-  // Reallocate matrix array if necessary.
-  prealloc_models_.resize(num_joints);
+  // Renders mouse cursor.
+  {
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_LINE_LOOP,
+                     ozz::math::Float4x4::identity());
+    GlImmediatePC::Vertex v = {
+        {0.f, 0.f, 0.f},
+        {kCursorColor.r, kCursorColor.g, kCursorColor.b, kCursorColor.a}};
 
-  // Compute model space rest pose.
-  ozz::animation::LocalToModelJob job;
-  job.input = _skeleton.joint_rest_poses();
-  job.output = make_span(prealloc_models_);
-  job.skeleton = &_skeleton;
-  if (!job.Run()) {
+    v.pos[0] = static_cast<float>(inputs_.mouse_x);
+    v.pos[1] = static_cast<float>(inputs_.mouse_y);
+    im.PushVertex(v);
+    v.pos[0] = static_cast<float>(inputs_.mouse_x) + kCursorSize;
+    v.pos[1] = static_cast<float>(inputs_.mouse_y) - kCursorSize / 2.f;
+    im.PushVertex(v);
+    v.pos[0] = static_cast<float>(inputs_.mouse_x) + kCursorSize / 2.f;
+    v.pos[1] = static_cast<float>(inputs_.mouse_y) - kCursorSize / 2.f;
+    im.PushVertex(v);
+    v.pos[0] = static_cast<float>(inputs_.mouse_x) + kCursorSize / 2.f;
+    v.pos[1] = static_cast<float>(inputs_.mouse_y) - kCursorSize;
+    im.PushVertex(v);
+  }
+
+  // Restores blending
+  GL(Disable(GL_BLEND));
+
+  // Release renderer.
+  renderer_ = nullptr;
+}
+
+bool ImGuiImpl::AddWidget(float _height, math::RectFloat* _rect) {
+  if (containers_.empty()) {
     return false;
   }
 
-  // Forwards to rendering.
-  return DrawPosture(_skeleton, job.output, _transform, _draw_joints);
-}
+  // Get current container.
+  Container& container = containers_.back();
 
-bool RendererImpl::InitPostureRendering() {
-  const float kInter = .2f;
-  {  // Prepares bone mesh.
-    const math::Float3 pos[6] = {
-        math::Float3(1.f, 0.f, 0.f),     math::Float3(kInter, .1f, .1f),
-        math::Float3(kInter, .1f, -.1f), math::Float3(kInter, -.1f, -.1f),
-        math::Float3(kInter, -.1f, .1f), math::Float3(0.f, 0.f, 0.f)};
-    const math::Float3 normals[8] = {
-        Normalize(Cross(pos[2] - pos[1], pos[2] - pos[0])),
-        Normalize(Cross(pos[1] - pos[2], pos[1] - pos[5])),
-        Normalize(Cross(pos[3] - pos[2], pos[3] - pos[0])),
-        Normalize(Cross(pos[2] - pos[3], pos[2] - pos[5])),
-        Normalize(Cross(pos[4] - pos[3], pos[4] - pos[0])),
-        Normalize(Cross(pos[3] - pos[4], pos[3] - pos[5])),
-        Normalize(Cross(pos[1] - pos[4], pos[1] - pos[0])),
-        Normalize(Cross(pos[4] - pos[1], pos[4] - pos[5]))};
-    const Color color = kWhite;
-    const VertexPNC bones[24] = {
-        {pos[0], normals[0], color}, {pos[2], normals[0], color},
-        {pos[1], normals[0], color}, {pos[5], normals[1], color},
-        {pos[1], normals[1], color}, {pos[2], normals[1], color},
-        {pos[0], normals[2], color}, {pos[3], normals[2], color},
-        {pos[2], normals[2], color}, {pos[5], normals[3], color},
-        {pos[2], normals[3], color}, {pos[3], normals[3], color},
-        {pos[0], normals[4], color}, {pos[4], normals[4], color},
-        {pos[3], normals[4], color}, {pos[5], normals[5], color},
-        {pos[3], normals[5], color}, {pos[4], normals[5], color},
-        {pos[0], normals[6], color}, {pos[1], normals[6], color},
-        {pos[4], normals[6], color}, {pos[5], normals[7], color},
-        {pos[4], normals[7], color}, {pos[1], normals[7], color}};
-
-    // Builds and fills the vbo.
-    Model& bone = models_[0];
-    bone.mode = GL_TRIANGLES;
-    bone.count = OZZ_ARRAY_SIZE(bones);
-    GL(GenBuffers(1, &bone.vbo));
-    GL(BindBuffer(GL_ARRAY_BUFFER, bone.vbo));
-    GL(BufferData(GL_ARRAY_BUFFER, sizeof(bones), bones, GL_STATIC_DRAW));
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));  // Unbinds.
-
-    // Init bone shader.
-    bone.shader = BoneShader::Build();
-    if (!bone.shader) {
-      return false;
-    }
+  // Make it a square if height is negative.
+  if (_height < 0) {
+    _height = container.rect.width - kWidgetMarginX * 2.f;
   }
 
-  {  // Prepares joint mesh.
-    const int kNumSlices = 20;
-    const int kNumPointsPerCircle = kNumSlices + 1;
-    const int kNumPointsYZ = kNumPointsPerCircle;
-    const int kNumPointsXY = kNumPointsPerCircle + kNumPointsPerCircle / 4;
-    const int kNumPointsXZ = kNumPointsPerCircle;
-    const int kNumPoints = kNumPointsXY + kNumPointsXZ + kNumPointsYZ;
-    const float kRadius = kInter;  // Radius multiplier.
-    VertexPNC joints[kNumPoints];
-
-    // Fills vertices.
-    int index = 0;
-    for (int j = 0; j < kNumPointsYZ; ++j) {  // YZ plan.
-      float angle = j * math::k2Pi / kNumSlices;
-      float s = sinf(angle), c = cosf(angle);
-      VertexPNC& vertex = joints[index++];
-      vertex.pos = math::Float3(0.f, c * kRadius, s * kRadius);
-      vertex.normal = math::Float3(0.f, c, s);
-      vertex.color = {1.f, .3f, .3f, 1.f};
-    }
-    for (int j = 0; j < kNumPointsXY; ++j) {  // XY plan.
-      float angle = j * math::k2Pi / kNumSlices;
-      float s = sinf(angle), c = cosf(angle);
-      VertexPNC& vertex = joints[index++];
-      vertex.pos = math::Float3(s * kRadius, c * kRadius, 0.f);
-      vertex.normal = math::Float3(s, c, 0.f);
-      vertex.color = {.3f, .3f, 1.f, 1.f};
-    }
-    for (int j = 0; j < kNumPointsXZ; ++j) {  // XZ plan.
-      float angle = j * math::k2Pi / kNumSlices;
-      float s = sinf(angle), c = cosf(angle);
-      VertexPNC& vertex = joints[index++];
-      vertex.pos = math::Float3(c * kRadius, 0.f, -s * kRadius);
-      vertex.normal = math::Float3(c, 0.f, -s);
-      vertex.color = {.3f, 1.f, .3f, 1.f};
-    }
-    assert(index == kNumPoints);
-
-    // Builds and fills the vbo.
-    Model& joint = models_[1];
-    joint.mode = GL_LINE_STRIP;
-    joint.count = OZZ_ARRAY_SIZE(joints);
-    GL(GenBuffers(1, &joint.vbo));
-    GL(BindBuffer(GL_ARRAY_BUFFER, joint.vbo));
-    GL(BufferData(GL_ARRAY_BUFFER, sizeof(joints), joints, GL_STATIC_DRAW));
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));  // Unbinds.
-
-    // Init joint shader.
-    joint.shader = JointShader::Build();
-    if (!joint.shader) {
-      return false;
-    }
+  // Early out if outside of the container.
+  // But don't modify current container's state.
+  if (container.offset_y < kWidgetMarginY + _height) {
+    return false;
   }
+
+  // Computes widget rect and update internal offset in the container.
+  container.offset_y -= _height;
+
+  _rect->left = container.rect.left + kWidgetMarginX;
+  _rect->bottom = container.rect.bottom + container.offset_y;
+  _rect->width = container.rect.width - kWidgetMarginX * 2.f;
+  _rect->height = _height;
+
+  // Includes margin for the next widget.
+  container.offset_y -= kWidgetMarginY;
 
   return true;
 }
 
-bool RendererImpl::InitCheckeredTexture() {
-  const int kWidth = 1024;
-  const int kCases = 64;
+bool ImGuiImpl::ButtonLogic(const math::RectFloat& _rect, int _id, bool* _hot,
+                            bool* _active) {
+  // Checks whether the button should be hot.
+  if (_rect.is_inside(static_cast<float>(inputs_.mouse_x),
+                      static_cast<float>(inputs_.mouse_y))) {
+    // Becomes hot if no other item is active.
+    hot_item_ = active_item_ <= 0 || active_item_ == _id ? _id : 0;
 
-  GL(GenTextures(1, &checkered_texture_));
-  GL(BindTexture(GL_TEXTURE_2D, checkered_texture_));
-  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
-  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT));
-  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR));
-  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                   GL_LINEAR_MIPMAP_LINEAR));
-  GL(PixelStorei(GL_UNPACK_ALIGNMENT, 1));
-
-  // Allocates for biggest mip level.
-  const size_t buffer_size = 3 * kWidth * kWidth;
-  uint8_t* pixels = reinterpret_cast<uint8_t*>(
-      memory::default_allocator()->Allocate(buffer_size, 16));
-
-  // Create the checkered pattern on all mip levels.
-  int level_width = kWidth;
-  for (int level = 0; level_width > 0; ++level, level_width /= 2) {
-    if (level_width >= kCases) {
-      const int case_width = level_width / kCases;
-      for (int j = 0; j < level_width; ++j) {
-        const int cpntj = (j / case_width) & 1;
-        for (int i = 0; i < kCases; ++i) {
-          const int cpnti = i & 1;
-          const bool white_case = (cpnti ^ cpntj) != 0;
-          const uint8_t cpntr =
-              white_case ? 0xff : j * 255 / level_width & 0xff;
-          const uint8_t cpntg = white_case ? 0xff : i * 255 / kCases & 0xff;
-          const uint8_t cpntb = white_case ? 0xff : 0;
-
-          const int case_start = j * level_width + i * case_width;
-          for (int k = case_start; k < case_start + case_width; ++k) {
-            pixels[k * 3 + 0] = cpntr;
-            pixels[k * 3 + 1] = cpntg;
-            pixels[k * 3 + 2] = cpntb;
-          }
-        }
-      }
-    } else {
-      // Mimaps where width is smaller than the number of cases.
-      for (int j = 0; j < level_width; ++j) {
-        for (int i = 0; i < level_width; ++i) {
-          pixels[(j * level_width + i) * 3 + 0] = 0x7f;
-          pixels[(j * level_width + i) * 3 + 1] = 0x7f;
-          pixels[(j * level_width + i) * 3 + 2] = 0x7f;
-        }
-      }
+    // If the mouse button is down and no other widget is active,
+    // then this one becomes active.
+    if (active_item_ == 0 && inputs_.lmb_pressed) {
+      active_item_ = _id;
     }
-
-    GL(TexImage2D(GL_TEXTURE_2D, level, GL_RGB, level_width, level_width, 0,
-                  GL_RGB, GL_UNSIGNED_BYTE, pixels));
   }
 
+  // Update button state.
+  const bool hot = hot_item_ == _id;
+  *_hot = hot;
+  const bool active = active_item_ == _id;
+  *_active = active;
+
+  // Finally checks if the button has been triggered. If button is hot and
+  // active, but mouse button is not down, the user must have clicked the
+  // button.
+  return !inputs_.lmb_pressed && hot && active;
+}
+
+void ImGuiImpl::BeginContainer(const char* _title, const math::RectFloat* _rect,
+                               bool* _open, bool _constrain) {
+  if (containers_.empty()) {
+    return;
+  }
+
+  // Adds the new container to the stack.
+  containers_.resize(containers_.size() + 1);
+  const Container& parent = containers_[containers_.size() - 2];
+  Container& container = containers_[containers_.size() - 1];
+
+  // Does the container have a header to render ?
+  const bool header = _title || _open;
+  const float header_height = header ? kWidgetHeight + kPanelTitleMarginY : 0.f;
+
+  if (_rect) {
+    // Crops _rect in parent's rect.
+    container.rect.left = parent.rect.left + _rect->left;
+    container.rect.bottom = parent.rect.bottom + _rect->bottom;
+    container.rect.width = math::Max(
+        0.f, math::Min(parent.rect.width - _rect->left, _rect->width));
+    container.rect.height = math::Max(
+        0.f, math::Min(parent.rect.height - _rect->bottom, _rect->height));
+  } else {
+    // Concatenate to the parent's rect.
+    container.rect.left = parent.rect.left + kPanelMarginX;
+    container.rect.bottom = parent.rect.bottom;
+    container.rect.width =
+        math::Max(0.f, parent.rect.width - kPanelMarginX * 2.f);
+    container.rect.height = parent.offset_y;
+  }
+
+  // Shrinks rect if the container is closed.
+  if (_open && !*_open) {
+    const float closed_height = header_height;
+    container.rect.bottom = container.rect.top() - closed_height;
+    container.rect.height = closed_height;
+  }
+
+  container.offset_y = container.rect.height;
+  container.constrain = _constrain;
+
+  // Early out if there's not enough space for a container.
+  // Includes top panel margins.
+  if (container.offset_y < header_height) {
+    container.offset_y = 0;
+    return;
+  }
+
+  // Early out if there's no container title.
+  if (!header) {
+    // Adds margin before the new widget.
+    container.offset_y -= kWidgetMarginY;
+    return;
+  }
+
+  ++auto_gen_id_;
+
+  // Inserts header.
+  container.offset_y -= header_height;
+
+  const math::RectFloat title_rect{container.rect.left,
+                                   container.rect.bottom + container.offset_y,
+                                   container.rect.width, header_height};
+
+  // Don't display any arrow if _open is nullptr.
+  const float arrow_size = _open != nullptr ? kWidgetHeight : 0;
+  const math::RectFloat open_close_rect{title_rect.left, title_rect.bottom,
+                                        arrow_size, kWidgetHeight};
+
+  const math::RectFloat label_rect{
+      title_rect.left + arrow_size + kTextMarginX, title_rect.bottom,
+      title_rect.width - arrow_size - kTextMarginX, kWidgetHeight};
+
+  // Adds a margin before the next widget only if it is opened.
+  if (!_open || *_open) {
+    container.offset_y -= kWidgetMarginY;
+  }
+
+  // Renders title background.
+  FillRect(title_rect, kPanelRoundRectRadius, kPanelTitleColor);
+  if (_title) {
+    Print(_title, label_rect, kWest, kPanelTitleTextColor);
+  }
+
+  // Handles open close button.
+  bool hot = false, active = false;
+  if (_open) {
+    if (ButtonLogic(title_rect, auto_gen_id_, &hot, &active)) {
+      // Swap open/close state if button was clicked.
+      *_open = !*_open;
+    }
+
+    // Renders arrow.
+    {
+      GlImmediatePC im(renderer_->immediate_renderer(), GL_TRIANGLES,
+                       ozz::math::Float4x4::identity());
+      GlImmediatePC::Vertex v = {
+          {0.f, 0.f, 0.f},
+          {kPanelTitleTextColor.r, kPanelTitleTextColor.g,
+           kPanelTitleTextColor.b, kPanelTitleTextColor.a}};
+
+      if (*_open) {
+        v.pos[0] = open_close_rect.left + 3.f;
+        v.pos[1] = open_close_rect.bottom + 3.f;
+        im.PushVertex(v);
+        v.pos[0] = open_close_rect.left + 11.f;
+        v.pos[1] = open_close_rect.bottom + 7.f;
+        im.PushVertex(v);
+        v.pos[0] = open_close_rect.left + 3.f;
+        v.pos[1] = open_close_rect.bottom + 11.f;
+        im.PushVertex(v);
+      } else {
+        v.pos[0] = open_close_rect.left + 3.f;
+        v.pos[1] = open_close_rect.bottom + 11.f;
+        im.PushVertex(v);
+        v.pos[0] = open_close_rect.left + 7.f;
+        v.pos[1] = open_close_rect.bottom + 3.f;
+        im.PushVertex(v);
+        v.pos[0] = open_close_rect.left + 11.f;
+        v.pos[1] = open_close_rect.bottom + 11.f;
+        im.PushVertex(v);
+      }
+    }
+  }
+}
+
+void ImGuiImpl::EndContainer() {
+  // Get current container. Copy it as it's going to be remove from the vector.
+  Container container = containers_.back();
+  containers_.pop_back();
+  Container& parent = containers_.back();
+
+  // Shrinks container rect.
+  if (container.constrain) {
+    float final_height =
+        math::Max(0.f, container.rect.height - container.offset_y);
+    container.rect.bottom += container.offset_y;
+    container.rect.height = final_height;
+  }
+
+  // Renders container background.
+  if (container.rect.height > 0.f) {
+    const ozz::math::SimdFloat4 translation =
+        ozz::math::simd_float4::Load(0.f, 0.f, -.1f, 0.f);
+    const ozz::math::Float4x4 transform =
+        ozz::math::Float4x4::Translation(translation);
+    FillRect(container.rect, kPanelRoundRectRadius, kPanelBackgroundColor,
+             transform);
+    StrokeRect(container.rect, kPanelRoundRectRadius, kPanelBorderColor);
+  }
+
+  // Applies changes to the parent container.
+  parent.offset_y -= container.rect.height + kWidgetMarginY;
+}
+
+bool ImGuiImpl::DoButton(const char* _label, bool _enabled, bool* _state) {
+  math::RectFloat rect;
+  if (!AddWidget(kWidgetHeight, &rect)) {
+    return false;
+  }
+
+  ++auto_gen_id_;
+
+  // Do button logic.
+  bool hot = false, active = false, clicked = false;
+  if (_enabled) {
+    clicked = ButtonLogic(rect, auto_gen_id_, &hot, &active);
+  }
+
+  // Changes state if it was clicked.
+  if (_state) {
+    if (clicked) {
+      *_state = !*_state;
+    }
+    active |= *_state;  // Considered active if state is true.
+  }
+
+  // Renders the button.
+  const Color* background_color = &kWidgetBackgroundColor;
+  const Color* border_color = &kWidgetBorderColor;
+  const Color* text_color = &kWidgetTextColor;
+
+  float active_offset = 0.f;
+  if (!_enabled) {
+    background_color = &kWidgetDisabledBackgroundColor;
+    border_color = &kWidgetDisabledBorderColor;
+    text_color = &kWidgetDisabledTextColor;
+  } else if (active) {  // Button is 'active'.
+    background_color = &kWidgetActiveBackgroundColor;
+    border_color = &kWidgetActiveBorderColor;
+    active_offset = 1.f;
+  } else if (hot) {  // Hot but not 'active'.
+    // Button is merely 'hot'.
+    background_color = &kWidgetHotBackgroundColor;
+    border_color = &kWidgetHotBorderColor;
+  } else {
+    // button is not hot, but it may be active. Use default colors.
+  }
+
+  FillRect(rect, kButtonRoundRectRadius, *background_color);
+  StrokeRect(rect, kButtonRoundRectRadius, *border_color);
+
+  // Renders button label.
+  const math::RectFloat text_rect{
+      rect.left + kButtonRoundRectRadius, rect.bottom - active_offset,
+      rect.width - kButtonRoundRectRadius * 2.f, rect.height - active_offset};
+  Print(_label, text_rect, kMiddle, *text_color);
+
+  return clicked;
+}
+
+bool ImGuiImpl::DoCheckBox(const char* _label, bool* _state, bool _enabled) {
+  math::RectFloat widget_rect;
+  if (!AddWidget(kWidgetHeight, &widget_rect)) {
+    return false;
+  }
+
+  math::RectFloat check_rect{widget_rect.left, widget_rect.bottom,
+                             kWidgetHeight,  // The check box is square.
+                             widget_rect.height};
+
+  ++auto_gen_id_;
+
+  // Do button logic.
+  bool hot = false, active = false, clicked = false;
+  if (_enabled) {
+    clicked = ButtonLogic(widget_rect, auto_gen_id_, &hot, &active);
+  }
+
+  // Changes check box state if it was clicked.
+  if (clicked) {
+    *_state = !*_state;
+  }
+
+  // Renders the check box.
+  const Color* background_color = &kWidgetBackgroundColor;
+  const Color* border_color = &kWidgetBorderColor;
+  const Color* check_color = &kWidgetTextColor;
+  const Color* text_color = &kWidgetTextColor;
+
+  if (!_enabled) {
+    background_color = &kWidgetDisabledBackgroundColor;
+    border_color = &kWidgetDisabledBorderColor;
+    check_color = &kWidgetDisabledBorderColor;
+    text_color = &kWidgetDisabledTextColor;
+  } else if (hot) {
+    if (active) {
+      // Button is both 'hot' and 'active'.
+      background_color = &kWidgetActiveBackgroundColor;
+      border_color = &kWidgetActiveBorderColor;
+      check_color = &kWidgetActiveBorderColor;
+    } else {
+      // Button is merely 'hot'.
+      background_color = &kWidgetHotBackgroundColor;
+      border_color = &kWidgetHotBorderColor;
+      check_color = &kWidgetHotBorderColor;
+    }
+  } else {
+    // button is not hot, but it may be active. Use default colors.
+  }
+
+  FillRect(check_rect, 0, *background_color);
+  StrokeRect(check_rect, 0, *border_color);
+
+  // Renders the "check" mark.
+  if (*_state) {
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_TRIANGLES,
+                     ozz::math::Float4x4::identity());
+    GlImmediatePC::Vertex v = {
+        {0.f, 0.f, 0.f},
+        {check_color->r, check_color->g, check_color->b, check_color->a}};
+    v.pos[0] = check_rect.left + check_rect.width / 8.f;
+    v.pos[1] = check_rect.bottom + check_rect.height / 2.f;
+    im.PushVertex(v);
+    v.pos[0] = check_rect.left + check_rect.width / 2.f;
+    v.pos[1] = check_rect.bottom + check_rect.height / 8.f;
+    im.PushVertex(v);
+    v.pos[0] = check_rect.left + check_rect.width / 2.f;
+    v.pos[1] = check_rect.bottom + check_rect.height / 2.f;
+    im.PushVertex(v);
+
+    v.pos[0] = check_rect.left + check_rect.width / 3.f;
+    v.pos[1] = check_rect.bottom + check_rect.height / 2.f;
+    im.PushVertex(v);
+    v.pos[0] = check_rect.left + check_rect.width / 2.f;
+    v.pos[1] = check_rect.bottom + check_rect.height / 8.f;
+    im.PushVertex(v);
+    v.pos[0] = check_rect.right() - check_rect.width / 6.f;
+    v.pos[1] = check_rect.top() - check_rect.height / 6.f;
+    im.PushVertex(v);
+  }
+
+  // Renders button label.
+  const math::RectFloat text_rect{
+      check_rect.right() + kTextMarginX, widget_rect.bottom,
+      widget_rect.width - check_rect.width - kTextMarginX, widget_rect.height};
+  Print(_label, text_rect, kWest, *text_color);
+
+  return clicked;
+}
+
+bool ImGuiImpl::DoRadioButton(int _ref, const char* _label, int* _value,
+                              bool _enabled) {
+  math::RectFloat widget_rect;
+  if (!AddWidget(kWidgetHeight, &widget_rect)) {
+    return false;
+  }
+
+  math::RectFloat radio_rect{widget_rect.left, widget_rect.bottom,
+                             kWidgetHeight,  // The check box is square.
+                             widget_rect.height};
+
+  ++auto_gen_id_;
+
+  // Do button logic.
+  bool hot = false, active = false, clicked = false;
+  if (_enabled) {
+    clicked = ButtonLogic(widget_rect, auto_gen_id_, &hot, &active);
+  }
+
+  // Changes check box state if it was clicked.
+  if (clicked) {
+    *_value = _ref;
+  }
+
+  // Renders the check box.
+  const Color* background_color = &kWidgetBackgroundColor;
+  const Color* border_color = &kWidgetBorderColor;
+  const Color* check_color = &kWidgetBorderColor;
+  const Color* text_color = &kWidgetTextColor;
+
+  if (!_enabled) {
+    background_color = &kWidgetDisabledBackgroundColor;
+    border_color = &kWidgetDisabledBorderColor;
+    check_color = &kWidgetDisabledBorderColor;
+    text_color = &kWidgetDisabledTextColor;
+  } else if (hot) {
+    if (active) {
+      // Button is both 'hot' and 'active'.
+      background_color = &kWidgetActiveBackgroundColor;
+      border_color = &kWidgetActiveBorderColor;
+      check_color = &kWidgetActiveBorderColor;
+    } else {
+      // Button is merely 'hot'.
+      background_color = &kWidgetHotBackgroundColor;
+      border_color = &kWidgetHotBorderColor;
+      check_color = &kWidgetHotBorderColor;
+    }
+  } else {
+    // button is not hot, but it may be active. Use default colors.
+  }
+
+  FillRect(radio_rect, kWidgetRoundRectRadius, *background_color);
+  StrokeRect(radio_rect, kWidgetRoundRectRadius, *border_color);
+
+  // Renders the "checked" button.
+  if (*_value == _ref) {
+    const math::RectFloat checked_rect{
+        radio_rect.left + 1.f, radio_rect.bottom + 1.f, radio_rect.width - 3.f,
+        radio_rect.height - 3.f};
+    FillRect(checked_rect, kWidgetRoundRectRadius, *check_color);
+  }
+
+  // Renders button label.
+  const math::RectFloat text_rect{
+      radio_rect.right() + kTextMarginX, widget_rect.bottom,
+      widget_rect.width - radio_rect.width - kTextMarginX, widget_rect.height};
+  Print(_label, text_rect, kWest, *text_color);
+
+  return clicked;
+}
+
+namespace {
+float FindMax(float _value) {
+  if (_value == 0.f) {
+    return 0.f;
+  }
+  const float mexp = floor(log10(_value));
+  const float mpow = pow(10.f, mexp);
+  return ceil(_value / mpow) * 1.5f * mpow;
+}
+}  // namespace
+
+void ImGuiImpl::DoGraph(const char* _label, float _min, float _max, float _mean,
+                        const float* _value_cursor, const float* _value_begin,
+                        const float* _value_end) {
+  // Computes widget rect.
+  math::RectFloat widget_rect;
+  const float label_height =
+      _label ? (kWidgetMarginY + font_.glyph_height) : 0.f;
+  const float height = kWidgetHeight * kGraphHeightFactor + label_height;
+  if (!AddWidget(height, &widget_rect)) {
+    return;
+  }
+
+  const float label_width =
+      static_cast<float>(kGraphLabelDigits * font_.glyph_width);
+
+  const math::RectFloat graph_rect{
+      widget_rect.left, widget_rect.bottom,
+      widget_rect.width - label_width - kTextMarginX,
+      kWidgetHeight * kGraphHeightFactor};
+
+  // Renders background and borders.
+  FillRect(graph_rect, 0, kGraphBackgroundColor);
+  StrokeRect(graph_rect, 0, kWidgetBorderColor);
+
+  // Render labels.
+  char sz[16];
+  const char* sz_end = sz + OZZ_ARRAY_SIZE(sz);
+  const math::RectFloat max_rect{
+      widget_rect.left, graph_rect.top() - font_.glyph_height,
+      widget_rect.width, static_cast<float>(font_.glyph_height)};
+  if (FormatFloat(_max, sz, sz_end)) {
+    Print(sz, max_rect, kEst, kWidgetTextColor);
+  }
+
+  const math::RectFloat mean_rect{
+      widget_rect.left,
+      graph_rect.bottom + graph_rect.height / 2.f - font_.glyph_height / 2.f,
+      widget_rect.width, static_cast<float>(font_.glyph_height)};
+  if (FormatFloat(_mean, sz, sz_end)) {
+    Print(sz, mean_rect, kEst, kWidgetTextColor);
+  }
+
+  const math::RectFloat min_rect{widget_rect.left, graph_rect.bottom,
+                                 widget_rect.width,
+                                 static_cast<float>(font_.glyph_height)};
+  if (FormatFloat(_min, sz, sz_end)) {
+    Print(sz, min_rect, kEst, kWidgetTextColor);
+  }
+
+  // Prints title on the left.
+  if (_label) {
+    const math::RectFloat label_rect{
+        widget_rect.left, widget_rect.top() - font_.glyph_height,
+        widget_rect.width, static_cast<float>(font_.glyph_height)};
+    Print(_label, label_rect, kNorthWest, kWidgetTextColor);
+  }
+
+  // Renders the graph.
+  if (_value_end - _value_begin >= 2) {  // Reject invalid or to small inputs.
+    const float abscissa_min = graph_rect.bottom + 1.f;
+    const float abscissa_max = graph_rect.top() - 1.f;
+    // Computes a new max value, rounded up to be more stable.
+    const float graph_max = FindMax(_max);
+    const float abscissa_scale =
+        (abscissa_max - abscissa_min) / (graph_max - _min);
+    const float abscissa_begin = graph_rect.bottom + 1.f;
+    const float ordinate_inc =
+        -(graph_rect.width - 2.f) / (_value_end - _value_begin - 1.f);
+    float ordinate_current = graph_rect.right() - 1.f;
+
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_LINE_STRIP,
+                     ozz::math::Float4x4::identity());
+    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f},
+                               {kGraphPlotColor.r, kGraphPlotColor.g,
+                                kGraphPlotColor.b, kGraphPlotColor.a}};
+
+    const float* current = _value_cursor;
+    const float* end = _value_end;
+    while (current < end) {
+      const float abscissa =
+          abscissa_begin + abscissa_scale * (*current - _min);
+      const float clamped_abscissa =
+          math::Clamp(abscissa_min, abscissa, abscissa_max);
+
+      v.pos[0] = ordinate_current;
+      v.pos[1] = clamped_abscissa;
+      im.PushVertex(v);
+      ordinate_current += ordinate_inc;
+
+      ++current;
+      if (current == _value_end) {  // Looping...
+        end = _value_cursor;
+        current = _value_begin;
+      }
+    }
+  }
+}
+
+namespace {
+
+float SliderControl(float _value, float _min, float _max, float _pow,
+                    int _mouse, int _mouse_max, bool _enabled, bool _active,
+                    float* _cursor) {
+  const float pow_min = powf(_min, _pow);
+  const float pow_max = powf(_max, _pow);
+  const float clamped_value = ozz::math::Clamp(_min, _value, _max);
+  float pow_value = powf(clamped_value, _pow);
+
+  // Finds cursor position and rect.
+  *_cursor = floorf((_mouse_max * (pow_value - pow_min)) / (pow_max - pow_min));
+
+  if (_enabled) {
+    if (_active) {
+      _mouse = ozz::math::Clamp(0, _mouse, _mouse_max);
+      pow_value = (_mouse * (pow_max - pow_min)) / _mouse_max + pow_min;
+      return ozz::math::Clamp(_min, powf(pow_value, 1.f / _pow), _max);
+    } else {
+      // Clamping is only applied if the widget is enabled.
+      return clamped_value;
+    }
+  }
+  return _value;
+}
+}  // namespace
+
+bool ImGuiImpl::DoSlider(const char* _label, float _min, float _max,
+                         float* _value, float _pow, bool _enabled) {
+  math::RectFloat rect;
+  if (!AddWidget(kWidgetHeight, &rect)) {
+    return false;
+  }
+
+  auto_gen_id_++;
+
+  // Calculate mouse cursor's relative y offset.
+  const float initial_value = *_value;
+
+  // Check for hotness.
+  bool hot = false, active = false;
+  if (_enabled) {
+    // Includes the cursor size in the pick region.
+    math::RectFloat pick_rect = rect;
+    pick_rect.left -= kWidgetCursorWidth / 2.f;
+    pick_rect.width += kWidgetCursorWidth;
+    ButtonLogic(pick_rect, auto_gen_id_, &hot, &active);
+
+    // A slider is active on lmb pressed, not released. It's different to the
+    // usual button behavior.
+    active &= inputs_.lmb_pressed;
+  }
+
+  // Render the scrollbar
+  const Color* background_color = &kSliderBackgroundColor;
+  const Color* border_color = &kWidgetBorderColor;
+  const Color* slider_color = &kSliderCursorColor;
+  const Color* slider_border_color = &kWidgetBorderColor;
+  const Color* text_color = &kWidgetTextColor;
+
+  if (!_enabled) {
+    background_color = &kWidgetDisabledBackgroundColor;
+    border_color = &kWidgetDisabledBorderColor;
+    slider_color = &kSliderDisabledCursorColor;
+    slider_border_color = &kWidgetDisabledBorderColor;
+    text_color = &kWidgetDisabledTextColor;
+  } else if (hot) {
+    if (active) {
+      // Button is both 'hot' and 'active'.
+      slider_color = &kWidgetActiveBackgroundColor;
+      slider_border_color = &kWidgetActiveBorderColor;
+    } else {
+      // Button is merely 'hot'.
+      slider_color = &kSliderCursorHotColor;
+      slider_border_color = &kWidgetHotBorderColor;
+    }
+  } else {
+    // button is not hot, but it may be active. Use default colors.
+  }
+
+  // Update widget value.
+  float cursor;
+  *_value =
+      SliderControl(initial_value, _min, _max, _pow,
+                    inputs_.mouse_x - static_cast<int>(rect.left),
+                    static_cast<int>(rect.width), _enabled, active, &cursor);
+
+  // Renders slider's rail.
+  const math::RectFloat rail_rect{rect.left, rect.bottom, rect.width,
+                                  rect.height};
+  FillRect(rail_rect, kSliderRoundRectRadius, *background_color);
+  StrokeRect(rail_rect, kSliderRoundRectRadius, *border_color);
+
+  const math::RectFloat cursor_rect{
+      rect.left + cursor - kWidgetCursorWidth / 2.f, rect.bottom - 1.f,
+      kWidgetCursorWidth, rect.height + 2.f};
+  FillRect(cursor_rect, kSliderRoundRectRadius, *slider_color);
+  StrokeRect(cursor_rect, kSliderRoundRectRadius, *slider_border_color);
+
+  const math::RectFloat text_rect{
+      rail_rect.left + kSliderRoundRectRadius, rail_rect.bottom,
+      rail_rect.width - kSliderRoundRectRadius * 2.f, rail_rect.height};
+  Print(_label, text_rect, kMiddle, *text_color);
+
+  // Returns true if the value has changed or if it was clamped in _min / _max
+  // bounds.
+  return initial_value != *_value;
+}
+
+bool ImGuiImpl::DoSlider2D(const char* _label, ozz::array<float, 2> _min,
+                           ozz::array<float, 2> _max,
+                           ozz::array<float, 2>* _value, bool _enabled) {
+  math::RectFloat rect;
+  if (!AddWidget(-1.f, &rect)) {
+    return false;
+  }
+
+  auto_gen_id_++;
+
+  // Calculate mouse cursor's relative y offset.
+  const ozz::array<float, 2> initial_value = *_value;
+
+  // Check for hotness.
+  bool hot = false, active = false;
+  if (_enabled) {
+    // Includes the cursor size in the pick region.
+    math::RectFloat pick_rect = rect;
+    pick_rect.left -= kWidgetHeight / 2.f;
+    pick_rect.width += kWidgetHeight;
+    pick_rect.bottom -= kWidgetHeight / 2.f;
+    pick_rect.height += kWidgetHeight;
+    ButtonLogic(pick_rect, auto_gen_id_, &hot, &active);
+
+    // A slider is active on lmb pressed, not released. It's different to the
+    // usual button behavior.
+    active &= inputs_.lmb_pressed;
+  }
+
+  // Render the scrollbar
+  const Color* background_color = &kSliderBackgroundColor;
+  const Color* border_color = &kWidgetBorderColor;
+  const Color* slider_color = &kSliderCursorColor;
+  const Color* slider_border_color = &kWidgetBorderColor;
+  const Color* text_color = &kWidgetTextColor;
+
+  if (!_enabled) {
+    background_color = &kWidgetDisabledBackgroundColor;
+    border_color = &kWidgetDisabledBorderColor;
+    slider_color = &kSliderDisabledCursorColor;
+    slider_border_color = &kWidgetDisabledBorderColor;
+    text_color = &kWidgetDisabledTextColor;
+  } else if (hot) {
+    if (active) {
+      // Button is both 'hot' and 'active'.
+      slider_color = &kWidgetActiveBackgroundColor;
+      slider_border_color = &kWidgetActiveBorderColor;
+    } else {
+      // Button is merely 'hot'.
+      slider_color = &kSliderCursorHotColor;
+      slider_border_color = &kWidgetHotBorderColor;
+    }
+  } else {
+    // button is not hot, but it may be active. Use default colors.
+  }
+
+  // Update widget value.
+  ozz::array<float, 2> cursor;
+  const int mouse[2] = {inputs_.mouse_x - static_cast<int>(rect.left),
+                        inputs_.mouse_y - static_cast<int>(rect.bottom)};
+  const int mouse_max[2] = {static_cast<int>(rect.width),
+                            static_cast<int>(rect.height)};
+  for (size_t i = 0; i < 2; ++i) {
+    _value->at(i) =
+        SliderControl(initial_value[i], _min[i], _max[i], 1.f, mouse[i],
+                      mouse_max[i], _enabled, active, &cursor[i]);
+  }
+
+  // Renders slider's rail.
+  const math::RectFloat rail_rect{rect.left, rect.bottom, rect.width,
+                                  rect.height};
+  FillRect(rail_rect, kSliderRoundRectRadius, *background_color);
+  StrokeRect(rail_rect, kSliderRoundRectRadius, *border_color);
+
+  // Finds cursor position and rect.
+  const math::RectFloat cursor_rect{
+      rect.left + cursor[0] - kWidgetHeight / 2.f,
+      rect.bottom + cursor[1] - kWidgetHeight / 2.f, kWidgetHeight,
+      kWidgetHeight};
+
+  // Cursor cross
+  const math::RectFloat cross_hrect{rect.left, rect.bottom + cursor[1],
+                                    rect.width, 1};
+  StrokeRect(cross_hrect, 0.f, *slider_color);
+  const math::RectFloat cross_vrect{rect.left + cursor[0], rect.bottom, 1,
+                                    rect.height};
+  StrokeRect(cross_vrect, 0.f, *slider_color);
+
+  // Draw slider
+  FillRect(cursor_rect, kSliderRoundRectRadius, *slider_color);
+  StrokeRect(cursor_rect, kSliderRoundRectRadius, *slider_border_color);
+
+  // Text
+  const math::RectFloat text_rect{
+      rail_rect.left + kSliderRoundRectRadius, rail_rect.bottom,
+      rail_rect.width - kSliderRoundRectRadius * 2.f, rail_rect.height};
+  Print(_label, text_rect, kMiddle, *text_color);
+
+  // Returns true if the value has changed or if it was clamped in _min / _max
+  // bounds.
+  return initial_value != *_value;
+}
+
+bool ImGuiImpl::DoSlider(const char* _label, int _min, int _max, int* _value,
+                         float _pow, bool _enabled) {
+  const float fmin = static_cast<float>(_min);
+  const float fmax = static_cast<float>(_max);
+  float fvalue = static_cast<float>(*_value);
+  bool changed = DoSlider(_label, fmin, fmax, &fvalue, _pow, _enabled);
+  *_value = static_cast<int>(fvalue);
+  return changed;
+}
+
+void ImGuiImpl::DoLabel(const char* _label, Justification _justification,
+                        bool _single_line) {
+  if (containers_.empty()) {
+    return;
+  }
+  // Get current container.
+  Container& container = containers_.back();
+
+  // Computes widget rect and update internal offset in the panel.
+  math::RectFloat rect;
+  if (!AddWidget(_single_line
+                     ? font_.glyph_height
+                     : math::Max(0.f, container.offset_y - kWidgetMarginY),
+                 &rect)) {
+    return;
+  }
+
+  PrintLayout layout[] = {kNorthWest, kNorth, kNorthEst};
+  const float offset =
+      Print(_label, rect, layout[_justification], kWidgetTextColor);
+
+  if (!_single_line) {  // Resume following widgets below the label.
+    container.offset_y = offset - kWidgetMarginY;
+  }
+}
+
+void ImGuiImpl::FillRect(const math::RectFloat& _rect, float _radius,
+                         const Color& _color) const {
+  FillRect(_rect, _radius, _color, ozz::math::Float4x4::identity());
+}
+
+void ImGuiImpl::FillRect(const math::RectFloat& _rect, float _radius,
+                         const Color& _color,
+                         const ozz::math::Float4x4& _transform) const {
+  if (_radius <= 0.f) {
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_TRIANGLE_STRIP,
+                     _transform);
+    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f},
+                               {_color.r, _color.g, _color.b, _color.a}};
+    v.pos[0] = _rect.left;
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+    v.pos[0] = _rect.left + _rect.width;
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+  } else {
+    const float x = _rect.left + _radius;
+    const float y = _rect.bottom + _radius;
+    const float w = _rect.width - _radius * 2.f;
+    const float h = _rect.height - _radius * 2.f;
+    const float radius = _radius / kCircleRadius;
+
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_TRIANGLES, _transform);
+    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f},
+                               {_color.r, _color.g, _color.b, _color.a}};
+    for (int i = 1, j = i - 1; i <= kCircleSegments / 4; j = i++) {
+      v.pos[0] = x + w;
+      v.pos[1] = y + h;
+      im.PushVertex(v);
+      v.pos[0] = x + w + circle_[j][0] * radius;
+      v.pos[1] = y + h + circle_[j][1] * radius;
+      im.PushVertex(v);
+      v.pos[0] = x + w + circle_[i][0] * radius;
+      v.pos[1] = y + h + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = 1 + kCircleSegments / 4, j = i - 1;
+         i <= 2 * kCircleSegments / 4; j = i++) {
+      v.pos[0] = x;
+      v.pos[1] = y + h;
+      im.PushVertex(v);
+      v.pos[0] = x + circle_[j][0] * radius;
+      v.pos[1] = y + h + circle_[j][1] * radius;
+      im.PushVertex(v);
+      v.pos[0] = x + circle_[i][0] * radius;
+      v.pos[1] = y + h + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = 1 + 2 * kCircleSegments / 4, j = i - 1;
+         i <= 3 * kCircleSegments / 4; j = i++) {
+      v.pos[0] = x;
+      v.pos[1] = y;
+      im.PushVertex(v);
+      v.pos[0] = x + circle_[j][0] * radius;
+      v.pos[1] = y + circle_[j][1] * radius;
+      im.PushVertex(v);
+      v.pos[0] = x + circle_[i][0] * radius;
+      v.pos[1] = y + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = 1 + 3 * kCircleSegments / 4, j = i - 1;
+         i <= 4 * kCircleSegments / 4; j = i++) {
+      const int index = i % kCircleSegments;
+      v.pos[0] = x + w;
+      v.pos[1] = y;
+      im.PushVertex(v);
+      v.pos[0] = x + w + circle_[j][0] * radius;
+      v.pos[1] = y + circle_[j][1] * radius;
+      im.PushVertex(v);
+      v.pos[0] = x + w + circle_[index][0] * radius;
+      v.pos[1] = y + circle_[index][1] * radius;
+      im.PushVertex(v);
+    }
+
+    v.pos[0] = _rect.left;
+    v.pos[1] = y;
+    im.PushVertex(v);
+    v.pos[0] = _rect.right();
+    v.pos[1] = y;
+    im.PushVertex(v);
+    v.pos[0] = _rect.right();
+    v.pos[1] = y + h;
+    im.PushVertex(v);
+
+    v.pos[0] = _rect.right();
+    v.pos[1] = y + h;
+    im.PushVertex(v);
+    v.pos[0] = _rect.left;
+    v.pos[1] = y + h;
+    im.PushVertex(v);
+    v.pos[0] = _rect.left;
+    v.pos[1] = y;
+    im.PushVertex(v);
+
+    v.pos[0] = x;
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+    v.pos[0] = x + w;
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+    v.pos[0] = x + w;
+    v.pos[1] = y;
+    im.PushVertex(v);
+
+    v.pos[0] = x + w;
+    v.pos[1] = y;
+    im.PushVertex(v);
+    v.pos[0] = x;
+    v.pos[1] = y;
+    im.PushVertex(v);
+    v.pos[0] = x;
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+
+    v.pos[0] = x;
+    v.pos[1] = _rect.top() - _radius;
+    im.PushVertex(v);
+    v.pos[0] = x + w;
+    v.pos[1] = _rect.top() - _radius;
+    im.PushVertex(v);
+    v.pos[0] = x + w;
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+
+    v.pos[0] = x + w;
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+    v.pos[0] = x;
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+    v.pos[0] = x;
+    v.pos[1] = _rect.top() - _radius;
+    im.PushVertex(v);
+  }
+}
+
+void ImGuiImpl::StrokeRect(const math::RectFloat& _rect, float _radius,
+                           const Color& _color) const {
+  StrokeRect(_rect, _radius, _color, ozz::math::Float4x4::identity());
+}
+
+void ImGuiImpl::StrokeRect(const math::RectFloat& _rect, float _radius,
+                           const Color& _color,
+                           const ozz::math::Float4x4& _transform) const {
+  // Lines rendering requires to coordinate to be in the pixel center.
+  const ozz::math::SimdFloat4 translation =
+      ozz::math::simd_float4::Load(-.5f, -.5f, 0.f, 0.f);
+  const ozz::math::Float4x4 transform = Translate(_transform, translation);
+
+  if (_radius <= 0.f) {
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_LINE_LOOP, transform);
+    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f},
+                               {_color.r, _color.g, _color.b, _color.a}};
+    v.pos[0] = _rect.left;
+    v.pos[1] = _rect.bottom;
+    im.PushVertex(v);
+    v.pos[0] = _rect.left + _rect.width;
+    im.PushVertex(v);
+    v.pos[1] = _rect.top();
+    im.PushVertex(v);
+    v.pos[0] = _rect.left;
+    im.PushVertex(v);
+  } else {
+    const float x = _rect.left + _radius;
+    const float y = _rect.bottom + _radius;
+    const float w = _rect.width - _radius * 2;
+    const float h = _rect.height - _radius * 2;
+    const float radius = _radius / kCircleRadius;
+
+    GlImmediatePC im(renderer_->immediate_renderer(), GL_LINE_LOOP, transform);
+    GlImmediatePC::Vertex v = {{0.f, 0.f, 0.f},
+                               {_color.r, _color.g, _color.b, _color.a}};
+    for (int i = 0; i <= kCircleSegments / 4; ++i) {
+      v.pos[0] = x + w + circle_[i][0] * radius;
+      v.pos[1] = y + h + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = kCircleSegments / 4; i <= 2 * kCircleSegments / 4; ++i) {
+      v.pos[0] = x + circle_[i][0] * radius;
+      v.pos[1] = y + h + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = 2 * kCircleSegments / 4; i <= 3 * kCircleSegments / 4; ++i) {
+      v.pos[0] = x + circle_[i][0] * radius;
+      v.pos[1] = y + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    for (int i = 3 * kCircleSegments / 4; i < 4 * kCircleSegments / 4; ++i) {
+      v.pos[0] = x + w + circle_[i][0] * radius;
+      v.pos[1] = y + circle_[i][1] * radius;
+      im.PushVertex(v);
+    }
+    v.pos[0] = x + w + circle_[0][0] * radius;
+    v.pos[1] = y + circle_[0][1] * radius;
+    im.PushVertex(v);
+  }
+}
+
+void ImGuiImpl::InitializeCircle() {
+  assert((kCircleSegments & 3) == 0);  // kCircleSegments must be multiple of 4.
+
+  for (int i = 0; i < kCircleSegments; ++i) {
+    const float angle = i * math::k2Pi / kCircleSegments;
+    const float cos = std::cos(angle) * kCircleRadius;
+    const float sin = std::sin(angle) * kCircleRadius;
+    circle_[i][0] = cos + (cos >= 0.f ? 0.5f : -0.5f);
+    circle_[i][1] = sin + (sin >= 0.f ? 0.5f : -0.5f);
+  }
+}
+
+static const unsigned char kFontPixelRawData[] = {
+    0x00, 0x21, 0xb0, 0xa1, 0x04, 0x00, 0x08, 0x08, 0x40, 0x40, 0x00, 0x00,
+    0x00, 0x02, 0x38, 0x60, 0xe1, 0xc0, 0xc7, 0x87, 0x3e, 0x38, 0x70, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x38, 0x63, 0xe1, 0xef, 0x1f, 0x9f, 0x9e, 0xee,
+    0xf8, 0xf7, 0x77, 0x1d, 0xfb, 0x9c, 0x78, 0x73, 0xe1, 0xaf, 0xfd, 0xfb,
+    0xf7, 0xc7, 0xdd, 0xf1, 0xc4, 0x07, 0x04, 0x00, 0x10, 0x03, 0x00, 0x00,
+    0xc0, 0x07, 0x00, 0xc0, 0x20, 0x46, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0x04, 0x00, 0x00,
+    0x00, 0x21, 0x20, 0xa3, 0x8a, 0x00, 0x08, 0x08, 0x41, 0xf0, 0x80, 0x00,
+    0x00, 0x02, 0x44, 0x21, 0x12, 0x21, 0x44, 0x08, 0x22, 0x44, 0x88, 0x00,
+    0x00, 0xc0, 0x30, 0x0c, 0x44, 0x21, 0x12, 0x24, 0x88, 0x88, 0xa2, 0x44,
+    0x20, 0x22, 0x22, 0x0d, 0x99, 0x22, 0x24, 0x89, 0x12, 0x69, 0x28, 0x91,
+    0x22, 0x44, 0x89, 0x11, 0x02, 0x01, 0x04, 0x00, 0x08, 0x01, 0x00, 0x00,
+    0x40, 0x08, 0x00, 0x40, 0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x21, 0x21, 0x44, 0x04, 0x06, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00,
+    0x00, 0x04, 0x44, 0x20, 0x10, 0x21, 0x44, 0x10, 0x02, 0x44, 0x88, 0xc0,
+    0xc1, 0x00, 0x08, 0x12, 0x4c, 0x51, 0x12, 0x04, 0x4a, 0x0a, 0x20, 0x44,
+    0x20, 0x22, 0x42, 0x0d, 0x99, 0x22, 0x24, 0x89, 0x12, 0x01, 0x08, 0x91,
+    0x22, 0x28, 0x50, 0x21, 0x02, 0x01, 0x0a, 0x00, 0x00, 0x71, 0x61, 0xe3,
+    0x47, 0x1f, 0x1b, 0x58, 0xe1, 0xe2, 0xe1, 0x1d, 0x36, 0x1c, 0xd8, 0x6d,
+    0xb1, 0xe7, 0xd9, 0xbb, 0xf7, 0xcd, 0xdd, 0xf0, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x20, 0x03, 0xe4, 0x01, 0x88, 0x08, 0x10, 0x20, 0xa0, 0x80, 0x00,
+    0x00, 0x04, 0x44, 0x20, 0x20, 0xc2, 0x47, 0x1e, 0x04, 0x38, 0x88, 0xc0,
+    0xc6, 0x0f, 0x86, 0x02, 0x54, 0x51, 0xe2, 0x04, 0x4e, 0x0e, 0x20, 0x7c,
+    0x20, 0x22, 0x82, 0x0a, 0x95, 0x22, 0x24, 0x89, 0x11, 0xc1, 0x08, 0x8a,
+    0x2a, 0x10, 0x50, 0x41, 0x02, 0x01, 0x11, 0x00, 0x00, 0x89, 0x92, 0x24,
+    0xc8, 0x88, 0x26, 0x64, 0x20, 0x22, 0x41, 0x0a, 0x99, 0x22, 0x64, 0x98,
+    0xc2, 0x22, 0x08, 0x91, 0x22, 0x48, 0x89, 0x20, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x20, 0x01, 0x43, 0x8e, 0x08, 0x00, 0x10, 0x20, 0xa7, 0xf0, 0x0f,
+    0x80, 0x08, 0x44, 0x20, 0x40, 0x24, 0x40, 0x91, 0x04, 0x44, 0x78, 0x00,
+    0x08, 0x00, 0x01, 0x04, 0x54, 0x51, 0x12, 0x04, 0x4a, 0x0a, 0x27, 0x44,
+    0x21, 0x23, 0x82, 0x0a, 0x95, 0x22, 0x38, 0x89, 0xe0, 0x21, 0x08, 0x8a,
+    0x2a, 0x10, 0x20, 0x41, 0x01, 0x01, 0x00, 0x00, 0x00, 0x79, 0x12, 0x04,
+    0x4f, 0x88, 0x22, 0x44, 0x20, 0x23, 0x81, 0x0a, 0x91, 0x22, 0x44, 0x88,
+    0x81, 0xc2, 0x08, 0x91, 0x2a, 0x30, 0x48, 0x40, 0x81, 0x02, 0x09, 0x00,
+    0x00, 0x00, 0x03, 0xe4, 0x81, 0x15, 0x00, 0x10, 0x20, 0x00, 0x80, 0x00,
+    0x00, 0x08, 0x44, 0x20, 0x80, 0x27, 0xe0, 0x91, 0x04, 0x44, 0x08, 0x00,
+    0x06, 0x0f, 0x86, 0x08, 0x4c, 0xf9, 0x12, 0x04, 0x48, 0x08, 0x22, 0x44,
+    0x21, 0x22, 0x42, 0x48, 0x95, 0x22, 0x20, 0x89, 0x20, 0x21, 0x08, 0x8a,
+    0x2a, 0x28, 0x20, 0x81, 0x01, 0x01, 0x00, 0x00, 0x00, 0x89, 0x12, 0x04,
+    0x48, 0x08, 0x22, 0x44, 0x20, 0x22, 0x81, 0x0a, 0x91, 0x22, 0x44, 0x88,
+    0x80, 0x22, 0x08, 0x8a, 0x2a, 0x30, 0x50, 0x81, 0x01, 0x01, 0x16, 0x00,
+    0x00, 0x00, 0x01, 0x47, 0x02, 0x92, 0x00, 0x10, 0x20, 0x00, 0x81, 0x80,
+    0x0c, 0x10, 0x44, 0x21, 0x12, 0x20, 0x48, 0x91, 0x08, 0x44, 0x10, 0xc0,
+    0xc1, 0x00, 0x08, 0x00, 0x40, 0x89, 0x12, 0x24, 0x88, 0x88, 0x22, 0x44,
+    0x21, 0x22, 0x22, 0x48, 0x93, 0x22, 0x20, 0x89, 0x13, 0x21, 0x08, 0x84,
+    0x2a, 0x44, 0x21, 0x11, 0x00, 0x81, 0x00, 0x00, 0x00, 0x89, 0x12, 0x24,
+    0x48, 0x08, 0x22, 0x44, 0x20, 0x22, 0x41, 0x0a, 0x91, 0x22, 0x44, 0x88,
+    0x82, 0x22, 0x29, 0x8a, 0x2a, 0x48, 0x31, 0x10, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x20, 0x02, 0x81, 0x01, 0x0d, 0x00, 0x10, 0x20, 0x00, 0x81, 0x00,
+    0x0c, 0x10, 0x38, 0xf9, 0xf1, 0xc0, 0xe7, 0x0e, 0x08, 0x38, 0xe0, 0xc1,
+    0x80, 0xc0, 0x30, 0x18, 0x45, 0xdf, 0xe1, 0xcf, 0x1f, 0x9c, 0x1c, 0xee,
+    0xf8, 0xc7, 0x37, 0xdd, 0xfb, 0x1c, 0x70, 0x73, 0x8a, 0xc3, 0x87, 0x04,
+    0x14, 0xc6, 0x71, 0xf1, 0x00, 0x81, 0x00, 0x00, 0x00, 0x7f, 0xe1, 0xc3,
+    0xe7, 0x9f, 0x1e, 0xee, 0xf8, 0x26, 0xe7, 0xdf, 0xfb, 0x9c, 0x78, 0x79,
+    0xf3, 0xc1, 0xc6, 0xc4, 0x14, 0xcc, 0x21, 0xf0, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x00, 0x02, 0x81, 0x00, 0x00, 0x00, 0x08, 0x40, 0x00, 0x03, 0x00,
+    0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x02, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x40, 0x08,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x81, 0x02, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x40, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x01, 0xc0, 0x07, 0x00, 0x7f, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x1c, 0x00, 0x01, 0xc0, 0x00, 0x00, 0x00, 0x00, 0xe0, 0x1c,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x00, 0x40, 0x04, 0x00, 0x00};
+
+// Declares internal font raw data.
+const ImGuiImpl::Font ImGuiImpl::font_ = {
+    1024,                      //  texture_width
+    16,                        //  texture_height
+    672,                       //  image_width
+    10,                        //  image_height
+    10,                        //  glyph_height
+    7,                         //  glyph_width
+    95,                        //  glyph_count
+    32,                        //  glyph_start
+    kFontPixelRawData,         // pixels
+    sizeof(kFontPixelRawData)  // pixels_size
+};
+
+void ImGuiImpl::InitalizeFont() {
+  // Builds font texture.
+  assert(static_cast<size_t>(font_.texture_width * font_.texture_height) >=
+         font_.pixels_size * 8);
+
+  const size_t buffer_size = 4 * font_.texture_width * font_.texture_height;
+  uint8_t* pixels = reinterpret_cast<uint8_t*>(
+      memory::default_allocator()->Allocate(buffer_size, 4));
+  memset(pixels, 0, buffer_size);
+
+  // Unpack font data font 1 bit per pixel to 8.
+  for (int i = 0; i < font_.image_width * font_.image_height; i += 8) {
+    for (int j = 0; j < 8; ++j) {
+      const int pixel = (i + j) / font_.image_width * font_.texture_width +
+                        (i + j) % font_.image_width;
+      const int bit = 7 - j;
+      const uint8_t cpnt = ((font_.pixels[i / 8] >> bit) & 1) * 255;
+      pixels[4 * pixel + 0] = cpnt;
+      pixels[4 * pixel + 1] = cpnt;
+      pixels[4 * pixel + 2] = cpnt;
+      pixels[4 * pixel + 3] = cpnt;
+    }
+  }
+
+  GL(GenTextures(1, &glyph_texture_));
+  GL(BindTexture(GL_TEXTURE_2D, glyph_texture_));
+  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
+  GL(TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
+  GL(TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, font_.texture_width,
+                font_.texture_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels));
+  GL(PixelStorei(GL_UNPACK_ALIGNMENT, 1));
   GL(BindTexture(GL_TEXTURE_2D, 0));
   memory::default_allocator()->Deallocate(pixels);
 
-  return true;
+  // Pre-computes glyphes texture and vertex coordinates.
+  const float glyph_uv_width =
+      static_cast<float>(font_.glyph_width) / font_.texture_width;
+  const float glyph_uv_height =
+      static_cast<float>(font_.glyph_height) / font_.texture_height;
+
+  const int num_glyphes = static_cast<int>(OZZ_ARRAY_SIZE(glyphes_));
+  assert(num_glyphes >= font_.glyph_start + font_.glyph_count);
+  for (int i = 0; i < num_glyphes; ++i) {
+    if (i >= font_.glyph_start && i < font_.glyph_start + font_.glyph_count) {
+      Glyph& glyph = glyphes_[i];
+      const int index = i - font_.glyph_start;
+      glyph.uv[0][0] = index * glyph_uv_width;
+      glyph.uv[0][1] = 0.f;
+      glyph.pos[0][0] = 0.f;
+      glyph.pos[0][1] = static_cast<float>(font_.glyph_height);
+
+      glyph.uv[1][0] = index * glyph_uv_width;
+      glyph.uv[1][1] = glyph_uv_height;
+      glyph.pos[1][0] = 0.f;
+      glyph.pos[1][1] = 0.f;
+
+      glyph.uv[2][0] = (index + 1) * glyph_uv_width;
+      glyph.uv[2][1] = 0.f;
+      glyph.pos[2][0] = static_cast<float>(font_.glyph_width);
+      glyph.pos[2][1] = static_cast<float>(font_.glyph_height);
+
+      glyph.uv[3][0] = (index + 1) * glyph_uv_width;
+      glyph.uv[3][1] = glyph_uv_height;
+      glyph.pos[3][0] = static_cast<float>(font_.glyph_width);
+      glyph.pos[3][1] = 0.f;
+    } else {
+      memset(&glyphes_[i], 0, sizeof(glyphes_[i]));
+    }
+  }
+}
+
+void ImGuiImpl::DestroyFont() {
+  GL(DeleteTextures(1, &glyph_texture_));
+  glyph_texture_ = 0;
 }
 
 namespace {
-int DrawPosture_FillUniforms(const ozz::animation::Skeleton& _skeleton,
-                             ozz::span<const ozz::math::Float4x4> _matrices,
-                             float* _uniforms, int _max_instances) {
-  assert(IsAligned(_uniforms, alignof(math::SimdFloat4)));
+inline bool IsDivisible(char _c) { return _c == ' ' || _c == '\t'; }
 
-  // Prepares computation constants.
-  const int num_joints = _skeleton.num_joints();
-  const span<const int16_t>& parents = _skeleton.joint_parents();
-
-  int instances = 0;
-  for (int i = 0; i < num_joints && instances < _max_instances; ++i) {
-    // Root isn't rendered.
-    const int16_t parent_id = parents[i];
-    if (parent_id == ozz::animation::Skeleton::kNoParent) {
-      continue;
-    }
-
-    // Selects joint matrices.
-    const math::Float4x4& parent = _matrices[parent_id];
-    const math::Float4x4& current = _matrices[i];
-
-    // Copy parent joint's raw matrix, to render a bone between the parent
-    // and current matrix.
-    float* uniform = _uniforms + instances * 16;
-    std::memcpy(uniform, parent.cols, 16 * sizeof(float));
-
-    // Set bone direction (bone_dir). The shader expects to find it at index
-    // [3,7,11] of the matrix.
-    // Index 15 is used to store whether a bone should be rendered,
-    // otherwise it's a leaf.
-    float bone_dir[4];
-    math::StorePtrU(current.cols[3] - parent.cols[3], bone_dir);
-    uniform[3] = bone_dir[0];
-    uniform[7] = bone_dir[1];
-    uniform[11] = bone_dir[2];
-    uniform[15] = 1.f;  // Enables bone rendering.
-
-    // Next instance.
-    ++instances;
-    uniform += 16;
-
-    // Only the joint is rendered for leaves, the bone model isn't.
-    if (IsLeaf(_skeleton, i)) {
-      // Copy current joint's raw matrix.
-      std::memcpy(uniform, current.cols, 16 * sizeof(float));
-
-      // Re-use bone_dir to fix the size of the leaf (same as previous bone).
-      // The shader expects to find it at index [3,7,11] of the matrix.
-      uniform[3] = bone_dir[0];
-      uniform[7] = bone_dir[1];
-      uniform[11] = bone_dir[2];
-      uniform[15] = 0.f;  // Disables bone rendering.
-      ++instances;
-    }
-  }
-
-  return instances;
-}
+struct LineSpec {
+  const char* begin;
+  const char* end;
+};
 }  // namespace
 
-// Draw posture internal non-instanced rendering fall back implementation.
-void RendererImpl::DrawPosture_Impl(const ozz::math::Float4x4& _transform,
-                                    const float* _uniforms, int _instance_count,
-                                    bool _draw_joints) {
-  // Loops through models and instances.
-  for (int i = 0; i < (_draw_joints ? 2 : 1); ++i) {
-    const Model& model = models_[i];
-
-    // Setup model vertex data.
-    GL(BindBuffer(GL_ARRAY_BUFFER, model.vbo));
-
-    // Bind shader
-    model.shader->Bind(_transform, camera_->view_proj(), sizeof(VertexPNC), 0,
-                       sizeof(VertexPNC), 12, sizeof(VertexPNC), 24);
-
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-    // Draw loop.
-    const GLint joint_uniform = model.shader->joint_uniform();
-    for (int j = 0; j < _instance_count; ++j) {
-      GL(UniformMatrix4fv(joint_uniform, 1, false, _uniforms + 16 * j));
-      GL(DrawArrays(model.mode, 0, model.count));
-    }
-
-    model.shader->Unbind();
+float ImGuiImpl::Print(const char* _text, const math::RectFloat& _rect,
+                       PrintLayout _layout, const Color& _color) const {
+  LineSpec line_specs[64];
+  int interlign = font_.glyph_height / 4;
+  int max_lines = (static_cast<int>(_rect.height) + interlign) /
+                  (font_.glyph_height + interlign);
+  if (max_lines == 0) {
+    return _rect.height;  // No offset from the bottom.
   }
-}
-
-// "Draw posture" internal instanced rendering implementation.
-void RendererImpl::DrawPosture_InstancedImpl(
-    const ozz::math::Float4x4& _transform, const float* _uniforms,
-    int _instance_count, bool _draw_joints) {
-  // Maps the dynamic buffer and update it.
-  GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-  const size_t vbo_size = _instance_count * 16 * sizeof(float);
-  GL(BufferData(GL_ARRAY_BUFFER, vbo_size, _uniforms, GL_STREAM_DRAW));
-  GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-  // Renders models.
-  for (int i = 0; i < (_draw_joints ? 2 : 1); ++i) {
-    const Model& model = models_[i];
-
-    // Setup model vertex data.
-    GL(BindBuffer(GL_ARRAY_BUFFER, model.vbo));
-
-    // Bind shader
-    model.shader->Bind(_transform, camera_->view_proj(), sizeof(VertexPNC), 0,
-                       sizeof(VertexPNC), 12, sizeof(VertexPNC), 24);
-
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-    // Setup instanced GL context.
-    const GLint joint_attrib = model.shader->joint_instanced_attrib();
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(EnableVertexAttribArray(joint_attrib + 0));
-    GL(EnableVertexAttribArray(joint_attrib + 1));
-    GL(EnableVertexAttribArray(joint_attrib + 2));
-    GL(EnableVertexAttribArray(joint_attrib + 3));
-    GL(VertexAttribDivisor_(joint_attrib + 0, 1));
-    GL(VertexAttribDivisor_(joint_attrib + 1, 1));
-    GL(VertexAttribDivisor_(joint_attrib + 2, 1));
-    GL(VertexAttribDivisor_(joint_attrib + 3, 1));
-    GL(VertexAttribPointer(joint_attrib + 0, 4, GL_FLOAT, GL_FALSE,
-                           sizeof(math::Float4x4), GL_PTR_OFFSET(0)));
-    GL(VertexAttribPointer(joint_attrib + 1, 4, GL_FLOAT, GL_FALSE,
-                           sizeof(math::Float4x4), GL_PTR_OFFSET(16)));
-    GL(VertexAttribPointer(joint_attrib + 2, 4, GL_FLOAT, GL_FALSE,
-                           sizeof(math::Float4x4), GL_PTR_OFFSET(32)));
-    GL(VertexAttribPointer(joint_attrib + 3, 4, GL_FLOAT, GL_FALSE,
-                           sizeof(math::Float4x4), GL_PTR_OFFSET(48)));
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-    GL(DrawArraysInstanced_(model.mode, 0, model.count, _instance_count));
-
-    GL(DisableVertexAttribArray(joint_attrib + 0));
-    GL(DisableVertexAttribArray(joint_attrib + 1));
-    GL(DisableVertexAttribArray(joint_attrib + 2));
-    GL(DisableVertexAttribArray(joint_attrib + 3));
-    GL(VertexAttribDivisor_(joint_attrib + 0, 0));
-    GL(VertexAttribDivisor_(joint_attrib + 1, 0));
-    GL(VertexAttribDivisor_(joint_attrib + 2, 0));
-    GL(VertexAttribDivisor_(joint_attrib + 3, 0));
-
-    model.shader->Unbind();
+  const int max_line_specs = OZZ_ARRAY_SIZE(line_specs);
+  if (max_lines > max_line_specs) {
+    max_lines = max_line_specs;
   }
-}
-
-// Uses GL_ARB_instanced_arrays_supported as a first choice to render the whole
-// skeleton in a single draw call. Does a draw call per joint if no extension
-// can help.
-bool RendererImpl::DrawPosture(const ozz::animation::Skeleton& _skeleton,
-                               ozz::span<const ozz::math::Float4x4> _matrices,
-                               const ozz::math::Float4x4& _transform,
-                               bool _draw_joints) {
-  if (_matrices.size() < static_cast<size_t>(_skeleton.num_joints())) {
-    return false;
-  }
-
-  // Convert matrices to uniforms.
-  const int max_skeleton_pieces = animation::Skeleton::kMaxJoints * 2;
-  const size_t max_uniforms_size = max_skeleton_pieces * 2 * 16 * sizeof(float);
-  float* uniforms =
-      static_cast<float*>(scratch_buffer_.Resize(max_uniforms_size));
-
-  const int instance_count = DrawPosture_FillUniforms(
-      _skeleton, _matrices, uniforms, max_skeleton_pieces);
-  assert(instance_count <= max_skeleton_pieces);
-
-  if (GL_ARB_instanced_arrays_supported) {
-    DrawPosture_InstancedImpl(_transform, uniforms, instance_count,
-                              _draw_joints);
-  } else {
-    DrawPosture_Impl(_transform, uniforms, instance_count, _draw_joints);
-  }
-
-  return true;
-}
-
-bool RendererImpl::DrawPoints(const ozz::span<const float>& _positions,
-                              const ozz::span<const float>& _sizes,
-                              const ozz::span<const Color>& _colors,
-                              const ozz::math::Float4x4& _transform,
-                              bool _screen_space) {
-  // Early out if no instance to render.
-  if (_positions.size() == 0) {
-    return true;
-  }
-
-  // Sizes and colors must be of size 1 or equal to _positions' size.
-  if (_sizes.size() != 1 && _sizes.size() != _positions.size() / 3) {
-    return false;
-  }
-  if (_colors.size() != 1 && _colors.size() != _positions.size() / 3) {
-    return false;
-  }
-
-  const GLsizei positions_size = static_cast<GLsizei>(_positions.size_bytes());
-  const GLsizei colors_size =
-      static_cast<GLsizei>(_colors.size() == 1 ? 0 : _colors.size_bytes());
-  const GLsizei sizes_size =
-      static_cast<GLsizei>(_sizes.size() == 1 ? 0 : _sizes.size_bytes());
-  const GLsizei buffer_size = positions_size + colors_size + sizes_size;
-  const GLsizei positions_offset = 0;
-  const GLsizei colors_offset = positions_offset + positions_size;
-  const GLsizei sizes_offset = colors_offset + colors_size;
-
-  // Reallocate vertex buffer.
-  GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-  GL(BufferData(GL_ARRAY_BUFFER, buffer_size, nullptr, GL_STREAM_DRAW));
-
-  GL(BufferSubData(GL_ARRAY_BUFFER, positions_offset, positions_size,
-                   _positions.data()));
-  GL(BufferSubData(GL_ARRAY_BUFFER, colors_offset, colors_size,
-                   _colors.data()));
-  GL(BufferSubData(GL_ARRAY_BUFFER, sizes_offset, sizes_size, _sizes.data()));
-
-  // Size is managed in vertex shader side.
-  GL(Enable(GL_PROGRAM_POINT_SIZE));
-
-  const PointsShader::GenericAttrib attrib =
-      points_shader->Bind(_transform, camera()->view_proj(), 12,
-                          positions_offset, colors_size ? 4 : 0, colors_offset,
-                          sizes_size ? 4 : 0, sizes_offset, _screen_space);
-
-  GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-  // Apply remaining general attributes
-  if (_colors.size() <= 1) {
-    const Color color = _colors.empty() ? kWhite : _colors[0];
-    GL(VertexAttrib4f(attrib.color, color.r, color.g, color.b, color.a));
-  }
-  if (_sizes.size() <= 1) {
-    const float size = _sizes.empty() ? 1.f : _sizes[0];
-    GL(VertexAttrib1f(attrib.size, size));
-  }
-
-  // Draws the mesh.
-  GL(DrawArrays(GL_POINTS, 0, static_cast<GLsizei>(_positions.size() / 3)));
-
-  // Unbinds.
-  points_shader->Unbind();
-
-  return true;
-}
-
-bool RendererImpl::DrawBoxIm(const ozz::math::Box& _box,
-                             const ozz::math::Float4x4& _transform,
-                             const Color& _color) {
-  {  // Wireframe boxed
-    GlImmediatePC im(immediate_renderer(), GL_LINES, _transform);
-    GlImmediatePC::Vertex v = {{0, 0, 0},
-                               {_color.r, _color.g, _color.b, _color.a}};
-    // First face.
-    v.pos[0] = _box.min.x;
-    v.pos[1] = _box.min.y;
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.max.y;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[1] = _box.min.y;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    // Second face.
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.max.y;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[1] = _box.min.y;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    // Link faces.
-    im.PushVertex(v);
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.max.y;
-    im.PushVertex(v);
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    im.PushVertex(v);
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.min.y;
-    im.PushVertex(v);
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-  }
-  return true;
-}
-
-bool RendererImpl::DrawBoxIm(const ozz::math::Box& _box,
-                             const ozz::math::Float4x4& _transform,
-                             const Color _colors[2]) {
-  {  // Filled boxed
-    GlImmediatePC im(immediate_renderer(), GL_TRIANGLE_STRIP, _transform);
-    GlImmediatePC::Vertex v = {
-        {0, 0, 0}, {_colors[0].r, _colors[0].g, _colors[0].b, _colors[0].a}};
-    // First 3 cube faces
-    v.pos[0] = _box.max.x;
-    v.pos[1] = _box.min.y;
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    v.pos[1] = _box.max.y;
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    v.pos[1] = _box.min.y;
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    im.PushVertex(v);
-    // Link next 3 cube faces with degenerated triangles.
-    im.PushVertex(v);
-    v.pos[0] = _box.min.x;
-    v.pos[1] = _box.max.y;
-    im.PushVertex(v);
-    im.PushVertex(v);
-    // Last 3 cube faces.
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.min.y;
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[0] = _box.max.x;
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-    v.pos[1] = _box.max.y;
-    v.pos[2] = _box.max.z;
-    im.PushVertex(v);
-    v.pos[2] = _box.min.z;
-    im.PushVertex(v);
-  }
-
-  return DrawBoxIm(_box, _transform, _colors[1]);
-}
-
-bool RendererImpl::DrawBoxShaded(
-    const ozz::math::Box& _box,
-    ozz::span<const ozz::math::Float4x4> _transforms, const Color& _color) {
-  // Early out if no instance to render.
-  if (_transforms.size() == 0) {
-    return true;
-  }
-
-  const math::Float3 pos[8] = {
-      math::Float3(_box.min.x, _box.min.y, _box.min.z),
-      math::Float3(_box.max.x, _box.min.y, _box.min.z),
-      math::Float3(_box.max.x, _box.max.y, _box.min.z),
-      math::Float3(_box.min.x, _box.max.y, _box.min.z),
-      math::Float3(_box.min.x, _box.min.y, _box.max.z),
-      math::Float3(_box.max.x, _box.min.y, _box.max.z),
-      math::Float3(_box.max.x, _box.max.y, _box.max.z),
-      math::Float3(_box.min.x, _box.max.y, _box.max.z)};
-  const math::Float3 normals[6] = {
-      math::Float3(-1, 0, 0), math::Float3(1, 0, 0),  math::Float3(0, -1, 0),
-      math::Float3(0, 1, 0),  math::Float3(0, 0, -1), math::Float3(0, 0, 1)};
-  const VertexPNC vertices[36] = {
-      {pos[0], normals[4], _color}, {pos[3], normals[4], _color},
-      {pos[1], normals[4], _color}, {pos[3], normals[4], _color},
-      {pos[2], normals[4], _color}, {pos[1], normals[4], _color},
-      {pos[2], normals[3], _color}, {pos[3], normals[3], _color},
-      {pos[7], normals[3], _color}, {pos[7], normals[3], _color},
-      {pos[6], normals[3], _color}, {pos[2], normals[3], _color},
-      {pos[5], normals[5], _color}, {pos[6], normals[5], _color},
-      {pos[7], normals[5], _color}, {pos[5], normals[5], _color},
-      {pos[7], normals[5], _color}, {pos[4], normals[5], _color},
-      {pos[0], normals[2], _color}, {pos[1], normals[2], _color},
-      {pos[4], normals[2], _color}, {pos[4], normals[2], _color},
-      {pos[1], normals[2], _color}, {pos[5], normals[2], _color},
-      {pos[0], normals[0], _color}, {pos[4], normals[0], _color},
-      {pos[3], normals[0], _color}, {pos[4], normals[0], _color},
-      {pos[7], normals[0], _color}, {pos[3], normals[0], _color},
-      {pos[5], normals[1], _color}, {pos[1], normals[1], _color},
-      {pos[2], normals[1], _color}, {pos[5], normals[1], _color},
-      {pos[2], normals[1], _color}, {pos[6], normals[1], _color}};
-
-  const GLsizei stride = sizeof(VertexPNC);
-  const GLsizei positions_offset = 0;
-  const GLsizei normals_offset = positions_offset + sizeof(float) * 3;
-  const GLsizei colors_offset = normals_offset + sizeof(float) * 3;
-
-  if (GL_ARB_instanced_arrays_supported) {
-    // Buffer object will contain vertices and model matrices.
-    const size_t bo_size = sizeof(vertices) + _transforms.size_bytes();
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(BufferData(GL_ARRAY_BUFFER, bo_size, nullptr, GL_STREAM_DRAW));
-
-    // Pushes vertices
-    GL(BufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices));
-    // Pushes matrices
-    const size_t models_offset = sizeof(vertices);
-    GL(BufferSubData(GL_ARRAY_BUFFER, models_offset, _transforms.size_bytes(),
-                     _transforms.data()));
-
-    ambient_shader_instanced->Bind(models_offset, camera()->view_proj(), stride,
-                                   positions_offset, stride, normals_offset,
-                                   stride, colors_offset, true);
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-
-    GL(DrawArraysInstanced_(GL_TRIANGLES, 0, OZZ_ARRAY_SIZE(vertices),
-                            static_cast<GLsizei>(_transforms.size())));
-
-    // Unbinds.
-    ambient_shader_instanced->Unbind();
-  } else {
-    // Reallocate vertex buffer.
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(BufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STREAM_DRAW));
-
-    for (size_t i = 0; i < _transforms.size(); i++) {
-      const ozz::math::Float4x4& transform = _transforms[i];
-
-      ambient_shader->Bind(transform, camera()->view_proj(), stride,
-                           positions_offset, stride, normals_offset, stride,
-                           colors_offset, true);
-
-      // Draws the mesh.
-      GL(DrawArrays(GL_TRIANGLES, 0, OZZ_ARRAY_SIZE(vertices)));
-
-      // Unbinds.
-      ambient_shader->Unbind();
-    }
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-  }
-
-  return true;
-}
-
-// Renders a sphere at a specified location.
-bool RendererImpl::DrawSphereIm(float _radius,
-                                const ozz::math::Float4x4& _transform,
-                                const Color& _color) {
-  {  // Filled boxed
-    const ozz::math::Float4x4& transform =
-        Scale(_transform,
-              ozz::math::simd_float4::Load(_radius, _radius, _radius, 1.f));
-    GlImmediatePC im(immediate_renderer(), GL_TRIANGLES, transform);
-    GlImmediatePC::Vertex v = {{0, 0, 0},
-                               {_color.r, _color.g, _color.b, _color.a}};
-
-    for (int i = 0; i < icosphere::kNumIndices; ++i) {
-      const uint16_t vi = icosphere::kIndices[i];
-      v.pos[0] = icosphere::kVertices[vi * 3 + 0];
-      v.pos[1] = icosphere::kVertices[vi * 3 + 1];
-      v.pos[2] = icosphere::kVertices[vi * 3 + 2];
-      im.PushVertex(v);
-    }
-  }
-  return true;
-}
-
-// Renders shaded spheres at specified locations.
-bool RendererImpl::DrawSphereShaded(
-    float _radius, ozz::span<const ozz::math::Float4x4> _transforms,
-    const Color& _color) {
-  // Early out if no instance to render.
-  if (_transforms.size() == 0) {
-    return true;
-  }
-
-  ozz::math::SimdFloat4 radius =
-      ozz::math::simd_float4::Load(_radius, _radius, _radius, 1.f);
-
-  // Setup indices
-  GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, dynamic_index_bo_));
-  GL(BufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(icosphere::kIndices),
-                icosphere::kIndices, GL_STREAM_DRAW));
-
-  // Vertices
-  const GLsizei positions_offset = 0;
-  const GLsizei positions_stride = sizeof(float) * 3;
-  const GLsizei normals_offset =
-      positions_offset;  // Normals and positions are the same.
-  const GLsizei normals_stride = positions_stride;
-  const GLsizei colors_offset = sizeof(icosphere::kVertices);
-
-  if (GL_ARB_instanced_arrays_supported) {
-    const GLsizei colors_stride = 0;
-    const GLsizei colors_size = sizeof(float) * 4;
-    const GLsizei models_offset = sizeof(icosphere::kVertices) + colors_size;
-    const GLsizei bo_size =
-        models_offset + static_cast<GLsizei>(_transforms.size_bytes());
-
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(BufferData(GL_ARRAY_BUFFER, bo_size, nullptr, GL_STREAM_DRAW));
-    GL(BufferSubData(GL_ARRAY_BUFFER, positions_offset,
-                     sizeof(icosphere::kVertices), icosphere::kVertices));
-    GL(BufferSubData(GL_ARRAY_BUFFER, colors_offset, colors_size, &_color));
-
-    ozz::math::Float4x4* models = static_cast<ozz::math::Float4x4*>(
-        scratch_buffer_.Resize(_transforms.size_bytes()));
-    for (size_t i = 0; i < _transforms.size(); ++i) {
-      models[i] = Scale(_transforms[i], radius);
-    }
-    GL(BufferSubData(GL_ARRAY_BUFFER, models_offset, _transforms.size_bytes(),
-                     models));
-
-    ambient_shader_instanced->Bind(models_offset, camera()->view_proj(),
-                                   positions_stride, positions_offset,
-                                   normals_stride, normals_offset,
-                                   colors_stride, colors_offset, true);
-
-    static_assert(sizeof(icosphere::kIndices[0]) == 2,
-                  "Indices must be 2 bytes");
-    GL(DrawElementsInstanced_(GL_TRIANGLES, OZZ_ARRAY_SIZE(icosphere::kIndices),
-                              GL_UNSIGNED_SHORT, 0,
-                              static_cast<GLsizei>(_transforms.size())));
-
-    // Unbinds.
-    ambient_shader_instanced->Unbind();
-  } else {
-    // OpenGL doesn't support 0 stride (without glVertexAttribDivisor
-    // extension), so we must copy a color for each vertex.
-    const GLsizei colors_stride = sizeof(float) * 4;
-    const GLsizei colors_size = colors_stride * icosphere::kNumVertices;
-    const GLsizei bo_size = sizeof(icosphere::kVertices) + colors_size;
-
-    // Reallocate vertex buffer.
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(BufferData(GL_ARRAY_BUFFER, bo_size, nullptr, GL_STREAM_DRAW));
-    GL(BufferSubData(GL_ARRAY_BUFFER, positions_offset,
-                     sizeof(icosphere::kVertices), icosphere::kVertices));
-    Color* colors = static_cast<Color*>(scratch_buffer_.Resize(colors_size));
-    for (int i = 0; i < icosphere::kNumVertices; ++i) {
-      colors[i] = _color;
-    }
-    GL(BufferSubData(GL_ARRAY_BUFFER, colors_offset, colors_size, colors));
-
-    for (size_t i = 0; i < _transforms.size(); i++) {
-      const ozz::math::Float4x4& transform = Scale(_transforms[i], radius);
-
-      ambient_shader->Bind(transform, camera()->view_proj(), positions_stride,
-                           positions_offset, normals_stride, normals_offset,
-                           colors_stride, colors_offset, true);
-
-      static_assert(sizeof(icosphere::kIndices[0]) == 2,
-                    "Indices must be 2 bytes");
-      GL(DrawElements(GL_TRIANGLES, OZZ_ARRAY_SIZE(icosphere::kIndices),
-                      GL_UNSIGNED_SHORT, 0));
-
-      // Unbinds.
-      ambient_shader->Unbind();
-    }
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-    GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-  }
-
-  return true;
-}
-
-bool RendererImpl::DrawLines(ozz::span<const math::Float3> _vertices,
-                             const Color& _color,
-                             const ozz::math::Float4x4& _transform) {
-  if (_vertices.size() < 2) {
-    return true;
-  }
-
-  if (_color.a < 1.f) {
-    GL(Enable(GL_BLEND));
-    GL(BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-  }
-
-  {  // Inside blending scope
-
-    GlImmediatePC im(immediate_renderer(), GL_LINES, _transform);
-    GlImmediatePC::Vertex imv = {{}, {_color.r, _color.g, _color.b, _color.a}};
-    for (const auto& v : _vertices) {
-      imv.pos[0] = v.x;
-      imv.pos[1] = v.y;
-      imv.pos[2] = v.z;
-      im.PushVertex(imv);
-    }
-  }
-
-  GL(Disable(GL_BLEND));
-  return true;
-}
-
-bool RendererImpl::DrawLineStrip(ozz::span<const math::Float3> _vertices,
-                                 const Color& _color,
-                                 const ozz::math::Float4x4& _transform) {
-  if (_vertices.size() < 2) {
-    return true;
-  }
-
-  if (_color.a < 1.f) {
-    GL(Enable(GL_BLEND));
-    GL(BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-  }
-
-  {  // Inside blending scope
-    GlImmediatePC im(immediate_renderer(), GL_LINE_STRIP, _transform);
-    GlImmediatePC::Vertex imv = {{}, {_color.r, _color.g, _color.b, _color.a}};
-    for (const auto& v : _vertices) {
-      imv.pos[0] = v.x;
-      imv.pos[1] = v.y;
-      imv.pos[2] = v.z;
-      im.PushVertex(imv);
-    }
-  }
-
-  GL(Disable(GL_BLEND));
-  return true;
-}
-
-bool RendererImpl::DrawVectors(ozz::span<const float> _positions,
-                               size_t _positions_stride,
-                               ozz::span<const float> _directions,
-                               size_t _directions_stride, int _num_vectors,
-                               float _vector_length, const Color& _color,
-                               const ozz::math::Float4x4& _transform) {
-  // Invalid range length.
-  if (PointerStride(_positions.begin(), _positions_stride * _num_vectors) >
-          _positions.end() ||
-      PointerStride(_directions.begin(), _directions_stride * _num_vectors) >
-          _directions.end()) {
-    return false;
-  }
-
-  GlImmediatePC im(immediate_renderer(), GL_LINES, _transform);
-  GlImmediatePC::Vertex v = {{0, 0, 0},
-                             {_color.r, _color.g, _color.b, _color.a}};
-
-  for (int i = 0; i < _num_vectors; ++i) {
-    const float* position =
-        PointerStride(_positions.data(), _positions_stride * i);
-    v.pos[0] = position[0];
-    v.pos[1] = position[1];
-    v.pos[2] = position[2];
-    im.PushVertex(v);
-
-    const float* direction =
-        PointerStride(_directions.data(), _directions_stride * i);
-    v.pos[0] = position[0] + direction[0] * _vector_length;
-    v.pos[1] = position[1] + direction[1] * _vector_length;
-    v.pos[2] = position[2] + direction[2] * _vector_length;
-    im.PushVertex(v);
-  }
-
-  return true;
-}
-
-bool RendererImpl::DrawBinormals(
-    ozz::span<const float> _positions, size_t _positions_stride,
-    ozz::span<const float> _normals, size_t _normals_stride,
-    ozz::span<const float> _tangents, size_t _tangents_stride,
-    ozz::span<const float> _handenesses, size_t _handenesses_stride,
-    int _num_vectors, float _vector_length, const Color& _color,
-    const ozz::math::Float4x4& _transform) {
-  // Invalid range length.
-  if (PointerStride(_positions.begin(), _positions_stride * _num_vectors) >
-          _positions.end() ||
-      PointerStride(_normals.begin(), _normals_stride * _num_vectors) >
-          _normals.end() ||
-      PointerStride(_tangents.begin(), _tangents_stride * _num_vectors) >
-          _tangents.end() ||
-      PointerStride(_handenesses.begin(), _handenesses_stride * _num_vectors) >
-          _handenesses.end()) {
-    return false;
-  }
-
-  GlImmediatePC im(immediate_renderer(), GL_LINES, _transform);
-  GlImmediatePC::Vertex v = {{0, 0, 0},
-                             {_color.r, _color.g, _color.b, _color.a}};
-
-  for (int i = 0; i < _num_vectors; ++i) {
-    const float* position =
-        PointerStride(_positions.data(), _positions_stride * i);
-    v.pos[0] = position[0];
-    v.pos[1] = position[1];
-    v.pos[2] = position[2];
-    im.PushVertex(v);
-
-    // Compute binormal.
-    const float* p_normal = PointerStride(_normals.data(), _normals_stride * i);
-    const ozz::math::Float3 normal(p_normal[0], p_normal[1], p_normal[2]);
-    const float* p_tangent =
-        PointerStride(_tangents.data(), _tangents_stride * i);
-    const ozz::math::Float3 tangent(p_tangent[0], p_tangent[1], p_tangent[2]);
-    const float* p_handedness =
-        PointerStride(_handenesses.data(), _handenesses_stride * i);
-    // Handedness is used to flip binormal.
-    const ozz::math::Float3 binormal = Cross(normal, tangent) * p_handedness[0];
-
-    v.pos[0] = position[0] + binormal.x * _vector_length;
-    v.pos[1] = position[1] + binormal.y * _vector_length;
-    v.pos[2] = position[2] + binormal.z * _vector_length;
-    im.PushVertex(v);
-  }
-  return true;
-}
-
-namespace {
-const uint8_t kDefaultColorsArray[][4] = {
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255},
-    {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255}};
-
-const float kDefaultNormalsArray[][3] = {
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f},
-    {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, 1.f, 0.f}};
-
-const float kDefaultUVsArray[][2] = {
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f},
-    {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}, {0.f, 0.f}};
-}  // namespace
-
-bool RendererImpl::DrawMesh(const Mesh& _mesh,
-                            const ozz::math::Float4x4& _transform,
-                            const Options& _options) {
-  if (_options.wireframe) {
-#ifndef __EMSCRIPTEN__
-    GL(PolygonMode(GL_FRONT_AND_BACK, GL_LINE));
-#endif  // __EMSCRIPTEN__
-  }
-
-  const int vertex_count = _mesh.vertex_count();
-  const GLsizei positions_offset = 0;
-  const GLsizei positions_stride =
-      sizeof(float) * ozz::sample::Mesh::Part::kPositionsCpnts;
-  const GLsizei positions_size = vertex_count * positions_stride;
-  const GLsizei normals_offset = positions_offset + positions_size;
-  const GLsizei normals_stride =
-      sizeof(float) * ozz::sample::Mesh::Part::kNormalsCpnts;
-  const GLsizei normals_size = vertex_count * normals_stride;
-  // Colors will be filled with white if _options.colors is false.
-  const GLsizei colors_offset = normals_offset + normals_size;
-  const GLsizei colors_stride =
-      sizeof(uint8_t) * ozz::sample::Mesh::Part::kColorsCpnts;
-  const GLsizei colors_size = vertex_count * colors_stride;
-  // Uvs are skipped if _options.texture is false.
-  const GLsizei uvs_offset = colors_offset + colors_size;
-  const GLsizei uvs_stride =
-      _options.texture ? sizeof(float) * ozz::sample::Mesh::Part::kUVsCpnts : 0;
-  const GLsizei uvs_size = vertex_count * uvs_stride;
-
-  // Reallocate vertex buffer.
-  const GLsizei vbo_size =
-      positions_size + normals_size + colors_size + uvs_size;
-  GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-  GL(BufferData(GL_ARRAY_BUFFER, vbo_size, nullptr, GL_STREAM_DRAW));
-
-  // Iterate mesh parts and fills vbo.
-  size_t vertex_offset = 0;
-  for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-    const Mesh::Part& part = _mesh.parts[i];
-    const size_t part_vertex_count = part.vertex_count();
-
-    // Handles positions.
-    GL(BufferSubData(
-        GL_ARRAY_BUFFER, positions_offset + vertex_offset * positions_stride,
-        part_vertex_count * positions_stride, array_begin(part.positions)));
-
-    // Handles normals.
-    const size_t part_normal_count =
-        part.normals.size() / ozz::sample::Mesh::Part::kNormalsCpnts;
-    if (part_vertex_count == part_normal_count) {
-      // Optimal path used when the right number of normals is provided.
-      GL(BufferSubData(
-          GL_ARRAY_BUFFER, normals_offset + vertex_offset * normals_stride,
-          part_normal_count * normals_stride, array_begin(part.normals)));
-    } else {
-      // Un-optimal path used when the right number of normals is not
-      // provided.
-      static_assert(sizeof(kDefaultNormalsArray[0]) == normals_stride,
-                    "Stride mismatch");
-      for (size_t j = 0; j < part_vertex_count;
-           j += OZZ_ARRAY_SIZE(kDefaultNormalsArray)) {
-        const size_t this_loop_count = math::Min(
-            OZZ_ARRAY_SIZE(kDefaultNormalsArray), part_vertex_count - j);
-        GL(BufferSubData(GL_ARRAY_BUFFER,
-                         normals_offset + (vertex_offset + j) * normals_stride,
-                         normals_stride * this_loop_count,
-                         kDefaultNormalsArray));
+  int line_count = 0;
+
+  const int chars_per_line = static_cast<int>(_rect.width) / font_.glyph_width;
+  {
+    const char* last_div = nullptr;
+    LineSpec spec = {_text, _text};
+    while (*spec.end) {
+      if (IsDivisible(*spec.end)) {  // Found a divisible character.
+        last_div = spec.end;
       }
-    }
 
-    // Handles colors.
-    const size_t part_color_count =
-        part.colors.size() / ozz::sample::Mesh::Part::kColorsCpnts;
-    if (_options.colors && part_vertex_count == part_color_count) {
-      // Optimal path used when the right number of colors is provided.
-      GL(BufferSubData(
-          GL_ARRAY_BUFFER, colors_offset + vertex_offset * colors_stride,
-          part_color_count * colors_stride, array_begin(part.colors)));
-    } else {
-      // Un-optimal path used when the right number of colors is not provided.
-      static_assert(sizeof(kDefaultColorsArray[0]) == colors_stride,
-                    "Stride mismatch");
-      for (size_t j = 0; j < part_vertex_count;
-           j += OZZ_ARRAY_SIZE(kDefaultColorsArray)) {
-        const size_t this_loop_count = math::Min(
-            OZZ_ARRAY_SIZE(kDefaultColorsArray), part_vertex_count - j);
-        GL(BufferSubData(GL_ARRAY_BUFFER,
-                         colors_offset + (vertex_offset + j) * colors_stride,
-                         colors_stride * this_loop_count, kDefaultColorsArray));
-      }
-    }
+      // Is this the last character of the line.
+      if (*spec.end == '\n' || spec.end + 1 > spec.begin + chars_per_line) {
+        if (*spec.end != '\n' && last_div != nullptr) {
+          // Breaks the line after the last divisible character.
+          spec.end = last_div;
+          last_div = nullptr;
+        }
 
-    // Handles uvs.
-    if (_options.texture) {
-      const size_t part_uvs_count =
-          part.uvs.size() / ozz::sample::Mesh::Part::kUVsCpnts;
-      if (part_vertex_count == part_uvs_count) {
-        // Optimal path used when the right number of uvs is provided.
-        GL(BufferSubData(GL_ARRAY_BUFFER,
-                         uvs_offset + vertex_offset * uvs_stride,
-                         part_uvs_count * uvs_stride, array_begin(part.uvs)));
+        // Trims ' ' left if it is the end of the new line.
+        while ((spec.end - 1) >= spec.begin && IsDivisible(*(spec.end - 1))) {
+          --spec.end;
+        }
+
+        // Pushes the new line specs.
+        line_specs[line_count++] = spec;
+        if (line_count == max_lines) {
+          break;
+        }
+
+        // Sets specs for the new line.
+        spec.begin = spec.end;
+
+        // Trims ' ' right if it is the beginning of a new line.
+        while (IsDivisible(*spec.begin)) {
+          ++spec.begin;
+        }
+        // Trims '\n' right if this line was stopped because of a cr.
+        if (*spec.begin == '\n') {
+          ++spec.begin;
+        }
+
+        spec.end = spec.begin;
       } else {
-        // Un-optimal path used when the right number of uvs is not provided.
-        assert(sizeof(kDefaultUVsArray[0]) == uvs_stride);
-        for (size_t j = 0; j < part_vertex_count;
-             j += OZZ_ARRAY_SIZE(kDefaultUVsArray)) {
-          const size_t this_loop_count = math::Min(
-              OZZ_ARRAY_SIZE(kDefaultUVsArray), part_vertex_count - j);
-          GL(BufferSubData(GL_ARRAY_BUFFER,
-                           uvs_offset + (vertex_offset + j) * uvs_stride,
-                           uvs_stride * this_loop_count, kDefaultUVsArray));
+        ++spec.end;
+      }
+    }
+
+    if (line_count < max_lines) {
+      // Trims ' ' left as it is the end of the new line.
+      while ((spec.end - 1) >= spec.begin && IsDivisible(*(spec.end - 1))) {
+        --spec.end;
+      }
+      // Pushes the remaining text.
+      if (spec.begin != spec.end) {
+        line_specs[line_count++] = spec;
+      }
+    }
+  }
+
+  if (line_count == 0) {
+    return _rect.height;  // No offset from the bottom.
+  }
+
+  // Default is kNorth*.
+  float ly = _rect.bottom + _rect.height - font_.glyph_height;
+  switch (_layout) {
+    case kWest:
+    case kMiddle:
+    case kEst: {
+      ly = _rect.bottom - font_.glyph_height +
+           (_rect.height - 1 +  // -1 rounds on the pixel below.
+            line_count * font_.glyph_height + (line_count - 1) * interlign) /
+               2.f;
+      ly = floorf(ly);
+      break;
+    }
+    case kSouthWest:
+    case kSouth:
+    case kSouthEst: {
+      ly = _rect.bottom + (line_count - 1) * (font_.glyph_height + interlign);
+      break;
+    }
+    default: {
+      break;
+    }
+  }
+
+  GL(BindTexture(GL_TEXTURE_2D, glyph_texture_));
+
+  for (int l = 0; l < line_count; ++l) {
+    const int line_char_count =
+        static_cast<int>(line_specs[l].end - line_specs[l].begin);
+    float lx = _rect.left;  // Default value is kWest*.
+    switch (_layout) {
+      case kNorth:
+      case kMiddle:
+      case kSouth: {
+        lx = _rect.left +
+             ((_rect.width - (line_char_count * font_.glyph_width)) / 2.f);
+        lx = floorf(lx);
+        break;
+      }
+      case kNorthEst:
+      case kEst:
+      case kSouthEst: {
+        lx = _rect.right() - (line_char_count * font_.glyph_width);
+        break;
+      }
+      default: {
+        break;
+      }
+    }
+
+    // Loops through all characters of the current line, and renders them using
+    // precomputed texture and vertex coordinates.
+    {
+      GlImmediatePTC im(renderer_->immediate_renderer(), GL_TRIANGLES,
+                        ozz::math::Float4x4::identity());
+      GlImmediatePTC::Vertex v = {{0.f, 0.f, 0.f},
+                                  {0.f, 0.f},
+                                  {_color.r, _color.g, _color.b, _color.a}};
+
+      float offset = 0.f;
+      for (int i = 0; i < line_char_count; i++, offset += font_.glyph_width) {
+        const int char_index = line_specs[l].begin[i];
+        const int num_glyphes = static_cast<int>(OZZ_ARRAY_SIZE(glyphes_));
+        if (char_index >= 0 && char_index < num_glyphes) {
+          const Glyph& glyph = glyphes_[char_index];
+          const int indices[] = {0, 1, 2, 2, 1, 3};
+          for (size_t j = 0; j < OZZ_ARRAY_SIZE(indices); j++) {
+            const int index = indices[j];
+            v.uv[0] = glyph.uv[index][0];
+            v.uv[1] = glyph.uv[index][1];
+            v.pos[0] = lx + glyph.pos[index][0] + offset;
+            v.pos[1] = ly + glyph.pos[index][1];
+            im.PushVertex(v);
+          }
         }
       }
     }
 
-    // Computes next loop offset.
-    vertex_offset += part_vertex_count;
+    // Computes next line height.
+    ly -= font_.glyph_height + interlign;
   }
+  GL(BindTexture(GL_TEXTURE_2D, 0));
 
-  if (_options.triangles) {
-    // Binds shader with this array buffer, depending on rendering options.
-    Shader* shader = nullptr;
-    if (_options.texture) {
-      ambient_textured_shader->Bind(
-          _transform, camera()->view_proj(), positions_stride, positions_offset,
-          normals_stride, normals_offset, colors_stride, colors_offset, false,
-          uvs_stride, uvs_offset);
-      shader = ambient_textured_shader.get();
-
-      // Binds default texture
-      GL(BindTexture(GL_TEXTURE_2D, checkered_texture_));
-    } else {
-      ambient_shader->Bind(_transform, camera()->view_proj(), positions_stride,
-                           positions_offset, normals_stride, normals_offset,
-                           colors_stride, colors_offset, false);
-      shader = ambient_shader.get();
-    }
-
-    // Maps the index dynamic buffer and update it.
-    GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, dynamic_index_bo_));
-    const Mesh::TriangleIndices& indices = _mesh.triangle_indices;
-    GL(BufferData(GL_ELEMENT_ARRAY_BUFFER,
-                  indices.size() * sizeof(Mesh::TriangleIndices::value_type),
-                  array_begin(indices), GL_STREAM_DRAW));
-
-    // Draws the mesh.
-    static_assert(sizeof(Mesh::TriangleIndices::value_type) == 2,
-                  "Expects 2 bytes indices.");
-    GL(DrawElements(GL_TRIANGLES, static_cast<GLsizei>(indices.size()),
-                    GL_UNSIGNED_SHORT, 0));
-
-    // Unbinds.
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-    GL(BindTexture(GL_TEXTURE_2D, 0));
-    GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-    shader->Unbind();
-  }
-
-  if (_options.wireframe) {
-#ifndef __EMSCRIPTEN__
-    GL(PolygonMode(GL_FRONT_AND_BACK, GL_FILL));
-#endif  // __EMSCRIPTEN__
-  }
-
-  // Renders debug vertices.
-  if (_options.vertices) {
-    for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-      const Mesh::Part& part = _mesh.parts[i];
-      ozz::sample::Color color = ozz::sample::kWhite;
-      const float size = 2.f;
-      DrawPoints({part.positions.data(), part.positions.size()}, {&size, 1},
-                 {&color, 1}, _transform, true);
-    }
-  }
-
-  // Renders debug normals.
-  if (_options.normals) {
-    for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-      const Mesh::Part& part = _mesh.parts[i];
-      DrawVectors(make_span(part.positions),
-                  ozz::sample::Mesh::Part::kPositionsCpnts * sizeof(float),
-                  make_span(part.normals),
-                  ozz::sample::Mesh::Part::kNormalsCpnts * sizeof(float),
-                  part.vertex_count(), .03f, ozz::sample::kGreen, _transform);
-    }
-  }
-
-  // Renders debug tangents.
-  if (_options.tangents) {
-    for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-      const Mesh::Part& part = _mesh.parts[i];
-      if (part.normals.size() != 0) {
-        DrawVectors(make_span(part.positions),
-                    ozz::sample::Mesh::Part::kPositionsCpnts * sizeof(float),
-                    make_span(part.tangents),
-                    ozz::sample::Mesh::Part::kTangentsCpnts * sizeof(float),
-                    part.vertex_count(), .03f, ozz::sample::kRed, _transform);
-      }
-    }
-  }
-
-  // Renders debug binormals.
-  if (_options.binormals) {
-    for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-      const Mesh::Part& part = _mesh.parts[i];
-      if (part.normals.size() != 0 && part.tangents.size() != 0) {
-        DrawBinormals(
-            make_span(part.positions),
-            ozz::sample::Mesh::Part::kPositionsCpnts * sizeof(float),
-            make_span(part.normals),
-            ozz::sample::Mesh::Part::kNormalsCpnts * sizeof(float),
-            make_span(part.tangents),
-            ozz::sample::Mesh::Part::kTangentsCpnts * sizeof(float),
-            ozz::span<const float>(&part.tangents[3], part.tangents.size()),
-            ozz::sample::Mesh::Part::kTangentsCpnts * sizeof(float),
-            part.vertex_count(), .03f, ozz::sample::kBlue, _transform);
-      }
-    }
-  }
-
-  return true;
-}
-
-bool RendererImpl::DrawSkinnedMesh(
-    const Mesh& _mesh, const span<math::Float4x4> _skinning_matrices,
-    const ozz::math::Float4x4& _transform, const Options& _options) {
-  // Forward to DrawMesh function is skinning is disabled.
-  if (_options.skip_skinning || !_mesh.skinned()) {
-    return DrawMesh(_mesh, _transform, _options);
-  }
-
-  if (_options.wireframe) {
-#ifndef __EMSCRIPTEN__
-    GL(PolygonMode(GL_FRONT_AND_BACK, GL_LINE));
-#endif  // __EMSCRIPTEN__
-  }
-
-  const int vertex_count = _mesh.vertex_count();
-
-  // Positions and normals are interleaved to improve caching while executing
-  // skinning job.
-
-  const GLsizei positions_offset = 0;
-  const GLsizei positions_stride = sizeof(float) * 3;
-  const GLsizei normals_offset = vertex_count * positions_stride;
-  const GLsizei normals_stride = sizeof(float) * 3;
-  const GLsizei tangents_offset =
-      normals_offset + vertex_count * normals_stride;
-  const GLsizei tangents_stride = sizeof(float) * 3;
-  const GLsizei skinned_data_size =
-      tangents_offset + vertex_count * tangents_stride;
-
-  // Colors and uvs are contiguous. They aren't transformed, so they can be
-  // directly copied from source mesh which is non-interleaved as-well.
-  // Colors will be filled with white if _options.colors is false.
-  // UVs will be skipped if _options.textured is false.
-  const GLsizei colors_offset = skinned_data_size;
-  const GLsizei colors_stride = sizeof(uint8_t) * 4;
-  const GLsizei colors_size = vertex_count * colors_stride;
-  const GLsizei uvs_offset = colors_offset + colors_size;
-  const GLsizei uvs_stride = _options.texture ? sizeof(float) * 2 : 0;
-  const GLsizei uvs_size = vertex_count * uvs_stride;
-  const GLsizei fixed_data_size = colors_size + uvs_size;
-
-  // Reallocate vertex buffer.
-  const GLsizei vbo_size = skinned_data_size + fixed_data_size;
-  void* vbo_map = scratch_buffer_.Resize(vbo_size);
-
-  // Iterate mesh parts and fills vbo.
-  // Runs a skinning job per mesh part. Triangle indices are shared
-  // across parts.
-  size_t processed_vertex_count = 0;
-  for (size_t i = 0; i < _mesh.parts.size(); ++i) {
-    const ozz::sample::Mesh::Part& part = _mesh.parts[i];
-
-    // Skip this iteration if no vertex.
-    const size_t part_vertex_count = part.positions.size() / 3;
-    if (part_vertex_count == 0) {
-      continue;
-    }
-
-    // Fills the job.
-    ozz::geometry::SkinningJob skinning_job;
-    skinning_job.vertex_count = static_cast<int>(part_vertex_count);
-    const int part_influences_count = part.influences_count();
-
-    // Clamps joints influence count according to the option.
-    skinning_job.influences_count = part_influences_count;
-
-    // Setup skinning matrices, that came from the animation stage before
-    // being multiplied by inverse model-space bind-pose.
-    skinning_job.joint_matrices = _skinning_matrices;
-
-    // Setup joint's indices.
-    skinning_job.joint_indices = make_span(part.joint_indices);
-    skinning_job.joint_indices_stride =
-        sizeof(uint16_t) * part_influences_count;
-
-    // Setup joint's weights.
-    if (part_influences_count > 1) {
-      skinning_job.joint_weights = make_span(part.joint_weights);
-      skinning_job.joint_weights_stride =
-          sizeof(float) * (part_influences_count - 1);
-    }
-
-    // Setup input positions, coming from the loaded mesh.
-    skinning_job.in_positions = make_span(part.positions);
-    skinning_job.in_positions_stride =
-        sizeof(float) * ozz::sample::Mesh::Part::kPositionsCpnts;
-
-    // Setup output positions, coming from the rendering output mesh buffers.
-    // We need to offset the buffer every loop.
-    float* out_positions_begin = reinterpret_cast<float*>(ozz::PointerStride(
-        vbo_map, positions_offset + processed_vertex_count * positions_stride));
-    float* out_positions_end = ozz::PointerStride(
-        out_positions_begin, part_vertex_count * positions_stride);
-    skinning_job.out_positions = {out_positions_begin, out_positions_end};
-    skinning_job.out_positions_stride = positions_stride;
-
-    // Setup normals if input are provided.
-    float* out_normal_begin = reinterpret_cast<float*>(ozz::PointerStride(
-        vbo_map, normals_offset + processed_vertex_count * normals_stride));
-    float* out_normal_end = ozz::PointerStride(
-        out_normal_begin, part_vertex_count * normals_stride);
-
-    if (part.normals.size() / ozz::sample::Mesh::Part::kNormalsCpnts ==
-        part_vertex_count) {
-      // Setup input normals, coming from the loaded mesh.
-      skinning_job.in_normals = make_span(part.normals);
-      skinning_job.in_normals_stride =
-          sizeof(float) * ozz::sample::Mesh::Part::kNormalsCpnts;
-
-      // Setup output normals, coming from the rendering output mesh buffers.
-      // We need to offset the buffer every loop.
-      skinning_job.out_normals = {out_normal_begin, out_normal_end};
-      skinning_job.out_normals_stride = normals_stride;
-    } else {
-      // Fills output with default normals.
-      for (float* normal = out_normal_begin; normal < out_normal_end;
-           normal = ozz::PointerStride(normal, normals_stride)) {
-        normal[0] = 0.f;
-        normal[1] = 1.f;
-        normal[2] = 0.f;
-      }
-    }
-
-    // Setup tangents if input are provided.
-    float* out_tangent_begin = reinterpret_cast<float*>(ozz::PointerStride(
-        vbo_map, tangents_offset + processed_vertex_count * tangents_stride));
-    float* out_tangent_end = ozz::PointerStride(
-        out_tangent_begin, part_vertex_count * tangents_stride);
-
-    if (part.tangents.size() / ozz::sample::Mesh::Part::kTangentsCpnts ==
-        part_vertex_count) {
-      // Setup input tangents, coming from the loaded mesh.
-      skinning_job.in_tangents = make_span(part.tangents);
-      skinning_job.in_tangents_stride =
-          sizeof(float) * ozz::sample::Mesh::Part::kTangentsCpnts;
-
-      // Setup output tangents, coming from the rendering output mesh buffers.
-      // We need to offset the buffer every loop.
-      skinning_job.out_tangents = {out_tangent_begin, out_tangent_end};
-      skinning_job.out_tangents_stride = tangents_stride;
-    } else {
-      // Fills output with default tangents.
-      for (float* tangent = out_tangent_begin; tangent < out_tangent_end;
-           tangent = ozz::PointerStride(tangent, tangents_stride)) {
-        tangent[0] = 1.f;
-        tangent[1] = 0.f;
-        tangent[2] = 0.f;
-      }
-    }
-
-    // Execute the job, which should succeed unless a parameter is invalid.
-    if (!skinning_job.Run()) {
-      return false;
-    }
-
-    // Renders debug normals.
-    if (_options.normals && skinning_job.out_normals.size() > 0) {
-      DrawVectors(skinning_job.out_positions, skinning_job.out_positions_stride,
-                  skinning_job.out_normals, skinning_job.out_normals_stride,
-                  skinning_job.vertex_count, .03f, ozz::sample::kGreen,
-                  _transform);
-    }
-
-    // Renders debug tangents.
-    if (_options.tangents && skinning_job.out_tangents.size() > 0) {
-      DrawVectors(skinning_job.out_positions, skinning_job.out_positions_stride,
-                  skinning_job.out_tangents, skinning_job.out_tangents_stride,
-                  skinning_job.vertex_count, .03f, ozz::sample::kRed,
-                  _transform);
-    }
-
-    // Renders debug binormals.
-    if (_options.binormals && skinning_job.out_normals.size() > 0 &&
-        skinning_job.out_tangents.size() > 0) {
-      DrawBinormals(skinning_job.out_positions,
-                    skinning_job.out_positions_stride, skinning_job.out_normals,
-                    skinning_job.out_normals_stride, skinning_job.out_tangents,
-                    skinning_job.out_tangents_stride,
-                    ozz::span<const float>(skinning_job.in_tangents.begin() + 3,
-                                           skinning_job.in_tangents.end() + 3),
-                    skinning_job.in_tangents_stride, skinning_job.vertex_count,
-                    .03f, ozz::sample::kBlue, _transform);
-    }
-
-    // Handles colors which aren't affected by skinning.
-    if (_options.colors &&
-        part_vertex_count ==
-            part.colors.size() / ozz::sample::Mesh::Part::kColorsCpnts) {
-      // Optimal path used when the right number of colors is provided.
-      memcpy(
-          ozz::PointerStride(
-              vbo_map, colors_offset + processed_vertex_count * colors_stride),
-          array_begin(part.colors), part_vertex_count * colors_stride);
-    } else {
-      // Un-optimal path used when the right number of colors is not provided.
-      static_assert(sizeof(kDefaultColorsArray[0]) == colors_stride,
-                    "Stride mismatch");
-
-      for (size_t j = 0; j < part_vertex_count;
-           j += OZZ_ARRAY_SIZE(kDefaultColorsArray)) {
-        const size_t this_loop_count = math::Min(
-            OZZ_ARRAY_SIZE(kDefaultColorsArray), part_vertex_count - j);
-        memcpy(ozz::PointerStride(
-                   vbo_map, colors_offset +
-                                (processed_vertex_count + j) * colors_stride),
-               kDefaultColorsArray, colors_stride * this_loop_count);
-      }
-    }
-
-    // Copies uvs which aren't affected by skinning.
-    if (_options.texture) {
-      if (part_vertex_count ==
-          part.uvs.size() / ozz::sample::Mesh::Part::kUVsCpnts) {
-        // Optimal path used when the right number of uvs is provided.
-        memcpy(ozz::PointerStride(
-                   vbo_map, uvs_offset + processed_vertex_count * uvs_stride),
-               array_begin(part.uvs), part_vertex_count * uvs_stride);
-      } else {
-        // Un-optimal path used when the right number of uvs is not provided.
-        assert(sizeof(kDefaultUVsArray[0]) == uvs_stride);
-        for (size_t j = 0; j < part_vertex_count;
-             j += OZZ_ARRAY_SIZE(kDefaultUVsArray)) {
-          const size_t this_loop_count = math::Min(
-              OZZ_ARRAY_SIZE(kDefaultUVsArray), part_vertex_count - j);
-          memcpy(ozz::PointerStride(
-                     vbo_map,
-                     uvs_offset + (processed_vertex_count + j) * uvs_stride),
-                 kDefaultUVsArray, uvs_stride * this_loop_count);
-        }
-      }
-    }
-
-    // Some more vertices were processed.
-    processed_vertex_count += part_vertex_count;
-  }
-
-  if (_options.triangles) {
-    // Updates dynamic vertex buffer with skinned data.
-    GL(BindBuffer(GL_ARRAY_BUFFER, dynamic_array_bo_));
-    GL(BufferData(GL_ARRAY_BUFFER, vbo_size, nullptr, GL_STREAM_DRAW));
-    GL(BufferSubData(GL_ARRAY_BUFFER, 0, vbo_size, vbo_map));
-
-    // Binds shader with this array buffer, depending on rendering options.
-    Shader* shader = nullptr;
-    if (_options.texture) {
-      ambient_textured_shader->Bind(
-          _transform, camera()->view_proj(), positions_stride, positions_offset,
-          normals_stride, normals_offset, colors_stride, colors_offset, false,
-          uvs_stride, uvs_offset);
-      shader = ambient_textured_shader.get();
-
-      // Binds default texture
-      GL(BindTexture(GL_TEXTURE_2D, checkered_texture_));
-    } else {
-      ambient_shader->Bind(_transform, camera()->view_proj(), positions_stride,
-                           positions_offset, normals_stride, normals_offset,
-                           colors_stride, colors_offset, false);
-      shader = ambient_shader.get();
-    }
-
-    // Maps the index dynamic buffer and update it.
-    GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, dynamic_index_bo_));
-    const Mesh::TriangleIndices& indices = _mesh.triangle_indices;
-    GL(BufferData(GL_ELEMENT_ARRAY_BUFFER,
-                  indices.size() * sizeof(Mesh::TriangleIndices::value_type),
-                  array_begin(indices), GL_STREAM_DRAW));
-
-    // Draws the mesh.
-    static_assert(sizeof(Mesh::TriangleIndices::value_type) == 2,
-                  "Expects 2 bytes indices.");
-    GL(DrawElements(GL_TRIANGLES, static_cast<GLsizei>(indices.size()),
-                    GL_UNSIGNED_SHORT, 0));
-
-    // Unbinds.
-    GL(BindBuffer(GL_ARRAY_BUFFER, 0));
-    GL(BindTexture(GL_TEXTURE_2D, 0));
-    GL(BindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
-    shader->Unbind();
-  }
-
-  if (_options.wireframe) {
-#ifndef __EMSCRIPTEN__
-    GL(PolygonMode(GL_FRONT_AND_BACK, GL_FILL));
-#endif  // __EMSCRIPTEN__
-  }
-
-  // Renders debug vertices.
-  if (_options.vertices) {
-    ozz::sample::Color color = ozz::sample::kWhite;
-    const span<const float> vertices{
-        reinterpret_cast<const float*>(
-            ozz::PointerStride(vbo_map, positions_offset)),
-        static_cast<size_t>(vertex_count * 3)};
-    const float size = 2.f;
-    DrawPoints(vertices, {&size, 1}, {&color, 1}, _transform, true);
-  }
-
-  return true;
-}
-
-// Helper macro used to initialize extension function pointer.
-#define OZZ_INIT_GL_EXT_N(_fct, _fct_name, _fct_type, _success)               \
-  do {                                                                        \
-    _fct = reinterpret_cast<_fct_type>(glfwGetProcAddress(_fct_name));        \
-    if (_fct == nullptr) {                                                    \
-      log::Err() << "Unable to install " _fct_name " function." << std::endl; \
-      _success &= false;                                                      \
-    }                                                                         \
-                                                                              \
-  } while (void(0), 0)
-
-#define OZZ_INIT_GL_EXT(_fct, _fct_type, _success) \
-  OZZ_INIT_GL_EXT_N(_fct, #_fct, _fct_type, _success)
-
-bool RendererImpl::InitOpenGLExtensions() {
-  bool optional_success = true;
-  bool success = true;  // aka mandatory extensions
-#ifdef OZZ_GL_VERSION_1_5_EXT
-  OZZ_INIT_GL_EXT(glBindBuffer, PFNGLBINDBUFFERPROC, success);
-  OZZ_INIT_GL_EXT(glDeleteBuffers, PFNGLDELETEBUFFERSPROC, success);
-  OZZ_INIT_GL_EXT(glGenBuffers, PFNGLGENBUFFERSPROC, success);
-  OZZ_INIT_GL_EXT(glIsBuffer, PFNGLISBUFFERPROC, success);
-  OZZ_INIT_GL_EXT(glBufferData, PFNGLBUFFERDATAPROC, success);
-  OZZ_INIT_GL_EXT(glBufferSubData, PFNGLBUFFERSUBDATAPROC, success);
-  OZZ_INIT_GL_EXT(glMapBuffer, PFNGLMAPBUFFERPROC, optional_success);
-  OZZ_INIT_GL_EXT(glUnmapBuffer, PFNGLUNMAPBUFFERPROC, optional_success);
-  OZZ_INIT_GL_EXT(glGetBufferParameteriv, PFNGLGETBUFFERPARAMETERIVPROC,
-                  success);
-#endif  // OZZ_GL_VERSION_1_5_EXT
-
-#ifdef OZZ_GL_VERSION_2_0_EXT
-  OZZ_INIT_GL_EXT(glAttachShader, PFNGLATTACHSHADERPROC, success);
-  OZZ_INIT_GL_EXT(glBindAttribLocation, PFNGLBINDATTRIBLOCATIONPROC, success);
-  OZZ_INIT_GL_EXT(glCompileShader, PFNGLCOMPILESHADERPROC, success);
-  OZZ_INIT_GL_EXT(glCreateProgram, PFNGLCREATEPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glCreateShader, PFNGLCREATESHADERPROC, success);
-  OZZ_INIT_GL_EXT(glDeleteProgram, PFNGLDELETEPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glDeleteShader, PFNGLDELETESHADERPROC, success);
-  OZZ_INIT_GL_EXT(glDetachShader, PFNGLDETACHSHADERPROC, success);
-  OZZ_INIT_GL_EXT(glDisableVertexAttribArray, PFNGLDISABLEVERTEXATTRIBARRAYPROC,
-                  success);
-  OZZ_INIT_GL_EXT(glEnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC,
-                  success);
-  OZZ_INIT_GL_EXT(glGetActiveAttrib, PFNGLGETACTIVEATTRIBPROC, success);
-  OZZ_INIT_GL_EXT(glGetActiveUniform, PFNGLGETACTIVEUNIFORMPROC, success);
-  OZZ_INIT_GL_EXT(glGetAttachedShaders, PFNGLGETATTACHEDSHADERSPROC, success);
-  OZZ_INIT_GL_EXT(glGetAttribLocation, PFNGLGETATTRIBLOCATIONPROC, success);
-  OZZ_INIT_GL_EXT(glGetProgramiv, PFNGLGETPROGRAMIVPROC, success);
-  OZZ_INIT_GL_EXT(glGetProgramInfoLog, PFNGLGETPROGRAMINFOLOGPROC, success);
-  OZZ_INIT_GL_EXT(glGetShaderiv, PFNGLGETSHADERIVPROC, success);
-  OZZ_INIT_GL_EXT(glGetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC, success);
-  OZZ_INIT_GL_EXT(glGetShaderSource, PFNGLGETSHADERSOURCEPROC, success);
-  OZZ_INIT_GL_EXT(glGetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC, success);
-  OZZ_INIT_GL_EXT(glGetUniformfv, PFNGLGETUNIFORMFVPROC, success);
-  OZZ_INIT_GL_EXT(glGetUniformiv, PFNGLGETUNIFORMIVPROC, success);
-  OZZ_INIT_GL_EXT(glGetVertexAttribfv, PFNGLGETVERTEXATTRIBFVPROC, success);
-  OZZ_INIT_GL_EXT(glGetVertexAttribiv, PFNGLGETVERTEXATTRIBIVPROC, success);
-  OZZ_INIT_GL_EXT(glGetVertexAttribPointerv, PFNGLGETVERTEXATTRIBPOINTERVPROC,
-                  success);
-  OZZ_INIT_GL_EXT(glIsProgram, PFNGLISPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glIsShader, PFNGLISSHADERPROC, success);
-  OZZ_INIT_GL_EXT(glLinkProgram, PFNGLLINKPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glShaderSource, PFNGLSHADERSOURCEPROC, success);
-  OZZ_INIT_GL_EXT(glUseProgram, PFNGLUSEPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glUniform1f, PFNGLUNIFORM1FPROC, success);
-  OZZ_INIT_GL_EXT(glUniform2f, PFNGLUNIFORM2FPROC, success);
-  OZZ_INIT_GL_EXT(glUniform3f, PFNGLUNIFORM3FPROC, success);
-  OZZ_INIT_GL_EXT(glUniform4f, PFNGLUNIFORM4FPROC, success);
-  OZZ_INIT_GL_EXT(glUniform1i, PFNGLUNIFORM1IPROC, success);
-  OZZ_INIT_GL_EXT(glUniform2i, PFNGLUNIFORM2IPROC, success);
-  OZZ_INIT_GL_EXT(glUniform3i, PFNGLUNIFORM3IPROC, success);
-  OZZ_INIT_GL_EXT(glUniform4i, PFNGLUNIFORM4IPROC, success);
-  OZZ_INIT_GL_EXT(glUniform1fv, PFNGLUNIFORM1FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniform2fv, PFNGLUNIFORM2FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniform3fv, PFNGLUNIFORM3FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniform4fv, PFNGLUNIFORM4FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniformMatrix2fv, PFNGLUNIFORMMATRIX2FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniformMatrix3fv, PFNGLUNIFORMMATRIX3FVPROC, success);
-  OZZ_INIT_GL_EXT(glUniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC, success);
-  OZZ_INIT_GL_EXT(glValidateProgram, PFNGLVALIDATEPROGRAMPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib1f, PFNGLVERTEXATTRIB1FPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib1fv, PFNGLVERTEXATTRIB1FVPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib2f, PFNGLVERTEXATTRIB2FPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib2fv, PFNGLVERTEXATTRIB2FVPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib3f, PFNGLVERTEXATTRIB3FPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib3fv, PFNGLVERTEXATTRIB3FVPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib4f, PFNGLVERTEXATTRIB4FPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttrib4fv, PFNGLVERTEXATTRIB4FVPROC, success);
-  OZZ_INIT_GL_EXT(glVertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC, success);
-#endif  // OZZ_GL_VERSION_2_0_EXT
-
-#ifdef OZZ_GL_VERSION_3_0_EXT
-  OZZ_INIT_GL_EXT(glBindVertexArray, PFNGLBINDVERTEXARRAYPROC, success);
-  OZZ_INIT_GL_EXT(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC, success);
-  OZZ_INIT_GL_EXT(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC, success);
-  OZZ_INIT_GL_EXT(glIsVertexArray, PFNGLISVERTEXARRAYPROC, success);
-#endif  // OZZ_GL_VERSION_3_0_EXT
-
-  if (!success) {
-    log::Err() << "Failed to initialize all mandatory GL extensions."
-               << std::endl;
-    return false;
-  }
-  if (!optional_success) {
-    log::Log() << "Some optional GL extensions aren't available." << std::endl;
-  }
-
-#ifndef __EMSCRIPTEN__
-  GL_ARB_instanced_arrays_supported =
-      glfwExtensionSupported("GL_ARB_instanced_arrays") != 0;
-#endif  // __EMSCRIPTEN__
-
-  if (GL_ARB_instanced_arrays_supported) {
-    log::Log() << "Optional GL_ARB_instanced_arrays extensions found."
-               << std::endl;
-    success = true;
-    OZZ_INIT_GL_EXT_N(glVertexAttribDivisor_, "glVertexAttribDivisorARB",
-                      PFNGLVERTEXATTRIBDIVISORARBPROC, success);
-    OZZ_INIT_GL_EXT_N(glDrawArraysInstanced_, "glDrawArraysInstancedARB",
-                      PFNGLDRAWARRAYSINSTANCEDARBPROC, success);
-    OZZ_INIT_GL_EXT_N(glDrawElementsInstanced_, "glDrawElementsInstancedARB",
-                      PFNGLDRAWELEMENTSINSTANCEDARBPROC, success);
-    if (!success) {
-      log::Err()
-          << "Failed to setup GL_ARB_instanced_arrays, feature is disabled."
-          << std::endl;
-      GL_ARB_instanced_arrays_supported = false;
-    }
-  } else {
-    log::Log() << "Optional GL_ARB_instanced_arrays extensions not found."
-               << std::endl;
-  }
-  return true;
-}
-
-RendererImpl::ScratchBuffer::ScratchBuffer() : buffer_(nullptr), size_(0) {}
-
-RendererImpl::ScratchBuffer::~ScratchBuffer() {
-  memory::default_allocator()->Deallocate(buffer_);
-}
-
-void* RendererImpl::ScratchBuffer::Resize(size_t _size) {
-  if (_size > size_) {
-    size_ = _size;
-    memory::default_allocator()->Deallocate(buffer_);
-    buffer_ = memory::default_allocator()->Allocate(_size, 16);
-  }
-  return buffer_;
+  // Returns the bottom of the last line.
+  return ly + font_.glyph_height + interlign - _rect.bottom;
 }
 }  // namespace internal
 }  // namespace sample
 }  // namespace ozz
-
-// Helper macro used to declare extension function pointer.
-#define OZZ_DECL_GL_EXT(_fct, _fct_type) _fct_type _fct = nullptr
-
-#ifdef OZZ_GL_VERSION_1_5_EXT
-OZZ_DECL_GL_EXT(glBindBuffer, PFNGLBINDBUFFERPROC);
-OZZ_DECL_GL_EXT(glDeleteBuffers, PFNGLDELETEBUFFERSPROC);
-OZZ_DECL_GL_EXT(glGenBuffers, PFNGLGENBUFFERSPROC);
-OZZ_DECL_GL_EXT(glIsBuffer, PFNGLISBUFFERPROC);
-OZZ_DECL_GL_EXT(glBufferData, PFNGLBUFFERDATAPROC);
-OZZ_DECL_GL_EXT(glBufferSubData, PFNGLBUFFERSUBDATAPROC);
-OZZ_DECL_GL_EXT(glGetBufferSubData, PFNGLGETBUFFERSUBDATAPROC);
-OZZ_DECL_GL_EXT(glMapBuffer, PFNGLMAPBUFFERPROC);
-OZZ_DECL_GL_EXT(glUnmapBuffer, PFNGLUNMAPBUFFERPROC);
-OZZ_DECL_GL_EXT(glGetBufferParameteriv, PFNGLGETBUFFERPARAMETERIVPROC);
-OZZ_DECL_GL_EXT(glGetBufferPointerv, PFNGLGETBUFFERPOINTERVPROC);
-#endif  // OZZ_GL_VERSION_1_5_EXT
-
-#ifdef OZZ_GL_VERSION_2_0_EXT
-OZZ_DECL_GL_EXT(glAttachShader, PFNGLATTACHSHADERPROC);
-OZZ_DECL_GL_EXT(glBindAttribLocation, PFNGLBINDATTRIBLOCATIONPROC);
-OZZ_DECL_GL_EXT(glCompileShader, PFNGLCOMPILESHADERPROC);
-OZZ_DECL_GL_EXT(glCreateProgram, PFNGLCREATEPROGRAMPROC);
-OZZ_DECL_GL_EXT(glCreateShader, PFNGLCREATESHADERPROC);
-OZZ_DECL_GL_EXT(glDeleteProgram, PFNGLDELETEPROGRAMPROC);
-OZZ_DECL_GL_EXT(glDeleteShader, PFNGLDELETESHADERPROC);
-OZZ_DECL_GL_EXT(glDetachShader, PFNGLDETACHSHADERPROC);
-OZZ_DECL_GL_EXT(glDisableVertexAttribArray, PFNGLDISABLEVERTEXATTRIBARRAYPROC);
-OZZ_DECL_GL_EXT(glEnableVertexAttribArray, PFNGLENABLEVERTEXATTRIBARRAYPROC);
-OZZ_DECL_GL_EXT(glGetActiveAttrib, PFNGLGETACTIVEATTRIBPROC);
-OZZ_DECL_GL_EXT(glGetActiveUniform, PFNGLGETACTIVEUNIFORMPROC);
-OZZ_DECL_GL_EXT(glGetAttachedShaders, PFNGLGETATTACHEDSHADERSPROC);
-OZZ_DECL_GL_EXT(glGetAttribLocation, PFNGLGETATTRIBLOCATIONPROC);
-OZZ_DECL_GL_EXT(glGetProgramiv, PFNGLGETPROGRAMIVPROC);
-OZZ_DECL_GL_EXT(glGetProgramInfoLog, PFNGLGETPROGRAMINFOLOGPROC);
-OZZ_DECL_GL_EXT(glGetShaderiv, PFNGLGETSHADERIVPROC);
-OZZ_DECL_GL_EXT(glGetShaderInfoLog, PFNGLGETSHADERINFOLOGPROC);
-OZZ_DECL_GL_EXT(glGetShaderSource, PFNGLGETSHADERSOURCEPROC);
-OZZ_DECL_GL_EXT(glGetUniformLocation, PFNGLGETUNIFORMLOCATIONPROC);
-OZZ_DECL_GL_EXT(glGetUniformfv, PFNGLGETUNIFORMFVPROC);
-OZZ_DECL_GL_EXT(glGetUniformiv, PFNGLGETUNIFORMIVPROC);
-OZZ_DECL_GL_EXT(glGetVertexAttribdv, PFNGLGETVERTEXATTRIBDVPROC);
-OZZ_DECL_GL_EXT(glGetVertexAttribfv, PFNGLGETVERTEXATTRIBFVPROC);
-OZZ_DECL_GL_EXT(glGetVertexAttribiv, PFNGLGETVERTEXATTRIBIVPROC);
-OZZ_DECL_GL_EXT(glGetVertexAttribPointerv, PFNGLGETVERTEXATTRIBPOINTERVPROC);
-OZZ_DECL_GL_EXT(glIsProgram, PFNGLISPROGRAMPROC);
-OZZ_DECL_GL_EXT(glIsShader, PFNGLISSHADERPROC);
-OZZ_DECL_GL_EXT(glLinkProgram, PFNGLLINKPROGRAMPROC);
-OZZ_DECL_GL_EXT(glShaderSource, PFNGLSHADERSOURCEPROC);
-OZZ_DECL_GL_EXT(glUseProgram, PFNGLUSEPROGRAMPROC);
-OZZ_DECL_GL_EXT(glUniform1f, PFNGLUNIFORM1FPROC);
-OZZ_DECL_GL_EXT(glUniform2f, PFNGLUNIFORM2FPROC);
-OZZ_DECL_GL_EXT(glUniform3f, PFNGLUNIFORM3FPROC);
-OZZ_DECL_GL_EXT(glUniform4f, PFNGLUNIFORM4FPROC);
-OZZ_DECL_GL_EXT(glUniform1i, PFNGLUNIFORM1IPROC);
-OZZ_DECL_GL_EXT(glUniform2i, PFNGLUNIFORM2IPROC);
-OZZ_DECL_GL_EXT(glUniform3i, PFNGLUNIFORM3IPROC);
-OZZ_DECL_GL_EXT(glUniform4i, PFNGLUNIFORM4IPROC);
-OZZ_DECL_GL_EXT(glUniform1fv, PFNGLUNIFORM1FVPROC);
-OZZ_DECL_GL_EXT(glUniform2fv, PFNGLUNIFORM2FVPROC);
-OZZ_DECL_GL_EXT(glUniform3fv, PFNGLUNIFORM3FVPROC);
-OZZ_DECL_GL_EXT(glUniform4fv, PFNGLUNIFORM4FVPROC);
-OZZ_DECL_GL_EXT(glUniformMatrix2fv, PFNGLUNIFORMMATRIX2FVPROC);
-OZZ_DECL_GL_EXT(glUniformMatrix3fv, PFNGLUNIFORMMATRIX3FVPROC);
-OZZ_DECL_GL_EXT(glUniformMatrix4fv, PFNGLUNIFORMMATRIX4FVPROC);
-OZZ_DECL_GL_EXT(glValidateProgram, PFNGLVALIDATEPROGRAMPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib1f, PFNGLVERTEXATTRIB1FPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib1fv, PFNGLVERTEXATTRIB1FVPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib2f, PFNGLVERTEXATTRIB2FPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib2fv, PFNGLVERTEXATTRIB2FVPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib3f, PFNGLVERTEXATTRIB3FPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib3fv, PFNGLVERTEXATTRIB3FVPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib4f, PFNGLVERTEXATTRIB4FPROC);
-OZZ_DECL_GL_EXT(glVertexAttrib4fv, PFNGLVERTEXATTRIB4FVPROC);
-OZZ_DECL_GL_EXT(glVertexAttribPointer, PFNGLVERTEXATTRIBPOINTERPROC);
-#endif  // OZZ_GL_VERSION_2_0_EXT
-
-#ifdef OZZ_GL_VERSION_3_0_EXT
-OZZ_DECL_GL_EXT(glBindVertexArray, PFNGLBINDVERTEXARRAYPROC);
-OZZ_DECL_GL_EXT(glDeleteVertexArrays, PFNGLDELETEVERTEXARRAYSPROC);
-OZZ_DECL_GL_EXT(glGenVertexArrays, PFNGLGENVERTEXARRAYSPROC);
-OZZ_DECL_GL_EXT(glIsVertexArray, PFNGLISVERTEXARRAYPROC);
-#endif  // OZZ_GL_VERSION_3_0_EXT
-
-bool GL_ARB_instanced_arrays_supported = false;
-OZZ_DECL_GL_EXT(glVertexAttribDivisor_, PFNGLVERTEXATTRIBDIVISORARBPROC);
-OZZ_DECL_GL_EXT(glDrawArraysInstanced_, PFNGLDRAWARRAYSINSTANCEDARBPROC);
-OZZ_DECL_GL_EXT(glDrawElementsInstanced_, PFNGLDRAWELEMENTSINSTANCEDARBPROC);

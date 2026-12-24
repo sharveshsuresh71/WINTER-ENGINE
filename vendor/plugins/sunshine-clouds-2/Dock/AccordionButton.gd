@@ -1,37 +1,49 @@
-@tool
-extends Button
-class_name AccordionButton
+#[compute]
+#version 450
 
-#var downcaret : CompressedTexture2D = preload("res://addons/SunshineClouds2/Dock/Icons/caret-down-solid.svg")
-#var upcaret : CompressedTexture2D = preload("res://addons/SunshineClouds2/Dock/Icons/caret-down-solid.svg")
+layout(local_size_x = 32, local_size_y = 32, local_size_z = 1) in;
 
-var curvisible : bool = false
+layout(rgba16f, binding = 0) uniform image2D mask_image;
 
-func _enter_tree() -> void:
-	icon = ResourceLoader.load("res://addons/SunshineClouds2/Dock/Icons/caret-down-solid.svg")
-	expand_icon = true
-	icon_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	if (!pressed.is_connected(ButtonPressed.bind())):
-		pressed.connect(ButtonPressed.bind())
+layout(push_constant, std430) uniform Params {
+	vec2 brush_position;
+	float brush_radius;
+	float brush_sharpness;
 
-func ButtonPressed():
-	curvisible = !curvisible
-	_handleVisibility()
+	float brush_strength;
+    float editingtype;
+	float mask_resolution;
+    float reserved;
 
-func Open():
-	curvisible = true
-	_handleVisibility()
+    vec4 brush_value;
+} params;
 
-func Close():
-	curvisible = false
-	_handleVisibility()
+void main() {
+    ivec2 uv = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(params.mask_resolution);
 
-func _handleVisibility():
-	if (!curvisible):
-		icon = ResourceLoader.load("res://addons/SunshineClouds2/Dock/Icons/caret-down-solid.svg")
-	else:
-		icon = ResourceLoader.load("res://addons/SunshineClouds2/Dock/Icons/caret-up-solid.svg")
-	
-	for child in get_parent().get_children():
-		if (child != self and child is Control):
-			child.visible = curvisible
+    if (uv.x >= size.x || uv.y >= size.y) {
+		return;
+	}
+
+    vec4 current = imageLoad(mask_image, uv);
+    float delta = 1.0 - smoothstep(params.brush_sharpness, 1.0, clamp(distance(params.brush_position, uv) / params.brush_radius, 0.0, 1.0));
+    switch (int(params.editingtype)) {
+        case 0: //draw weight (alpha channel)
+            if (params.brush_strength > 0.0){
+                current.a = min(current.a + (delta * params.brush_strength), 1.0);
+            }
+            else{
+                current.a = max(current.a - (delta * abs(params.brush_strength)), 0.0);
+            }
+            break;
+        case 1: //draw color rgb
+            current.rgb = mix(current.rgb, params.brush_value.rgb, delta * params.brush_strength);
+            break;
+        case 2: //set value all
+            current = params.brush_value;
+            break;
+    }
+    
+    imageStore(mask_image, uv, current);
+}

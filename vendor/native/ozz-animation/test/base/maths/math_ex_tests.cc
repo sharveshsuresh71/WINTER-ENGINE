@@ -25,74 +25,48 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/base/maths/math_constant.h"
-#include "ozz/base/maths/math_ex.h"
+#include "ozz/base/maths/simd_math_archive.h"
 
 #include "gtest/gtest.h"
 
-#include "ozz/base/gtest_helper.h"
+#include "ozz/base/maths/gtest_math_helper.h"
 
-TEST(Trigonometry, ozz_math_ex) {
-  EXPECT_FLOAT_EQ(ozz::math::kPi, 3.1415926535897932384626433832795f);
-  EXPECT_FLOAT_EQ(ozz::math::kPi * ozz::math::kRadianToDegree, 180.f);
-  EXPECT_FLOAT_EQ(180.f * ozz::math::kDegreeToRadian, ozz::math::kPi);
-}
+#include "ozz/base/io/archive.h"
+#include "ozz/base/maths/simd_math.h"
 
-TEST(FloatArithmetic, ozz_math_ex) {
-  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 0.f), 0.f);
-  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 1.f), 1.f);
-  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, .3f), .3f);
-  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 12.f), 12.f);
-  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, -12.f), -12.f);
-}
+TEST(SimdMathArchive, ozz_simd_math) {
+  for (int e = 0; e < 2; ++e) {
+    ozz::Endianness endianess = e == 0 ? ozz::kBigEndian : ozz::kLittleEndian;
 
-TEST(FloatComparison, ozz_math_ex) {
-  const float a = {.5f};
-  const float b = {4.f};
-  const float c = {2.f};
+    ozz::io::MemoryStream stream;
+    ASSERT_TRUE(stream.opened());
 
-  const float min = ozz::math::Min(a, b);
-  EXPECT_FLOAT_EQ(min, a);
+    // Write soa math types.
+    ozz::io::OArchive o(&stream, endianess);
+    const ozz::math::SimdFloat4 of4 =
+        ozz::math::simd_float4::Load(46.f, 58.f, 14.f, 5.f);
+    o << of4;
+    const ozz::math::SimdInt4 oi4 = ozz::math::simd_int4::Load(46, 58, 14, 5);
+    o << oi4;
+    const ozz::math::Float4x4 of44 = {
+        {ozz::math::simd_float4::Load(46.f, 58.f, 14.f, 5.f),
+         ozz::math::simd_float4::Load(26.f, 35.f, 1.f, 27.f),
+         ozz::math::simd_float4::Load(99.f, 11.f, 4.f, 46.f),
+         ozz::math::simd_float4::Load(58.f, 26.f, 14.f, 99.f)}};
+    o << of44;
 
-  const float max = ozz::math::Max(a, b);
-  EXPECT_FLOAT_EQ(max, b);
-
-  const float clamp = ozz::math::Clamp(a, c, b);
-  EXPECT_FLOAT_EQ(clamp, c);
-
-  const float clamp0 = ozz::math::Clamp(a, b, c);
-  EXPECT_FLOAT_EQ(clamp0, c);
-
-  const float clamp1 = ozz::math::Clamp(c, a, b);
-  EXPECT_FLOAT_EQ(clamp1, c);
-}
-
-TEST(Select, ozz_math_ex) {
-  int a = -27, b = 46;
-  int *pa = &a, *pb = &b;
-  int *cpa = &a, *cpb = &b;
-
-  {  // Integer select
-    EXPECT_EQ(ozz::math::Select(true, a, b), a);
-    EXPECT_EQ(ozz::math::Select(true, b, a), b);
-    EXPECT_EQ(ozz::math::Select(false, a, b), b);
-  }
-
-  {  // Float select
-    EXPECT_FLOAT_EQ(ozz::math::Select(true, 46.f, 27.f), 46.f);
-    EXPECT_FLOAT_EQ(ozz::math::Select(false, 99.f, 46.f), 46.f);
-  }
-
-  {  // Pointer select
-    EXPECT_EQ(ozz::math::Select(true, pa, pb), pa);
-    EXPECT_EQ(ozz::math::Select(true, pb, pa), pb);
-    EXPECT_EQ(ozz::math::Select(false, pa, pb), pb);
-  }
-
-  {  // Const pointer select
-    EXPECT_EQ(ozz::math::Select(true, cpa, cpb), cpa);
-    EXPECT_EQ(ozz::math::Select(true, cpb, cpa), cpb);
-    EXPECT_EQ(ozz::math::Select(false, cpa, cpb), cpb);
-    EXPECT_EQ(ozz::math::Select(false, pa, cpb), cpb);
+    // Reads soa math types.
+    stream.Seek(0, ozz::io::Stream::kSet);
+    ozz::io::IArchive i(&stream);
+    ozz::math::SimdFloat4 if4;
+    i >> if4;
+    EXPECT_SIMDFLOAT_EQ(if4, 46.f, 58.f, 14.f, 5.f);
+    ozz::math::SimdInt4 ii4;
+    i >> ii4;
+    EXPECT_SIMDINT_EQ(ii4, 46, 58, 14, 5);
+    ozz::math::Float4x4 if44;
+    i >> if44;
+    EXPECT_FLOAT4x4_EQ(if44, 46.f, 58.f, 14.f, 5.f, 26.f, 35.f, 1.f, 27.f, 99.f,
+                       11.f, 4.f, 46.f, 58.f, 26.f, 14.f, 99.f);
   }
 }

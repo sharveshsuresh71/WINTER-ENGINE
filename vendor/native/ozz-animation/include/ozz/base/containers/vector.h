@@ -25,50 +25,25 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_CONTAINERS_VECTOR_H_
-#define OZZ_OZZ_BASE_CONTAINERS_VECTOR_H_
+#ifndef OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_
+#define OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_
 
-#include <vector>
-
-#include "ozz/base/containers/std_allocator.h"
+#include "ozz/base/containers/string.h"
+#include "ozz/base/io/archive_traits.h"
+#include "ozz/base/platform.h"
 
 namespace ozz {
-// Redirects std::vector to ozz::vector in order to replace std default
-// allocator by ozz::StdAllocator.
-template <class _Ty, class _Allocator = ozz::StdAllocator<_Ty>>
-using vector = std::vector<_Ty, _Allocator>;
+namespace io {
 
-// Extends std::vector with two functions that gives access to the begin and the
-// end of its array of elements.
+OZZ_IO_TYPE_NOT_VERSIONABLE(ozz::string)
 
-// Returns the mutable begin of the array of elements, or nullptr if
-// vector's empty.
-template <class _Ty, class _Allocator>
-inline _Ty* array_begin(std::vector<_Ty, _Allocator>& _vector) {
-  return _vector.data();
-}
-
-// Returns the non-mutable begin of the array of elements, or nullptr if
-// vector's empty.
-template <class _Ty, class _Allocator>
-inline const _Ty* array_begin(const std::vector<_Ty, _Allocator>& _vector) {
-  return _vector.data();
-}
-
-// Returns the mutable end of the array of elements, or nullptr if
-// vector's empty. Array end is one element past the last element of the
-// array, it cannot be dereferenced.
-template <class _Ty, class _Allocator>
-inline _Ty* array_end(std::vector<_Ty, _Allocator>& _vector) {
-  return _vector.data() + _vector.size();
-}
-
-// Returns the non-mutable end of the array of elements, or nullptr if
-// vector's empty. Array end is one element past the last element of the
-// array, it cannot be dereferenced.
-template <class _Ty, class _Allocator>
-inline const _Ty* array_end(const std::vector<_Ty, _Allocator>& _vector) {
-  return _vector.data() + _vector.size();
-}
+template <>
+struct OZZ_BASE_DLL Extern<ozz::string> {
+  static void Save(OArchive& _archive, const ozz::string* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, ozz::string* _values, size_t _count,
+                   uint32_t _version);
+};
+}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_CONTAINERS_VECTOR_H_
+#endif  // OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_

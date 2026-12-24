@@ -25,70 +25,145 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
-#define OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
+#include "ozz/animation/offline/fbx/fbx_skeleton.h"
 
-#include "ozz/animation/offline/tools/import2ozz.h"
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/base/log.h"
 
-#include "ozz/animation/offline/fbx/fbx.h"
+namespace ozz {
+namespace animation {
+namespace offline {
+namespace fbx {
 
-// fbx2ozz is a command line tool that converts an animation imported from a
-// fbx document to ozz runtime format.
-//
-// fbx2ozz extracts animated joints from a fbx document. Only the animated
-// joints whose names match those of the ozz runtime skeleton given as argument
-// are selected. Keyframes are then optimized, based on command line settings,
-// and serialized as a runtime animation to an ozz binary archive.
-//
-// Use fbx2ozz integrated help command (fbx2ozz --help) for more details
-// about available arguments.
+namespace {
 
-class Fbx2OzzImporter : public ozz::animation::offline::OzzImporter {
- public:
-  Fbx2OzzImporter();
-  ~Fbx2OzzImporter();
+enum RecurseReturn { kError, kSkeletonFound, kNoSkeleton };
 
- private:
-  virtual bool Load(const char* _filename);
+bool IsTypeSelected(const OzzImporter::NodeType& _types,
+                    FbxNodeAttribute::EType _node_type) {
+  // Early out to accept any node type
+  if (_types.any) {
+    return true;
+  }
 
-  // Skeleton management
-  virtual bool Import(ozz::animation::offline::RawSkeleton* _skeleton,
-                      const NodeType& _types);
+  switch (_node_type) {
+    // Skeleton
+    case FbxNodeAttribute::eSkeleton:
+      return _types.skeleton;
 
-  // Animation management
-  virtual AnimationNames GetAnimationNames();
+    // Marker
+    case FbxNodeAttribute::eMarker:
+      return _types.marker;
 
-  virtual bool Import(const char* _animation_name,
-                      const ozz::animation::Skeleton& _skeleton,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawAnimation* _animation);
+    // Geometry
+    case FbxNodeAttribute::eMesh:
+    case FbxNodeAttribute::eNurbs:
+    case FbxNodeAttribute::ePatch:
+    case FbxNodeAttribute::eNurbsCurve:
+    case FbxNodeAttribute::eTrimNurbsSurface:
+    case FbxNodeAttribute::eBoundary:
+    case FbxNodeAttribute::eNurbsSurface:
+    case FbxNodeAttribute::eShape:
+    case FbxNodeAttribute::eSubDiv:
+    case FbxNodeAttribute::eLine:
+      return _types.geometry;
 
-  // Track management
-  virtual NodeProperties GetNodeProperties(const char* _node_name);
+    // Camera
+    case FbxNodeAttribute::eCameraStereo:
+    case FbxNodeAttribute::eCamera:
+      return _types.camera;
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloatTrack* _track);
+    // Light
+    case FbxNodeAttribute::eLight:
+      return _types.light;
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat2Track* _track);
+    // Null
+    case FbxNodeAttribute::eNull:
+      return _types.null;
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat3Track* _track);
+    // Others
+    case FbxNodeAttribute::eUnknown:
+    case FbxNodeAttribute::eCameraSwitcher:
+    case FbxNodeAttribute::eOpticalReference:
+    case FbxNodeAttribute::eOpticalMarker:
+    case FbxNodeAttribute::eCachedEffect:
+    case FbxNodeAttribute::eLODGroup:
+    default:
+      return false;
+  }
+}
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat4Track* _track);
+RecurseReturn RecurseNode(FbxNode* _node, FbxSystemConverter* _converter,
+                          const OzzImporter::NodeType& _types,
+                          RawSkeleton* _skeleton, RawSkeleton::Joint* _parent,
+                          FbxAMatrix _parent_global_inv) {
+  bool skeleton_found = false;
+  RawSkeleton::Joint* this_joint = nullptr;
 
-  // Fbx internal helpers
-  ozz::animation::offline::fbx::FbxManagerInstance fbx_manager_;
-  ozz::animation::offline::fbx::FbxAnimationIOSettings settings_;
-  ozz::animation::offline::fbx::FbxSceneLoader* scene_loader_;
-};
-#endif  // OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
+  // Process this node as a new joint if it has a joint compatible attribute.
+  FbxNodeAttribute* node_attribute = _node->GetNodeAttribute();
+  if (node_attribute &&
+      IsTypeSelected(_types, node_attribute->GetAttributeType())) {
+    skeleton_found = true;
+
+    RawSkeleton::Joint::Children* sibling = nullptr;
+    if (_parent) {
+      sibling = &_parent->children;
+    } else {
+      sibling = &_skeleton->roots;
+    }
+
+    // Adds a new child.
+    sibling->resize(sibling->size() + 1);
+    this_joint = &sibling->back();  // Will not be resized inside recursion.
+    this_joint->name = _node->GetName();
+
+    // Extract rest pose.
+    const FbxAMatrix node_global = _node->EvaluateGlobalTransform();
+    const FbxAMatrix node_local = _parent_global_inv * node_global;
+
+    if (!_converter->ConvertTransform(node_local, &this_joint->transform)) {
+      ozz::log::Err() << "Failed to extract skeleton transform for joint \""
+                      << this_joint->name << "\"." << std::endl;
+      return kError;
+    }
+
+    // This node is the new parent for further recursions.
+    _parent_global_inv = node_global.Inverse();
+    _parent = this_joint;
+  }
+
+  // Iterate node's children, even if this one wasn't processed.
+  for (int i = 0; i < _node->GetChildCount(); i++) {
+    FbxNode* child = _node->GetChild(i);
+    const RecurseReturn ret = RecurseNode(child, _converter, _types, _skeleton,
+                                          _parent, _parent_global_inv);
+    if (ret == kError) {
+      return ret;
+    }
+    skeleton_found |= (ret == kSkeletonFound);
+  }
+
+  return skeleton_found ? kSkeletonFound : kNoSkeleton;
+}
+}  // namespace
+
+bool ExtractSkeleton(FbxSceneLoader& _loader,
+                     const OzzImporter::NodeType& _types,
+                     RawSkeleton* _skeleton) {
+  RecurseReturn ret =
+      RecurseNode(_loader.scene()->GetRootNode(), _loader.converter(), _types,
+                  _skeleton, nullptr, FbxAMatrix());
+  if (ret == kNoSkeleton) {
+    ozz::log::Err() << "No skeleton found in Fbx scene." << std::endl;
+    return false;
+  } else if (ret == kError) {
+    ozz::log::Err() << "Failed to extract skeleton." << std::endl;
+    return false;
+  }
+  return true;
+}
+}  // namespace fbx
+}  // namespace offline
+}  // namespace animation
+}  // namespace ozz

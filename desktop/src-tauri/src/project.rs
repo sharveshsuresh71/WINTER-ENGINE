@@ -44,6 +44,34 @@ impl Default for Transform {
     }
 }
 
+/// Rigid body or collider. Shape sizes are in metres and are multiplied by the entity's scale.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BodyDef {
+    /// "static", "dynamic" or "kinematic".
+    pub motion: String,
+    /// "box", "sphere" or "capsule".
+    pub shape: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_extents: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub half_height: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass: Option<f64>,
+}
+
+/// Player character controlled by keyboard input in Play mode.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CharacterDef {
+    pub radius: f64,
+    pub half_height: f64,
+    pub move_speed: f64,
+    pub jump_speed: f64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entity {
@@ -56,6 +84,56 @@ pub struct Entity {
     /// Asset references are project-relative paths, never absolute or raw handles.
     #[serde(default)]
     pub mesh: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<BodyDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<CharacterDef>,
+}
+
+/// Checks the physics components of one entity. Called from validate_scene.
+pub fn validate_physics(e: &Entity) -> Result<(), ProjectError> {
+    let bad = |m: String| Err(ProjectError::Invalid(format!("entity {}: {m}", e.id)));
+    if e.body.is_some() && e.character.is_some() {
+        return bad("an entity cannot have both a body and a character".into());
+    }
+    if (e.body.is_some() || e.character.is_some()) && e.parent.is_some() {
+        return bad("physics entities must be at the root of the hierarchy".into());
+    }
+    let pos = |v: f64| v.is_finite() && v > 0.0;
+    if let Some(b) = &e.body {
+        if !matches!(b.motion.as_str(), "static" | "dynamic" | "kinematic") {
+            return bad(format!("unknown motion {}", b.motion));
+        }
+        match b.shape.as_str() {
+            "box" => match b.half_extents {
+                Some(h) if h.iter().all(|v| pos(*v)) => {}
+                _ => return bad("box needs positive halfExtents".into()),
+            },
+            "sphere" => match b.radius {
+                Some(r) if pos(r) => {}
+                _ => return bad("sphere needs a positive radius".into()),
+            },
+            "capsule" => match (b.radius, b.half_height) {
+                (Some(r), Some(h)) if pos(r) && h.is_finite() && h >= 0.0 => {}
+                _ => return bad("capsule needs a positive radius and halfHeight >= 0".into()),
+            },
+            other => return bad(format!("unknown shape {other}")),
+        }
+        if let Some(m) = b.mass {
+            if !pos(m) {
+                return bad("mass must be positive".into());
+            }
+        }
+    }
+    if let Some(c) = &e.character {
+        if !(pos(c.radius) && c.half_height.is_finite() && c.half_height >= 0.0) {
+            return bad("character needs radius > 0 and halfHeight >= 0".into());
+        }
+        if !(pos(c.move_speed) && pos(c.jump_speed)) {
+            return bad("character moveSpeed and jumpSpeed must be positive".into());
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -166,6 +244,7 @@ pub fn validate_scene(scene: &Scene) -> Result<(), ProjectError> {
         if e.id >= scene.next_id {
             return Err(ProjectError::Invalid(format!("entity id {} is not below next_id {}", e.id, scene.next_id)));
         }
+        validate_physics(e)?;
         if e.name.trim().is_empty() || e.name.len() > 128 {
             return Err(ProjectError::Invalid(format!("entity {} has an invalid name", e.id)));
         }
@@ -227,6 +306,17 @@ pub fn create_project(root: &Path, name: &str) -> Result<ProjectManifest, Projec
     if root.join(PROJECT_FILE).exists() {
         return Err(ProjectError::Invalid("a project already exists in this folder".into()));
     }
+    if let Ok(meta) = fs::symlink_metadata(root) {
+        if meta.file_type().is_symlink() {
+            return Err(ProjectError::UnsafePath("project folder is a symbolic link".into()));
+        }
+        if meta.is_dir() && fs::read_dir(root).map_err(io)?.next().is_some() {
+            return Err(ProjectError::Invalid("the folder is not empty; choose an empty or new folder".into()));
+        }
+        if !meta.is_dir() {
+            return Err(ProjectError::Invalid("the path exists and is not a folder".into()));
+        }
+    }
     fs::create_dir_all(root.join("scenes")).map_err(io)?;
     fs::create_dir_all(root.join("assets")).map_err(io)?;
     let manifest = ProjectManifest {
@@ -285,7 +375,7 @@ mod tests {
     }
 
     fn ent(id: u64, parent: Option<u64>) -> Entity {
-        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None }
+        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None }
     }
 
     fn scene(entities: Vec<Entity>) -> Scene {
@@ -307,6 +397,61 @@ mod tests {
         let restored = load_scene(&root, &m.default_scene).unwrap();
         assert_eq!(restored, s);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    fn body(motion: &str, shape: &str) -> BodyDef {
+        BodyDef { motion: motion.into(), shape: shape.into(), half_extents: Some([1.0, 0.5, 1.0]), radius: None, half_height: None, mass: None }
+    }
+
+    #[test]
+    fn physics_components_round_trip() {
+        let mut crate_e = ent(1, None);
+        crate_e.body = Some(body("dynamic", "box"));
+        let mut hero = ent(2, None);
+        hero.character = Some(CharacterDef { radius: 0.4, half_height: 0.9, move_speed: 4.0, jump_speed: 6.0 });
+        let sc = scene(vec![crate_e, hero]);
+        let text = serialize_scene(&sc).unwrap();
+        assert_eq!(parse_scene(&text).unwrap(), sc);
+        // Scenes without physics components still have no physics keys on disk.
+        let plain = serialize_scene(&scene(vec![ent(3, None)])).unwrap();
+        assert!(!plain.contains("body") && !plain.contains("character"));
+    }
+
+    #[test]
+    fn rejects_bad_physics_components() {
+        let mut bad_motion = ent(1, None);
+        bad_motion.body = Some(BodyDef { motion: "floaty".into(), ..body("static", "box") });
+        assert!(validate_scene(&scene(vec![bad_motion])).is_err());
+
+        let mut zero_box = ent(1, None);
+        zero_box.body = Some(BodyDef { half_extents: Some([1.0, 0.0, 1.0]), ..body("static", "box") });
+        assert!(validate_scene(&scene(vec![zero_box])).is_err());
+
+        let mut neg_sphere = ent(1, None);
+        neg_sphere.body = Some(BodyDef { shape: "sphere".into(), radius: Some(-1.0), half_extents: None, ..body("dynamic", "sphere") });
+        assert!(validate_scene(&scene(vec![neg_sphere])).is_err());
+
+        let mut both = ent(1, None);
+        both.body = Some(body("static", "box"));
+        both.character = Some(CharacterDef { radius: 0.4, half_height: 0.9, move_speed: 4.0, jump_speed: 6.0 });
+        assert!(validate_scene(&scene(vec![both])).is_err());
+
+        let mut child = ent(2, Some(1));
+        child.body = Some(body("dynamic", "box"));
+        assert!(validate_scene(&scene(vec![ent(1, None), child])).is_err());
+
+        let mut slow = ent(1, None);
+        slow.character = Some(CharacterDef { radius: 0.4, half_height: 0.9, move_speed: 0.0, jump_speed: 6.0 });
+        assert!(validate_scene(&scene(vec![slow])).is_err());
+    }
+
+    #[test]
+    fn create_refuses_non_empty_folder() {
+        let d = temp_dir("nonempty");
+        fs::write(d.join("notes.txt"), "keep me").unwrap();
+        assert!(create_project(&d, "Demo").is_err());
+        assert!(fs::read(d.join("notes.txt")).is_ok(), "existing file must be left alone");
+        assert!(!d.join(PROJECT_FILE).exists());
     }
 
     #[test]

@@ -1,18 +1,25 @@
-shader_type spatial;
-render_mode world_vertex_coords, shadows_disabled;
+shader_type particles;
+render_mode disable_velocity;
 /**
- * Water lighting model roughly follows the 2019 GDC talk: "Wakes, Explosions and Lighting: Interactive Water Simulation in Atlas".
- * Source: https://gpuopen.com/gdc-presentations/2019/gdc-2019-agtd6-interactive-water-simulation-in-atlas.pdf
+ * Handles where sea spray particles should spawn and determines their animation.
  */
 
-#define MAX_CASCADES 8    // I am unsure how to generalize this.
-#define REFLECTANCE  0.02 // Reflectance from air to water (eta=1.33).
+#define MAX_CASCADES      8
+#define G                 (vec3(0, -9.81, 0))
 
-global uniform vec4 water_color : source_color;
-global uniform vec4 foam_color : source_color;
+// Some definitions for convenience...
+#define POSITION          (TRANSFORM[3].xyz)
+#define START_POS         (USERDATA1.xyz)
+#define START_TIME        (USERDATA1.w)
+#define PARTICLE_SCALE    (USERDATA2.xyz)
+#define PARTICLE_LIFETIME (USERDATA2.w)
+#define SCALE_FACTOR      (USERDATA3.z)
+#define HAS_STARTED       (USERDATA3.w)
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.4;
-uniform float normal_strength : hint_range(0.0, 1.0) = 1.0; // Global normal strength
+uniform uint num_particles;
+uniform vec3 particle_scale;
+uniform float lifetime = 3.0; // Actual lifetime of a particle.
+uniform float lifetime_randomness : hint_range(0.0, 1.0) = 0.25;
 
 group_uniforms cascade_data;
 uniform vec4 map_scales[MAX_CASCADES];               // Scales for displacement/normal maps. Packed: [uv scale, displacement scale, normal scale]
@@ -20,108 +27,101 @@ global uniform uint num_cascades;
 global uniform sampler2DArray displacements;         // Each layer represents one wave cascade.
 global uniform sampler2DArray normals : hint_normal; // Each layer represents one wave cascade.
 
-varying float wave_height;
-varying float foam_factor;
-varying float fresnel;
+// Source: https://www.shadertoy.com/view/Xt3cDn
+vec3 hash32(uvec2 p) {
+	p = 1103515245U * ((p >> 1U) ^ p.yx);
+	uint h32 = 1103515245U * (p.x ^ (p.y>>3U));
+	uint n = h32 ^ (h32 >> 16U);
+    uvec3 rz = uvec3(n, n*16807U, n*48271U);
+    return vec3((rz >> 1U) & uvec3(0x7FFFFFFFU)) / float(0x7FFFFFFF);
+}
 
-void vertex() {
-	UV = VERTEX.xz;
-	float distance_factor = min(exp(-(length(VERTEX.xz - CAMERA_POSITION_WORLD.xz) - 150.0)*0.007), 1.0); // Displacement amonut falls off after 150m.
+void set_scale(inout mat4 transform, in vec3 scale) {
+	transform[0].xyz = normalize(transform[0].xyz) * scale.x;
+	transform[1].xyz = normalize(transform[1].xyz) * scale.y;
+	transform[2].xyz = normalize(transform[2].xyz) * scale.z;
+}
 
-	// Read displacements from displacement maps.
-	vec3 displacement = vec3(0);
-	for (uint i = 0U; i < num_cascades; ++i) {
-		vec4 scales = map_scales[i];
-		displacement += texture(displacements, vec3(UV*scales.xy, float(i))).xyz * scales.z;
+void start() {
+	if (RESTART_POSITION) {
+		uint t = uint(sqrt(float(num_particles)));
+		vec3 rand = hash32(uvec2(NUMBER, 1U) + uint(TIME) + RANDOM_SEED);
+
+		// These are the coords of the (roughly) equally-distributed particles within the
+		// emitter's box (in local space).
+		vec2 coords = (vec2(uvec2(INDEX / t, INDEX % t)) / (float(t) - 1.0) - 0.5) * 10.0;
+		TRANSFORM[3].xyz = vec3(coords.x, 0, coords.y); // POSITION
+		TRANSFORM = EMISSION_TRANSFORM * TRANSFORM;
+
+		CUSTOM.z = rand.x;
+		PARTICLE_LIFETIME = lifetime - lifetime*lifetime_randomness*rand.y;
+		START_POS = POSITION;
+		START_TIME = TIME + rand.z*(LIFETIME - PARTICLE_LIFETIME);
+
+		HAS_STARTED = 0.0;
+		POSITION = vec3(0,-1e10,0); // idk if this is needed.
+		set_scale(TRANSFORM, vec3(1e-3));
+		// Rest of initialization starts after the particle's start time has passed...
 	}
-	VERTEX += displacement * distance_factor;
-	wave_height = displacement.y;
 }
 
-/** Filter weights for a cubic B-spline. */
-vec4 cubic_weights(float a) {
-	float a2 = a*a;
-	float a3 = a2*a;
-	
-	float w0 =-a3     + a2*3.0 - a*3.0 + 1.0;
-	float w1 = a3*3.0 - a2*6.0         + 4.0;
-	float w2 =-a3*3.0 + a2*3.0 + a*3.0 + 1.0;
-	float w3 = a3;
-	return vec4(w0, w1, w2, w3) / 6.0;
+// Source: https://iquilezles.org/articles/functions/
+float exp_impulse(float x, float k) {
+    float h = k*x;
+    return h * exp(1.0 - h);
 }
 
-/** Performs bicubic B-spline filtering on the provided sampler. */
-// Source: https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-20-fast-third-order-texture-filtering
-vec4 texture_bicubic(in sampler2DArray sampler, in vec3 uvw) {
-	vec2 dims = vec2(textureSize(sampler, 0).xy);
-	vec2 dims_inv = 1.0 / dims;
-	uvw.xy = uvw.xy*dims + 0.5;
-	
-	vec2 fuv = fract(uvw.xy);
-	vec4 wx = cubic_weights(fuv.x);
-	vec4 wy = cubic_weights(fuv.y);
+void process() {
+	if (TIME > START_TIME + PARTICLE_LIFETIME) {
+		ACTIVE = false;
+	} else if (TIME >= START_TIME) {
+		if (HAS_STARTED == 0.0) { // Particle has just started according to its start time.
+			// --- PARTICLE INITIALIZATION ---
+			// Read foam and normal information from normal maps.
+			vec3 gradient = vec3(0);
+			for (uint i = 0U; i < num_cascades; ++i)
+				gradient += texture(normals, vec3(START_POS.xz*map_scales[i].xy, float(i))).xyw;
+			vec3 normal = normalize(vec3(-gradient.x, 1.0, -gradient.y));
+			float foam = gradient.z;
+			float normal_factor = mix(0.25, 1.0, min((normal.y - 0.92) / (0.99 - 0.92), 1.0)); // [0.92..0.99] -> [0.25..1]
+			float foam_factor = mix(0.25, 1.0, min((foam - 0.9) / (1.0 - 0.9), 1.0));          // [0.90..1.00] -> [0.25..1]
 
-	vec4 g = vec4(wx.xz + wx.yw, wy.xz + wy.yw);
-	vec4 h = (vec4(wx.yw, wy.yw) / g + vec2(-1.5, 0.5).xyxy + floor(uvw.xy).xxyy)*dims_inv.xxyy;
-	vec2 w = g.xz / (g.xz + g.yw);
-    return mix(
-		mix(texture(sampler, vec3(h.yw, uvw.z)), texture(sampler, vec3(h.xw, uvw.z)), w.x),
-		mix(texture(sampler, vec3(h.yz, uvw.z)), texture(sampler, vec3(h.xz, uvw.z)), w.x), w.y); 
-}
+			ACTIVE = normal_factor >= 0.0 && normal_factor <= 1.0 && foam > 0.9;
+			SCALE_FACTOR = normal_factor*foam_factor;
+			// Size of particle is based on foam amount and is flattened based on normal height.
+			PARTICLE_SCALE = vec3(foam_factor * (float(ACTIVE) + 1e-3));
+			PARTICLE_SCALE *= vec3(1, normal_factor, 1);
+			PARTICLE_SCALE *= particle_scale;
+			HAS_STARTED = 1.0;
+		}
 
-void fragment() {
-	float map_size = float(textureSize(normals, 0).x);
-	float dist = length(VERTEX.xz);
-	// Read foam and normal information from normal maps.
-	vec3 gradient = vec3(0);
-	for (uint i = 0U; i < num_cascades; ++i) {
-		vec4 scales = map_scales[i];
-		vec3 coords = vec3(UV*scales.xy, float(i));
-		float ppm = map_size * min(scales.x, scales.y); // Pixels per meter
-		// Mix between bicubic and bilinear filtering depending on the world space pixels per meter.
-		// This is dependent on the tile size as well as displacement/normal map resolution.
-		gradient += mix(texture_bicubic(normals, coords), texture(normals, coords), min(1.0, ppm*0.1)).xyw * vec3(scales.ww, 1.0);
+		if (ACTIVE) {
+			float t = (TIME - START_TIME) / PARTICLE_LIFETIME;
+			CUSTOM.a = exp_impulse(t, 10.0); // For use in mesh shader (`sea_spray.gdshader`)
+
+			// --- PARTICLE POSITION SHAPING ---
+			// Read displacements from displacement maps. Particles which are active will follow the
+			// displacement map for their lifetime.
+			vec3 displacement = vec3(0);
+			for (uint i = 0U; i < num_cascades; ++i) {
+				vec3 scales = map_scales[i].xyz;
+				displacement += texture(displacements, vec3(START_POS.xz*scales.xy, float(i))).xyz * scales.z;
+			}
+			// We multiply the horizontal displacement by a factor < 1 to prevent jittering that occasionally
+			// occurs from this method.
+			displacement *= vec3(0.75,1,0.75);
+			// The particle will follow a parabolic trajectory vertically w.r.t. the displacement height
+			// so that it rises and sinks in to the ground over its lifetime.
+			displacement += vec3(0, -5.0*pow(2.5*t - 0.45, 2.0)*SCALE_FACTOR + 0.5, 0);
+			POSITION = START_POS + displacement;
+
+			// --- PARTICLE SCALE SHAPING ---
+			float size = PARTICLE_LIFETIME / lifetime; // Shorter particle lifetime = smaller size.
+			vec3 scale_modifier = vec3(size*size);
+			// Some shaping functions to get a splash-like animation.
+			scale_modifier.y *= exp_impulse(t, 3.0);
+			scale_modifier.xz *= vec2(log(1.0 + t));
+			set_scale(TRANSFORM, PARTICLE_SCALE*scale_modifier);
+		}
 	}
-		
-	foam_factor = smoothstep(0.0, 1.0, gradient.z*0.75) * exp(-dist*0.0075);
-	ALBEDO = mix(water_color.rgb, foam_color.rgb, foam_factor);
-
-	gradient *= mix(0.015, normal_strength, exp(-dist*0.0175)); // Blend normal with terrain normal as distance increases.
-	NORMAL = (VIEW_MATRIX * vec4(normalize(vec3(-gradient.x, 1.0, -gradient.y)), 0.0)).xyz;
-
-	fresnel = mix(pow(1.0 - dot(VIEW, NORMAL), 5.0*exp(-2.69*roughness)) / (1.0 + 22.7*pow(roughness, 1.5)), 1.0, REFLECTANCE);
-	ROUGHNESS = (1.0 - fresnel) * foam_factor + 0.4; // Roughness is proportional to foam/fog amount and fresnel.
-}
-
-float smith_masking_shadowing(in float cos_theta, in float alpha) {
-	float a = cos_theta / (alpha * sqrt(1.0 - cos_theta*cos_theta)); // Approximate: 1.0 / (alpha * tan(acos(cos_theta)))
-	float a_sq = a*a;
-	return a < 1.6 ? (1.0 - 1.259*a + 0.396*a_sq) / (3.535*a + 2.181*a_sq) : 0.0;
-}
-
-// Source: https://github.com/godotengine/godot/blob/7b56111c297f24304eb911fe75082d8cdc3d4141/drivers/gles3/shaders/scene.glsl#L995
-float ggx_distribution(in float cos_theta, in float alpha) {
-	float a_sq = alpha*alpha;
-	float d = 1.0 + (a_sq - 1.0) * cos_theta * cos_theta;
-	return a_sq / (PI * d*d);
-}
-
-void light() {
-	vec3 halfway = normalize(LIGHT + VIEW);
-	float dot_nl = max(dot(NORMAL, LIGHT), 2e-5);
-	float dot_nv = max(dot(NORMAL, VIEW), 2e-5);
-
-	// --- SPECULAR ---
-	float light_mask = smith_masking_shadowing(roughness, dot_nv);
-	float view_mask = smith_masking_shadowing(roughness, dot_nl);
-	float microfacet_distribution = ggx_distribution(dot(NORMAL, halfway), roughness);
-	float geometric_attenuation = 1.0 / (1.0 + light_mask + view_mask);
-	SPECULAR_LIGHT += fresnel * microfacet_distribution * geometric_attenuation / (4.0 * dot_nv + 0.1) * ATTENUATION;
-
-	// --- DIFFUSE ---
-	const vec3 sss_modifier = vec3(0.9,1.15,0.85); // Subsurface scattering produces a 'greener' color.
-	float sss_height = 1.0*max(0.0, wave_height + 2.5) * pow(max(dot(LIGHT, -VIEW), 0.0), 4.0) * pow(0.5 - 0.5 * dot(LIGHT, NORMAL), 3.0);
-	float sss_near = 0.5*pow(dot_nv, 2.0);
-	float lambertian = 0.5*dot_nl;
-	DIFFUSE_LIGHT += mix((sss_height + sss_near) * sss_modifier / (1.0 + light_mask) + lambertian, foam_color.rgb, foam_factor) * (1.0 - fresnel) * ATTENUATION * LIGHT_COLOR;
 }

@@ -25,117 +25,62 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/raw_track_utils.h"
+#include "ozz/animation/offline/raw_skeleton.h"
 
-#include <algorithm>
-#include <limits>
+#include "ozz/base/io/archive.h"
+#include "ozz/base/maths/math_archive.h"
 
-// Needs runtime track to access TrackPolicy.
-#include "ozz/animation/runtime/track.h"
+#include "ozz/base/containers/string_archive.h"
+#include "ozz/base/containers/vector_archive.h"
 
 namespace ozz {
-namespace animation {
+namespace io {
 
-using internal::TrackPolicy;
-
-namespace offline {
-
-namespace {
-
-// Less comparator, used by search algorithm to walk through track sorted
-// keyframes
-template <typename _Key>
-bool TrackLess(const _Key& _left, const _Key& _right) {
-  return _left.ratio < _right.ratio;
-}
-
-template <typename _Key>
-typename _Key::ValueType TrackLerp(const _Key& _left, const _Key& _right,
-                                   float _alpha) {
-  if (_left.interpolation == RawTrackInterpolation::kStep && _alpha < 1.f) {
-    return _left.value;
+void Extern<animation::offline::RawSkeleton>::Save(
+    OArchive& _archive, const animation::offline::RawSkeleton* _skeletons,
+    size_t _count) {
+  for (size_t i = 0; i < _count; ++i) {
+    const animation::offline::RawSkeleton& skeleton = _skeletons[i];
+    _archive << skeleton.roots;
   }
-  return TrackPolicy<typename _Key::ValueType>::Lerp(_left.value, _right.value,
-                                                     _alpha);
 }
+void Extern<animation::offline::RawSkeleton>::Load(
+    IArchive& _archive, animation::offline::RawSkeleton* _skeletons,
+    size_t _count, uint32_t _version) {
+  (void)_version;
+  for (size_t i = 0; i < _count; ++i) {
+    animation::offline::RawSkeleton& skeleton = _skeletons[i];
+    _archive >> skeleton.roots;
+  }
+}
+
+// RawSkeleton::Joint' version can be declared locally as it will be saved from
+// this cpp file only.
+OZZ_IO_TYPE_VERSION(1, animation::offline::RawSkeleton::Joint)
 
 template <>
-math::Quaternion TrackLerp(const RawQuaternionTrack::Keyframe& _left,
-                           const RawQuaternionTrack::Keyframe& _right,
-                           float _alpha) {
-  if (_left.interpolation == RawTrackInterpolation::kStep && _alpha < 1.f) {
-    return _left.value;
+struct Extern<animation::offline::RawSkeleton::Joint> {
+  static void Save(OArchive& _archive,
+                   const animation::offline::RawSkeleton::Joint* _joints,
+                   size_t _count) {
+    for (size_t i = 0; i < _count; ++i) {
+      const animation::offline::RawSkeleton::Joint& joint = _joints[i];
+      _archive << joint.name;
+      _archive << joint.transform;
+      _archive << joint.children;
+    }
   }
-  // Fix quaternion interpolation to always use the shortest path.
-  const auto& lq = _left.value;
-  auto rq = _right.value;
-  const float dot = lq.x * rq.x + lq.y * rq.y + lq.z * rq.z + lq.w * rq.w;
-  if (dot < 0.f) {
-    rq = -rq;
+  static void Load(IArchive& _archive,
+                   animation::offline::RawSkeleton::Joint* _joints,
+                   size_t _count, uint32_t _version) {
+    (void)_version;
+    for (size_t i = 0; i < _count; ++i) {
+      animation::offline::RawSkeleton::Joint& joint = _joints[i];
+      _archive >> joint.name;
+      _archive >> joint.transform;
+      _archive >> joint.children;
+    }
   }
-  return TrackPolicy<math::Quaternion>::Lerp(lq, rq, _alpha);
-}
-
-template <typename _Keyframes>
-typename _Keyframes::value_type::ValueType _SampleTrack(
-    const _Keyframes& _keyframes, float _ratio) {
-  using Keyframe = typename _Keyframes::value_type;
-  if (_keyframes.size() == 0) {
-    // Return identity if there's no key for this track.
-    return TrackPolicy<typename Keyframe::ValueType>::identity();
-  } else if (_ratio <= _keyframes.front().ratio) {
-    // Returns the first keyframe if _time is before the first keyframe.
-    return _keyframes.front().value;
-  } else if (_ratio >= _keyframes.back().ratio) {
-    // Returns the last keyframe if _time is before the last keyframe.
-    return _keyframes.back().value;
-  } else {
-    // Needs to interpolate the 2 keyframes before and after _time.
-    assert(_keyframes.size() >= 2);
-
-    // First find the 2 keys.
-    typename _Keyframes::value_type cmp;
-    cmp.ratio = _ratio;
-    auto it = std::lower_bound(array_begin(_keyframes), array_end(_keyframes),
-                               cmp, TrackLess<Keyframe>);
-    assert(it > array_begin(_keyframes) && it < array_end(_keyframes));
-
-    // Then interpolate them at t = _time.
-    const auto& right = it[0];
-    const auto& left = it[-1];
-    const float alpha = (_ratio - left.ratio) / (right.ratio - left.ratio);
-    return TrackLerp(left, right, alpha);
-  }
-}
-}  // namespace
-
-template <typename _RawTrack>
-bool SampleTrack(const _RawTrack& _track, float _ratio,
-                 typename _RawTrack::ValueType* _value) {
-  if (!_track.Validate()) {
-    return false;
-  }
-
-  *_value = _SampleTrack(_track.keyframes, _ratio);
-  return true;
-}
-
-// Explicitly instantiate supported raw tracks sampling functions.
-template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloatTrack& _track,
-                                              float _ratio, float* _value);
-template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat2Track& _track,
-                                              float _ratio,
-                                              math::Float2* _value);
-template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat3Track& _track,
-                                              float _ratio,
-                                              math::Float3* _value);
-template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat4Track& _track,
-                                              float _ratio,
-                                              math::Float4* _value);
-template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawQuaternionTrack& _track,
-                                              float _ratio,
-                                              math::Quaternion* _value);
-
-}  // namespace offline
-}  // namespace animation
+};
+}  // namespace io
 }  // namespace ozz

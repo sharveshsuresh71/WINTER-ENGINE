@@ -1,52 +1,23 @@
-# Generates sample data
+# Ozz-animation sample: Baked physic simulation.
 
-add_custom_command(
-  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
-          "${CMAKE_CURRENT_LIST_DIR}/README.md"
-          "${ozz_media_directory}/bin/baked_skeleton.ozz"
-          "${ozz_media_directory}/bin/baked_animation.ozz"
-  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-         "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-         "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
-  COMMAND ${CMAKE_COMMAND} -E make_directory media
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/baked_skeleton.ozz" "./media/skeleton.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/baked_animation.ozz" "./media/animation.ozz"
-  VERBATIM)
+## Description
 
-add_executable(sample_baked
-  sample_baked.cc
-  "${CMAKE_CURRENT_LIST_DIR}/config.json"
-  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz")
+This samples shows a physic simulation baked into an animation. This scene contains more than 1000 cuboids. Baking complex scenes offline into animations in a common technique to render cpu intensive simulations.
 
-target_link_libraries(sample_baked
-  sample_framework)
-target_copy_shared_libraries(sample_baked)
+## Concept
 
-set_target_properties(sample_baked
-  PROPERTIES FOLDER "samples")
+This sample has two fundamental parts:
+1. Extract a skeleton from the baked scene using fxb2ozz. There's no hierarchy between objects, but it's still required to define a skeleton to be able to animate it. The baked scene is made of animated meshes/cubes, which are considered as joints while importing the skeleton. See [config.json](config.json) for more details of this setting.
+2. Animation extraction is using fbx2ozz as usual.
+3. Render animated meshes. The original scene is made of cuboids of different sizes. The sample doesn't import scene meshes, but renders unit size cubes instead. Each cube is scaled by its joint animation scale track.
 
-if(EMSCRIPTEN)
-  # Resource files are embedded to the output file with emscripten
-  set_target_properties(sample_baked
-    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
+This sample also introduces camera animation. The camera is considered as a joint in the scene skeleton. Camera animation track is extracted in the same way meshes animations are. The sample code then forwards animated camera matrix to the renderer each frame.
 
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_baked.html
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_baked.js
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_baked.wasm
-    DESTINATION bin/samples/baked)
-else()
-  install(TARGETS sample_baked DESTINATION bin/samples/baked)
-  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/baked)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/baked)
-endif(EMSCRIPTEN)
+## Sample usage
 
-add_test(NAME sample_baked COMMAND sample_baked "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_baked_load_path COMMAND sample_baked "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_baked_load_invalid_skeleton_path COMMAND sample_baked "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_baked_load_invalid_skeleton_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_baked_load_invalid_animation_path COMMAND sample_baked "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_baked_load_invalid_animation_path PROPERTIES WILL_FAIL true)
+The sample exposes animation time and playback speed.
+
+## Implementation
+
+1. Load animation and skeleton, sample animation to get local-space transformations, and convert local-space transformations to model-space matrices. See Playback sample for more details about these steps.
+2. Render a unit size cube for each joint, transformed by each joint matrix which contains the scale to restore original mesh size. The sample uses instanced rendering to improve performances.

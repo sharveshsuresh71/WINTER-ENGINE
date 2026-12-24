@@ -32,75 +32,29 @@
 #include "gtest/gtest.h"
 #include "ozz/base/gtest_helper.h"
 
-// Register some options.
-OZZ_OPTIONS_DECLARE_BOOL(a_bool, "A bool", false, false);
-OZZ_OPTIONS_DECLARE_INT(a_int, "A int", 46, false);
-OZZ_OPTIONS_DECLARE_FLOAT(a_float, "A float", 46.f, false);
-OZZ_OPTIONS_DECLARE_STRING(a_string, "A string", "Forty six", false);
-
-TEST(AutoRegistration, Options) {
+TEST(EmptyRegistration, Options) {
   {  // No argument is specified.
-    const char* argv[] = {"c:/a path/test.exe"};
+    const char* argv[] = {"test.exe"};
     const int argc = OZZ_ARRAY_SIZE(argv);
 
     EXPECT_EQ(ozz::options::ParseCommandLine(argc, argv, "1.0",
                                              "AutoRegistration test"),
               ozz::options::kSuccess);
-
-    EXPECT_FALSE(OPTIONS_a_bool);
-    EXPECT_EQ(OPTIONS_a_int, 46);
-    EXPECT_FLOAT_EQ(OPTIONS_a_float, 46.f);
-    EXPECT_STREQ(OPTIONS_a_string, "Forty six");
-  }
-
-  {  // An argument is specified.
-    const char* argv[] = {"c:/a path/test.exe", "--a_bool"};
-    const int argc = OZZ_ARRAY_SIZE(argv);
-
-    EXPECT_EQ(ozz::options::ParseCommandLine(argc, argv, "1.0",
-                                             "AutoRegistration test"),
-              ozz::options::kSuccess);
-
-    EXPECT_TRUE(OPTIONS_a_bool);
-    OPTIONS_a_bool.RestoreDefault();
-
-    EXPECT_EQ(OPTIONS_a_int, 46);
-    EXPECT_FLOAT_EQ(OPTIONS_a_float, 46.f);
-    EXPECT_STREQ(OPTIONS_a_string, "Forty six");
   }
 
   {  // An invalid argument is specified.
-    const char* argv[] = {"c:/a path/test.exe", "--a_boolean"};
+    const char* argv[] = {"test.exe", "--something"};
     const int argc = OZZ_ARRAY_SIZE(argv);
 
     EXPECT_EQ_LOG(ozz::options::ParseCommandLine(argc, argv, "1.0",
                                                  "AutoRegistration test"),
-                  ozz::options::kExitFailure, std::cout, "--a_bool=<bool>");
-
-    EXPECT_FALSE(OPTIONS_a_bool);
-    EXPECT_EQ(OPTIONS_a_int, 46);
-    EXPECT_FLOAT_EQ(OPTIONS_a_float, 46.f);
-    EXPECT_STREQ(OPTIONS_a_string, "Forty six");
-  }
-
-  {  // An invalid argument value is specified.
-    const char* argv[] = {"c:/a path/test.exe", "--a_bool=46"};
-    const int argc = OZZ_ARRAY_SIZE(argv);
-
-    EXPECT_EQ_LOG(ozz::options::ParseCommandLine(argc, argv, "1.0",
-                                                 "AutoRegistration test"),
-                  ozz::options::kExitFailure, std::cout, "--a_bool=<bool>");
-
-    EXPECT_FALSE(OPTIONS_a_bool);
-    EXPECT_EQ(OPTIONS_a_int, 46);
-    EXPECT_FLOAT_EQ(OPTIONS_a_float, 46.f);
-    EXPECT_STREQ(OPTIONS_a_string, "Forty six");
+                  ozz::options::kExitFailure, std::cout, "Usage");
   }
 }
 
-TEST(BuiltInRegistration, Options) {
+TEST(BuiltInEmptyRegistration, Options) {
   {  // Built-in version.
-    const char* argv[] = {"c:/a path/test.exe", "--version"};
+    const char* argv[] = {"test.exe", "--version"};
     const int argc = OZZ_ARRAY_SIZE(argv);
 
     EXPECT_EQ_LOG(ozz::options::ParseCommandLine(argc, argv, "1.046",
@@ -108,13 +62,12 @@ TEST(BuiltInRegistration, Options) {
                   ozz::options::kExitSuccess, std::cout, "1.046");
   }
   {  // Built-in help.
-    const char* argv[] = {"c:/a path/test.exe", "--help"};
+    const char* argv[] = {"test.exe", "--help"};
     const int argc = OZZ_ARRAY_SIZE(argv);
 
     EXPECT_EQ_LOG(ozz::options::ParseCommandLine(argc, argv, "1.046",
                                                  "AutoRegistration test"),
-                  ozz::options::kExitSuccess, std::cout,
-                  "AutoRegistration test");
+                  ozz::options::kExitSuccess, std::cout, "--version");
   }
 }
 

@@ -18,93 +18,80 @@
 
 #pragma once
 
-#include "DetourNavMesh.h"
-#include "DetourNavMeshQuery.h"
-#include "Sample.h"
+#include "DebugDraw.h"
+#include "PerfTimer.h"
+#include "Recast.h"
+#include "RecastDump.h"
 
-class NavMeshTesterTool : public SampleTool
+#include <array>
+#include <string>
+#include <vector>
+
+// These are example implementations of various interfaces used in Recast and Detour.
+
+/// Recast build context.
+class BuildContext final : public rcContext
 {
-	static constexpr int MAX_POLYS = 256;
-	static constexpr int MAX_SMOOTH = 2048;
-	static constexpr int MAX_RAND_POINTS = 64;
+	std::array<TimeVal, RC_MAX_TIMERS> startTime;
+	std::array<TimeVal, RC_MAX_TIMERS> accTime;
 
-	Sample* sample = nullptr;
-
-	dtQueryFilter filter;
-	dtStatus pathFindStatus = DT_FAILURE;
-
-	enum class ToolMode : uint8_t
-	{
-		PATHFIND_FOLLOW,
-		PATHFIND_STRAIGHT,
-		PATHFIND_SLICED,
-		RAYCAST,
-		DISTANCE_TO_WALL,
-		FIND_POLYS_IN_CIRCLE,
-		FIND_POLYS_IN_SHAPE,
-		FIND_LOCAL_NEIGHBORHOOD
-	};
-	ToolMode toolMode = ToolMode::PATHFIND_FOLLOW;
-
-	int straightPathOptions = 0;
-
-	dtPolyRef startRef = 0;
-	dtPolyRef endRef = 0;
-	dtPolyRef polys[MAX_POLYS];
-	dtPolyRef parent[MAX_POLYS];
-	int npolys = 0;
-	float straightPath[MAX_POLYS * 3];
-	unsigned char straightPathFlags[MAX_POLYS];
-	dtPolyRef straightPathPolys[MAX_POLYS];
-	int nstraightPath = 0;
-	float polyPickExt[3] = {2, 4, 2};
-
-	float smoothPath[MAX_SMOOTH * 3];
-	int nsmoothPath = 0;
-	float queryPoly[4 * 3];
-
-	float randPoints[MAX_RAND_POINTS * 3];
-	int nrandPoints = 0;
-	bool randPointsInCircle = false;
-
-	bool sposSet = false;
-	float spos[3];
-	bool eposSet = false;
-	float epos[3];
-
-	float hitPos[3];
-	float hitNormal[3];
-	bool hitResult = false;
-	float distanceToWall = 0;
-	float neighborhoodRadius = 2.5f;
-	float randomRadius = 5.0f;
-
-	int pathIterNum = 0;
-	dtPolyRef pathIterPolys[MAX_POLYS];
-	int pathIterPolyCount = 0;
-	float prevIterPos[3];
-	float iterPos[3];
-	float steerPos[3];
-	float targetPos[3];
-
-	static constexpr int MAX_STEER_POINTS = 10;
-	float steerPoints[MAX_STEER_POINTS * 3];
-	int steerPointCount = 0;
+	std::vector<std::string> logMessages;
 
 public:
-	NavMeshTesterTool();
+	BuildContext();
 
-	SampleToolType type() override { return SampleToolType::NAVMESH_TESTER; }
-	void init(Sample* newSample) override;
-	void reset() override;
-	void drawMenuUI() override;
-	void onClick(const float* s, const float* p, bool shift) override;
-	void onToggle() override;
-	void singleStep() override;
-	void update(const float dt) override;
-	void render() override;
-	void drawOverlayUI() override;
+	/// Dumps the log to stdout.
+	void dumpLog(const char* format, ...);
+	/// Returns number of log messages.
+	[[nodiscard]] int getLogCount() const;
+	/// Returns log message text.
+	[[nodiscard]] const char* getLogText(int i) const;
 
-	void recalc();
-	void drawAgent(const float* pos, float r, float h, float c, const unsigned int col) const;
+protected:
+	void doResetLog() override;
+	void doLog(rcLogCategory category, const char* msg, const int len) override;
+	void doResetTimers() override;
+	void doStartTimer(rcTimerLabel label) override;
+	void doStopTimer(rcTimerLabel label) override;
+	[[nodiscard]] int doGetAccumulatedTime(rcTimerLabel label) const override;
+};
+
+/// OpenGL debug draw implementation.
+class DebugDrawGL : public duDebugDraw
+{
+public:
+	void depthMask(bool state) override;
+	void texture(bool state) override;
+	void begin(duDebugDrawPrimitives prim, float size = 1.0f) override;
+	void vertex(const float* pos, unsigned int color) override;
+	void vertex(const float* pos, unsigned int color, const float* uv) override;
+	void vertex(float x, float y, float z, unsigned int color) override;
+	void vertex(float x, float y, float z, unsigned int color, float u, float v) override;
+	void end() override;
+};
+
+/// stdio file implementation.
+class FileIO final : public duFileIO
+{
+public:
+	FileIO() = default;
+	FileIO(const FileIO&) = delete;
+	FileIO& operator=(const FileIO&) = delete;
+	FileIO(FileIO&&) = default;
+	FileIO& operator=(FileIO&&) = default;
+	~FileIO() override;
+
+	bool openForWrite(const char* path);
+	bool openForRead(const char* path);
+	[[nodiscard]] bool isWriting() const override;
+	[[nodiscard]] bool isReading() const override;
+	bool write(const void* ptr, size_t size) override;
+	bool read(void* ptr, size_t size) override;
+	size_t getFileSize() const;
+
+	static void scanDirectory(const std::string& path, const std::string& ext, std::vector<std::string>& fileList);
+private:
+	FILE* fp = nullptr;
+	enum class Mode { none, reading, writing };
+	Mode mode = Mode::none;
 };

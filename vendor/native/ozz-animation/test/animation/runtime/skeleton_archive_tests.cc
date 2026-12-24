@@ -26,148 +26,150 @@
 //----------------------------------------------------------------------------//
 
 #include "gtest/gtest.h"
-#include "ozz/animation/offline/raw_skeleton.h"
-#include "ozz/animation/offline/skeleton_builder.h"
-#include "ozz/animation/runtime/skeleton.h"
-#include "ozz/base/io/archive.h"
-#include "ozz/base/io/stream.h"
-#include "ozz/base/maths/soa_transform.h"
-#include "ozz/base/memory/unique_ptr.h"
+#include "ozz/animation/runtime/motion_blending_job.h"
+#include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/base/maths/transform.h"
 
-using ozz::animation::Skeleton;
-using ozz::animation::offline::RawSkeleton;
-using ozz::animation::offline::SkeletonBuilder;
+using ozz::animation::MotionBlendingJob;
 
-TEST(Empty, SkeletonSerialize) {
-  ozz::io::MemoryStream stream;
+TEST(Validate, MotionBlendingJob) {
+  MotionBlendingJob job;
+  EXPECT_FALSE(job.Validate());
+  EXPECT_FALSE(job.Run());
 
-  // Streams out.
-  ozz::io::OArchive o(&stream, ozz::GetNativeEndianness());
+  ozz::math::Transform output;
+  job.output = &output;
+  EXPECT_TRUE(job.Validate());
 
-  Skeleton o_skeleton;
-  o << o_skeleton;
+  MotionBlendingJob::Layer layers[2];
+  job.layers = layers;
+  EXPECT_FALSE(job.Validate());
 
-  // Streams in.
-  stream.Seek(0, ozz::io::Stream::kSet);
-  ozz::io::IArchive i(&stream);
+  ozz::math::Transform transforms[2];
+  layers[0].delta = &transforms[0];
+  EXPECT_FALSE(job.Validate());
 
-  Skeleton i_skeleton;
-  i >> i_skeleton;
-
-  EXPECT_EQ(o_skeleton.num_joints(), i_skeleton.num_joints());
+  layers[1].delta = &transforms[1];
+  EXPECT_TRUE(job.Validate());
 }
 
-TEST(Filled, SkeletonSerialize) {
-  ozz::unique_ptr<Skeleton> o_skeleton;
-  /* Builds output skeleton.
-   3 joints
+TEST(Empty, MotionBlendingJob) {
+  MotionBlendingJob job;
+  ozz::math::Transform output;
+  job.output = &output;
 
-     *
-     |
-    root
-    / \
-   j0 j1
-  */
-  {
-    RawSkeleton raw_skeleton;
-    raw_skeleton.roots.resize(1);
-    RawSkeleton::Joint& root = raw_skeleton.roots[0];
-    root.name = "root";
+  EXPECT_TRUE(job.Run());
 
-    root.children.resize(2);
-    root.children[0].name = "j0";
-    root.children[1].name = "j1";
-
-    EXPECT_TRUE(raw_skeleton.Validate());
-    EXPECT_EQ(raw_skeleton.num_joints(), 3);
-
-    SkeletonBuilder builder;
-    o_skeleton = builder(raw_skeleton);
-    ASSERT_TRUE(o_skeleton);
-  }
-
-  for (int e = 0; e < 2; ++e) {
-    ozz::Endianness endianess = e == 0 ? ozz::kBigEndian : ozz::kLittleEndian;
-    ozz::io::MemoryStream stream;
-
-    // Streams out.
-    ozz::io::OArchive o(&stream, endianess);
-    o << *o_skeleton;
-
-    // Streams in.
-    stream.Seek(0, ozz::io::Stream::kSet);
-    ozz::io::IArchive ia(&stream);
-
-    Skeleton i_skeleton;
-    ia >> i_skeleton;
-
-    // Compares skeletons.
-    EXPECT_EQ(o_skeleton->num_joints(), i_skeleton.num_joints());
-    for (int i = 0; i < i_skeleton.num_joints(); ++i) {
-      EXPECT_EQ(i_skeleton.joint_parents()[i], o_skeleton->joint_parents()[i]);
-      EXPECT_STREQ(i_skeleton.joint_names()[i], o_skeleton->joint_names()[i]);
-    }
-    for (int i = 0; i < (i_skeleton.num_joints() + 3) / 4; ++i) {
-      EXPECT_TRUE(
-          ozz::math::AreAllTrue(i_skeleton.joint_rest_poses()[i].translation ==
-                                o_skeleton->joint_rest_poses()[i].translation));
-      EXPECT_TRUE(
-          ozz::math::AreAllTrue(i_skeleton.joint_rest_poses()[i].rotation ==
-                                o_skeleton->joint_rest_poses()[i].rotation));
-      EXPECT_TRUE(
-          ozz::math::AreAllTrue(i_skeleton.joint_rest_poses()[i].scale ==
-                                o_skeleton->joint_rest_poses()[i].scale));
-    }
-  }
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
 }
 
-TEST(AlreadyInitialized, SkeletonSerialize) {
-  ozz::unique_ptr<Skeleton> o_skeleton[2];
-  /* Builds output skeleton.
-   3 joints
+TEST(Run, MotionBlendingJob) {
+  MotionBlendingJob job;
+  ozz::math::Transform output;
+  job.output = &output;
 
-     *
-     |
-    root
-    / \
-   j0 j1
-  */
-  {
-    RawSkeleton raw_skeleton;
-    raw_skeleton.roots.resize(1);
-    raw_skeleton.roots[0].name = "root0";
+  // No layer
+  EXPECT_TRUE(job.Run());
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
 
-    SkeletonBuilder builder;
-    o_skeleton[0] = builder(raw_skeleton);
-    ASSERT_TRUE(o_skeleton[0]);
+  // With layers
+  ozz::math::Transform transforms[2];
 
-    raw_skeleton.roots.resize(2);
-    raw_skeleton.roots[1].name = "root1";
-    o_skeleton[1] = builder(raw_skeleton);
-    ASSERT_TRUE(o_skeleton[1]);
-  }
+  transforms[0].translation = {2.f, 0.f, 0.f};
+  transforms[0].rotation = {.70710677f, 0.f, 0.f, .70710677f};
 
-  {
-    // Streams out.
-    ozz::io::MemoryStream stream;
-    ozz::io::OArchive o(&stream);
-    o << *o_skeleton[0];
-    o << *o_skeleton[1];
+  transforms[1].translation = {0.f, 0.f, 3.f};
+  transforms[1].rotation = {-0.f, -.70710677f, -0.f, -.70710677f};
 
-    // Streams in.
-    stream.Seek(0, ozz::io::Stream::kSet);
-    ozz::io::IArchive i(&stream);
+  MotionBlendingJob::Layer layers[2];
+  layers[0].delta = &transforms[0];
+  layers[1].delta = &transforms[1];
+  job.layers = layers;
 
-    // Reads and check the first skeleton.
-    Skeleton i_skeleton;
-    i >> i_skeleton;
-    ASSERT_EQ(o_skeleton[0]->num_joints(), 1);
-    EXPECT_STREQ(i_skeleton.joint_names()[0], o_skeleton[0]->joint_names()[0]);
+  // 0 weights
+  EXPECT_TRUE(job.Run());
 
-    // Reuse the skeleton a second time.
-    i >> i_skeleton;
-    ASSERT_EQ(o_skeleton[1]->num_joints(), 2);
-    EXPECT_STREQ(i_skeleton.joint_names()[0], o_skeleton[1]->joint_names()[0]);
-    EXPECT_STREQ(i_skeleton.joint_names()[1], o_skeleton[1]->joint_names()[1]);
-  }
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // One non 0 weights
+  layers[0].weight = .8f;
+  layers[1].weight = 0.f;
+
+  EXPECT_TRUE(job.Run());
+
+  // Renormalization means that the output will not be the same as the input
+  EXPECT_FLOAT3_EQ(output.translation, 2.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // one negative weights
+  layers[0].weight = .8f;
+  layers[1].weight = -1.f;
+
+  EXPECT_TRUE(job.Run());
+
+  // Renormalization means that the output will not be the same as the input
+  EXPECT_FLOAT3_EQ(output.translation, 2.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Two non 0 weights
+  layers[0].weight = .8f;
+  layers[1].weight = .2f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Non normalized weights
+  layers[0].weight = 8.f;
+  layers[1].weight = 2.f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Non normalized weights
+  layers[0].weight = .08f;
+  layers[1].weight = .02f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // 0 length translation
+  transforms[0].translation = {0.f, 0.f, 0.f};
+  transforms[1].translation = {0.f, 0.f, 2.f};
+  layers[0].weight = .8f;
+  layers[1].weight = .2f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, .4f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Opposed translations
+  transforms[0].translation = {0.f, 0.f, -2.f};
+  transforms[1].translation = {0.f, 0.f, 2.f};
+  layers[0].weight = 1.f;
+  layers[1].weight = 1.f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .408248f, .408248f, 0.f, .816496f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
 }

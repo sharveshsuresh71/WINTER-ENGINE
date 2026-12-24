@@ -22,2477 +22,1283 @@
 
 // ImPlot v0.17
 
-// We define this so that the demo does not accidentally use deprecated API
-#ifndef IMPLOT_DISABLE_OBSOLETE_FUNCTIONS
-#define IMPLOT_DISABLE_OBSOLETE_FUNCTIONS
-#endif
+// Table of Contents:
+//
+// [SECTION] Macros and Defines
+// [SECTION] Enums and Types
+// [SECTION] Callbacks
+// [SECTION] Contexts
+// [SECTION] Begin/End Plot
+// [SECTION] Begin/End Subplot
+// [SECTION] Setup
+// [SECTION] SetNext
+// [SECTION] Plot Items
+// [SECTION] Plot Tools
+// [SECTION] Plot Utils
+// [SECTION] Legend Utils
+// [SECTION] Drag and Drop
+// [SECTION] Styling
+// [SECTION] Colormaps
+// [SECTION] Input Mapping
+// [SECTION] Miscellaneous
+// [SECTION] Demo
+// [SECTION] Obsolete API
 
-#include "implot.h"
+#pragma once
+#include "imgui.h"
 #ifndef IMGUI_DISABLE
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
 
-#ifdef _MSC_VER
-#define sprintf sprintf_s
+//-----------------------------------------------------------------------------
+// [SECTION] Macros and Defines
+//-----------------------------------------------------------------------------
+
+// Define attributes of all API symbols declarations (e.g. for DLL under Windows)
+// Using ImPlot via a shared library is not recommended, because we don't guarantee
+// backward nor forward ABI compatibility and also function call overhead. If you
+// do use ImPlot as a DLL, be sure to call SetImGuiContext (see Miscellanous section).
+#ifndef IMPLOT_API
+#define IMPLOT_API
 #endif
 
-#ifndef PI
-#define PI 3.14159265358979323846
+// ImPlot version string.
+#define IMPLOT_VERSION "0.17"
+// Indicates variable should deduced automatically.
+#define IMPLOT_AUTO -1
+// Special color used to indicate that a color should be deduced automatically.
+#define IMPLOT_AUTO_COL ImVec4(0,0,0,-1)
+// Macro for templated plotting functions; keeps header clean.
+#define IMPLOT_TMP template <typename T> IMPLOT_API
+
+//-----------------------------------------------------------------------------
+// [SECTION] Enums and Types
+//-----------------------------------------------------------------------------
+
+// Forward declarations
+struct ImPlotContext;             // ImPlot context (opaque struct, see implot_internal.h)
+
+// Enums/Flags
+typedef int ImAxis;                   // -> enum ImAxis_
+typedef int ImPlotFlags;              // -> enum ImPlotFlags_
+typedef int ImPlotAxisFlags;          // -> enum ImPlotAxisFlags_
+typedef int ImPlotSubplotFlags;       // -> enum ImPlotSubplotFlags_
+typedef int ImPlotLegendFlags;        // -> enum ImPlotLegendFlags_
+typedef int ImPlotMouseTextFlags;     // -> enum ImPlotMouseTextFlags_
+typedef int ImPlotDragToolFlags;      // -> ImPlotDragToolFlags_
+typedef int ImPlotColormapScaleFlags; // -> ImPlotColormapScaleFlags_
+
+typedef int ImPlotItemFlags;          // -> ImPlotItemFlags_
+typedef int ImPlotLineFlags;          // -> ImPlotLineFlags_
+typedef int ImPlotScatterFlags;       // -> ImPlotScatterFlags
+typedef int ImPlotStairsFlags;        // -> ImPlotStairsFlags_
+typedef int ImPlotShadedFlags;        // -> ImPlotShadedFlags_
+typedef int ImPlotBarsFlags;          // -> ImPlotBarsFlags_
+typedef int ImPlotBarGroupsFlags;     // -> ImPlotBarGroupsFlags_
+typedef int ImPlotErrorBarsFlags;     // -> ImPlotErrorBarsFlags_
+typedef int ImPlotStemsFlags;         // -> ImPlotStemsFlags_
+typedef int ImPlotInfLinesFlags;      // -> ImPlotInfLinesFlags_
+typedef int ImPlotPieChartFlags;      // -> ImPlotPieChartFlags_
+typedef int ImPlotHeatmapFlags;       // -> ImPlotHeatmapFlags_
+typedef int ImPlotHistogramFlags;     // -> ImPlotHistogramFlags_
+typedef int ImPlotDigitalFlags;       // -> ImPlotDigitalFlags_
+typedef int ImPlotImageFlags;         // -> ImPlotImageFlags_
+typedef int ImPlotTextFlags;          // -> ImPlotTextFlags_
+typedef int ImPlotDummyFlags;         // -> ImPlotDummyFlags_
+
+typedef int ImPlotCond;               // -> enum ImPlotCond_
+typedef int ImPlotCol;                // -> enum ImPlotCol_
+typedef int ImPlotStyleVar;           // -> enum ImPlotStyleVar_
+typedef int ImPlotScale;              // -> enum ImPlotScale_
+typedef int ImPlotMarker;             // -> enum ImPlotMarker_
+typedef int ImPlotColormap;           // -> enum ImPlotColormap_
+typedef int ImPlotLocation;           // -> enum ImPlotLocation_
+typedef int ImPlotBin;                // -> enum ImPlotBin_
+
+// Axis indices. The values assigned may change; NEVER hardcode these.
+enum ImAxis_ {
+    // horizontal axes
+    ImAxis_X1 = 0, // enabled by default
+    ImAxis_X2,     // disabled by default
+    ImAxis_X3,     // disabled by default
+    // vertical axes
+    ImAxis_Y1,     // enabled by default
+    ImAxis_Y2,     // disabled by default
+    ImAxis_Y3,     // disabled by default
+    // bookeeping
+    ImAxis_COUNT
+};
+
+// Options for plots (see BeginPlot).
+enum ImPlotFlags_ {
+    ImPlotFlags_None          = 0,       // default
+    ImPlotFlags_NoTitle       = 1 << 0,  // the plot title will not be displayed (titles are also hidden if preceeded by double hashes, e.g. "##MyPlot")
+    ImPlotFlags_NoLegend      = 1 << 1,  // the legend will not be displayed
+    ImPlotFlags_NoMouseText   = 1 << 2,  // the mouse position, in plot coordinates, will not be displayed inside of the plot
+    ImPlotFlags_NoInputs      = 1 << 3,  // the user will not be able to interact with the plot
+    ImPlotFlags_NoMenus       = 1 << 4,  // the user will not be able to open context menus
+    ImPlotFlags_NoBoxSelect   = 1 << 5,  // the user will not be able to box-select
+    ImPlotFlags_NoFrame       = 1 << 6,  // the ImGui frame will not be rendered
+    ImPlotFlags_Equal         = 1 << 7,  // x and y axes pairs will be constrained to have the same units/pixel
+    ImPlotFlags_Crosshairs    = 1 << 8,  // the default mouse cursor will be replaced with a crosshair when hovered
+    ImPlotFlags_CanvasOnly    = ImPlotFlags_NoTitle | ImPlotFlags_NoLegend | ImPlotFlags_NoMenus | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMouseText
+};
+
+// Options for plot axes (see SetupAxis).
+enum ImPlotAxisFlags_ {
+    ImPlotAxisFlags_None          = 0,       // default
+    ImPlotAxisFlags_NoLabel       = 1 << 0,  // the axis label will not be displayed (axis labels are also hidden if the supplied string name is nullptr)
+    ImPlotAxisFlags_NoGridLines   = 1 << 1,  // no grid lines will be displayed
+    ImPlotAxisFlags_NoTickMarks   = 1 << 2,  // no tick marks will be displayed
+    ImPlotAxisFlags_NoTickLabels  = 1 << 3,  // no text labels will be displayed
+    ImPlotAxisFlags_NoInitialFit  = 1 << 4,  // axis will not be initially fit to data extents on the first rendered frame
+    ImPlotAxisFlags_NoMenus       = 1 << 5,  // the user will not be able to open context menus with right-click
+    ImPlotAxisFlags_NoSideSwitch  = 1 << 6,  // the user will not be able to switch the axis side by dragging it
+    ImPlotAxisFlags_NoHighlight   = 1 << 7,  // the axis will not have its background highlighted when hovered or held
+    ImPlotAxisFlags_Opposite      = 1 << 8,  // axis ticks and labels will be rendered on the conventionally opposite side (i.e, right or top)
+    ImPlotAxisFlags_Foreground    = 1 << 9,  // grid lines will be displayed in the foreground (i.e. on top of data) instead of the background
+    ImPlotAxisFlags_Invert        = 1 << 10, // the axis will be inverted
+    ImPlotAxisFlags_AutoFit       = 1 << 11, // axis will be auto-fitting to data extents
+    ImPlotAxisFlags_RangeFit      = 1 << 12, // axis will only fit points if the point is in the visible range of the **orthogonal** axis
+    ImPlotAxisFlags_PanStretch    = 1 << 13, // panning in a locked or constrained state will cause the axis to stretch if possible
+    ImPlotAxisFlags_LockMin       = 1 << 14, // the axis minimum value will be locked when panning/zooming
+    ImPlotAxisFlags_LockMax       = 1 << 15, // the axis maximum value will be locked when panning/zooming
+    ImPlotAxisFlags_Lock          = ImPlotAxisFlags_LockMin | ImPlotAxisFlags_LockMax,
+    ImPlotAxisFlags_NoDecorations = ImPlotAxisFlags_NoLabel | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoTickMarks | ImPlotAxisFlags_NoTickLabels,
+    ImPlotAxisFlags_AuxDefault    = ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_Opposite
+};
+
+// Options for subplots (see BeginSubplot)
+enum ImPlotSubplotFlags_ {
+    ImPlotSubplotFlags_None        = 0,       // default
+    ImPlotSubplotFlags_NoTitle     = 1 << 0,  // the subplot title will not be displayed (titles are also hidden if preceeded by double hashes, e.g. "##MySubplot")
+    ImPlotSubplotFlags_NoLegend    = 1 << 1,  // the legend will not be displayed (only applicable if ImPlotSubplotFlags_ShareItems is enabled)
+    ImPlotSubplotFlags_NoMenus     = 1 << 2,  // the user will not be able to open context menus with right-click
+    ImPlotSubplotFlags_NoResize    = 1 << 3,  // resize splitters between subplot cells will be not be provided
+    ImPlotSubplotFlags_NoAlign     = 1 << 4,  // subplot edges will not be aligned vertically or horizontally
+    ImPlotSubplotFlags_ShareItems  = 1 << 5,  // items across all subplots will be shared and rendered into a single legend entry
+    ImPlotSubplotFlags_LinkRows    = 1 << 6,  // link the y-axis limits of all plots in each row (does not apply to auxiliary axes)
+    ImPlotSubplotFlags_LinkCols    = 1 << 7,  // link the x-axis limits of all plots in each column (does not apply to auxiliary axes)
+    ImPlotSubplotFlags_LinkAllX    = 1 << 8,  // link the x-axis limits in every plot in the subplot (does not apply to auxiliary axes)
+    ImPlotSubplotFlags_LinkAllY    = 1 << 9,  // link the y-axis limits in every plot in the subplot (does not apply to auxiliary axes)
+    ImPlotSubplotFlags_ColMajor    = 1 << 10  // subplots are added in column major order instead of the default row major order
+};
+
+// Options for legends (see SetupLegend)
+enum ImPlotLegendFlags_ {
+    ImPlotLegendFlags_None            = 0,      // default
+    ImPlotLegendFlags_NoButtons       = 1 << 0, // legend icons will not function as hide/show buttons
+    ImPlotLegendFlags_NoHighlightItem = 1 << 1, // plot items will not be highlighted when their legend entry is hovered
+    ImPlotLegendFlags_NoHighlightAxis = 1 << 2, // axes will not be highlighted when legend entries are hovered (only relevant if x/y-axis count > 1)
+    ImPlotLegendFlags_NoMenus         = 1 << 3, // the user will not be able to open context menus with right-click
+    ImPlotLegendFlags_Outside         = 1 << 4, // legend will be rendered outside of the plot area
+    ImPlotLegendFlags_Horizontal      = 1 << 5, // legend entries will be displayed horizontally
+    ImPlotLegendFlags_Sort            = 1 << 6, // legend entries will be displayed in alphabetical order
+};
+
+// Options for mouse hover text (see SetupMouseText)
+enum ImPlotMouseTextFlags_ {
+    ImPlotMouseTextFlags_None        = 0,      // default
+    ImPlotMouseTextFlags_NoAuxAxes   = 1 << 0, // only show the mouse position for primary axes
+    ImPlotMouseTextFlags_NoFormat    = 1 << 1, // axes label formatters won't be used to render text
+    ImPlotMouseTextFlags_ShowAlways  = 1 << 2, // always display mouse position even if plot not hovered
+};
+
+// Options for DragPoint, DragLine, DragRect
+enum ImPlotDragToolFlags_ {
+    ImPlotDragToolFlags_None      = 0,      // default
+    ImPlotDragToolFlags_NoCursors = 1 << 0, // drag tools won't change cursor icons when hovered or held
+    ImPlotDragToolFlags_NoFit     = 1 << 1, // the drag tool won't be considered for plot fits
+    ImPlotDragToolFlags_NoInputs  = 1 << 2, // lock the tool from user inputs
+    ImPlotDragToolFlags_Delayed   = 1 << 3, // tool rendering will be delayed one frame; useful when applying position-constraints
+};
+
+// Flags for ColormapScale
+enum ImPlotColormapScaleFlags_ {
+    ImPlotColormapScaleFlags_None     = 0,      // default
+    ImPlotColormapScaleFlags_NoLabel  = 1 << 0, // the colormap axis label will not be displayed
+    ImPlotColormapScaleFlags_Opposite = 1 << 1, // render the colormap label and tick labels on the opposite side
+    ImPlotColormapScaleFlags_Invert   = 1 << 2, // invert the colormap bar and axis scale (this only affects rendering; if you only want to reverse the scale mapping, make scale_min > scale_max)
+};
+
+// Flags for ANY PlotX function
+enum ImPlotItemFlags_ {
+    ImPlotItemFlags_None     = 0,
+    ImPlotItemFlags_NoLegend = 1 << 0, // the item won't have a legend entry displayed
+    ImPlotItemFlags_NoFit    = 1 << 1, // the item won't be considered for plot fits
+};
+
+// Flags for PlotLine
+enum ImPlotLineFlags_ {
+    ImPlotLineFlags_None        = 0,       // default
+    ImPlotLineFlags_Segments    = 1 << 10, // a line segment will be rendered from every two consecutive points
+    ImPlotLineFlags_Loop        = 1 << 11, // the last and first point will be connected to form a closed loop
+    ImPlotLineFlags_SkipNaN     = 1 << 12, // NaNs values will be skipped instead of rendered as missing data
+    ImPlotLineFlags_NoClip      = 1 << 13, // markers (if displayed) on the edge of a plot will not be clipped
+    ImPlotLineFlags_Shaded      = 1 << 14, // a filled region between the line and horizontal origin will be rendered; use PlotShaded for more advanced cases
+};
+
+// Flags for PlotScatter
+enum ImPlotScatterFlags_ {
+    ImPlotScatterFlags_None   = 0,       // default
+    ImPlotScatterFlags_NoClip = 1 << 10, // markers on the edge of a plot will not be clipped
+};
+
+// Flags for PlotStairs
+enum ImPlotStairsFlags_ {
+    ImPlotStairsFlags_None     = 0,       // default
+    ImPlotStairsFlags_PreStep  = 1 << 10, // the y value is continued constantly to the left from every x position, i.e. the interval (x[i-1], x[i]] has the value y[i]
+    ImPlotStairsFlags_Shaded   = 1 << 11  // a filled region between the stairs and horizontal origin will be rendered; use PlotShaded for more advanced cases
+};
+
+// Flags for PlotShaded (placeholder)
+enum ImPlotShadedFlags_ {
+    ImPlotShadedFlags_None  = 0 // default
+};
+
+// Flags for PlotBars
+enum ImPlotBarsFlags_ {
+    ImPlotBarsFlags_None         = 0,       // default
+    ImPlotBarsFlags_Horizontal   = 1 << 10, // bars will be rendered horizontally on the current y-axis
+};
+
+// Flags for PlotBarGroups
+enum ImPlotBarGroupsFlags_ {
+    ImPlotBarGroupsFlags_None        = 0,       // default
+    ImPlotBarGroupsFlags_Horizontal  = 1 << 10, // bar groups will be rendered horizontally on the current y-axis
+    ImPlotBarGroupsFlags_Stacked     = 1 << 11, // items in a group will be stacked on top of each other
+};
+
+// Flags for PlotErrorBars
+enum ImPlotErrorBarsFlags_ {
+    ImPlotErrorBarsFlags_None       = 0,       // default
+    ImPlotErrorBarsFlags_Horizontal = 1 << 10, // error bars will be rendered horizontally on the current y-axis
+};
+
+// Flags for PlotStems
+enum ImPlotStemsFlags_ {
+    ImPlotStemsFlags_None       = 0,       // default
+    ImPlotStemsFlags_Horizontal = 1 << 10, // stems will be rendered horizontally on the current y-axis
+};
+
+// Flags for PlotInfLines
+enum ImPlotInfLinesFlags_ {
+    ImPlotInfLinesFlags_None       = 0,      // default
+    ImPlotInfLinesFlags_Horizontal = 1 << 10 // lines will be rendered horizontally on the current y-axis
+};
+
+// Flags for PlotPieChart
+enum ImPlotPieChartFlags_ {
+    ImPlotPieChartFlags_None         = 0,       // default
+    ImPlotPieChartFlags_Normalize    = 1 << 10, // force normalization of pie chart values (i.e. always make a full circle if sum < 0)
+    ImPlotPieChartFlags_IgnoreHidden = 1 << 11, // ignore hidden slices when drawing the pie chart (as if they were not there)
+    ImPlotPieChartFlags_Exploding    = 1 << 12  // Explode legend-hovered slice
+};
+
+// Flags for PlotHeatmap
+enum ImPlotHeatmapFlags_ {
+    ImPlotHeatmapFlags_None     = 0,       // default
+    ImPlotHeatmapFlags_ColMajor = 1 << 10, // data will be read in column major order
+};
+
+// Flags for PlotHistogram and PlotHistogram2D
+enum ImPlotHistogramFlags_ {
+    ImPlotHistogramFlags_None       = 0,       // default
+    ImPlotHistogramFlags_Horizontal = 1 << 10, // histogram bars will be rendered horizontally (not supported by PlotHistogram2D)
+    ImPlotHistogramFlags_Cumulative = 1 << 11, // each bin will contain its count plus the counts of all previous bins (not supported by PlotHistogram2D)
+    ImPlotHistogramFlags_Density    = 1 << 12, // counts will be normalized, i.e. the PDF will be visualized, or the CDF will be visualized if Cumulative is also set
+    ImPlotHistogramFlags_NoOutliers = 1 << 13, // exclude values outside the specifed histogram range from the count toward normalizing and cumulative counts
+    ImPlotHistogramFlags_ColMajor   = 1 << 14  // data will be read in column major order (not supported by PlotHistogram)
+};
+
+// Flags for PlotDigital (placeholder)
+enum ImPlotDigitalFlags_ {
+    ImPlotDigitalFlags_None = 0 // default
+};
+
+// Flags for PlotImage (placeholder)
+enum ImPlotImageFlags_ {
+    ImPlotImageFlags_None = 0 // default
+};
+
+// Flags for PlotText
+enum ImPlotTextFlags_ {
+    ImPlotTextFlags_None     = 0,       // default
+    ImPlotTextFlags_Vertical = 1 << 10  // text will be rendered vertically
+};
+
+// Flags for PlotDummy (placeholder)
+enum ImPlotDummyFlags_ {
+    ImPlotDummyFlags_None = 0 // default
+};
+
+// Represents a condition for SetupAxisLimits etc. (same as ImGuiCond, but we only support a subset of those enums)
+enum ImPlotCond_
+{
+    ImPlotCond_None   = ImGuiCond_None,    // No condition (always set the variable), same as _Always
+    ImPlotCond_Always = ImGuiCond_Always,  // No condition (always set the variable)
+    ImPlotCond_Once   = ImGuiCond_Once,    // Set the variable once per runtime session (only the first call will succeed)
+};
+
+// Plot styling colors.
+enum ImPlotCol_ {
+    // item styling colors
+    ImPlotCol_Line,          // plot line/outline color (defaults to next unused color in current colormap)
+    ImPlotCol_Fill,          // plot fill color for bars (defaults to the current line color)
+    ImPlotCol_MarkerOutline, // marker outline color (defaults to the current line color)
+    ImPlotCol_MarkerFill,    // marker fill color (defaults to the current line color)
+    ImPlotCol_ErrorBar,      // error bar color (defaults to ImGuiCol_Text)
+    // plot styling colors
+    ImPlotCol_FrameBg,       // plot frame background color (defaults to ImGuiCol_FrameBg)
+    ImPlotCol_PlotBg,        // plot area background color (defaults to ImGuiCol_WindowBg)
+    ImPlotCol_PlotBorder,    // plot area border color (defaults to ImGuiCol_Border)
+    ImPlotCol_LegendBg,      // legend background color (defaults to ImGuiCol_PopupBg)
+    ImPlotCol_LegendBorder,  // legend border color (defaults to ImPlotCol_PlotBorder)
+    ImPlotCol_LegendText,    // legend text color (defaults to ImPlotCol_InlayText)
+    ImPlotCol_TitleText,     // plot title text color (defaults to ImGuiCol_Text)
+    ImPlotCol_InlayText,     // color of text appearing inside of plots (defaults to ImGuiCol_Text)
+    ImPlotCol_AxisText,      // axis label and tick lables color (defaults to ImGuiCol_Text)
+    ImPlotCol_AxisGrid,      // axis grid color (defaults to 25% ImPlotCol_AxisText)
+    ImPlotCol_AxisTick,      // axis tick color (defaults to AxisGrid)
+    ImPlotCol_AxisBg,        // background color of axis hover region (defaults to transparent)
+    ImPlotCol_AxisBgHovered, // axis hover color (defaults to ImGuiCol_ButtonHovered)
+    ImPlotCol_AxisBgActive,  // axis active color (defaults to ImGuiCol_ButtonActive)
+    ImPlotCol_Selection,     // box-selection color (defaults to yellow)
+    ImPlotCol_Crosshairs,    // crosshairs color (defaults to ImPlotCol_PlotBorder)
+    ImPlotCol_COUNT
+};
+
+// Plot styling variables.
+enum ImPlotStyleVar_ {
+    // item styling variables
+    ImPlotStyleVar_LineWeight,         // float,  plot item line weight in pixels
+    ImPlotStyleVar_Marker,             // int,    marker specification
+    ImPlotStyleVar_MarkerSize,         // float,  marker size in pixels (roughly the marker's "radius")
+    ImPlotStyleVar_MarkerWeight,       // float,  plot outline weight of markers in pixels
+    ImPlotStyleVar_FillAlpha,          // float,  alpha modifier applied to all plot item fills
+    ImPlotStyleVar_ErrorBarSize,       // float,  error bar whisker width in pixels
+    ImPlotStyleVar_ErrorBarWeight,     // float,  error bar whisker weight in pixels
+    ImPlotStyleVar_DigitalBitHeight,   // float,  digital channels bit height (at 1) in pixels
+    ImPlotStyleVar_DigitalBitGap,      // float,  digital channels bit padding gap in pixels
+    // plot styling variables
+    ImPlotStyleVar_PlotBorderSize,     // float,  thickness of border around plot area
+    ImPlotStyleVar_MinorAlpha,         // float,  alpha multiplier applied to minor axis grid lines
+    ImPlotStyleVar_MajorTickLen,       // ImVec2, major tick lengths for X and Y axes
+    ImPlotStyleVar_MinorTickLen,       // ImVec2, minor tick lengths for X and Y axes
+    ImPlotStyleVar_MajorTickSize,      // ImVec2, line thickness of major ticks
+    ImPlotStyleVar_MinorTickSize,      // ImVec2, line thickness of minor ticks
+    ImPlotStyleVar_MajorGridSize,      // ImVec2, line thickness of major grid lines
+    ImPlotStyleVar_MinorGridSize,      // ImVec2, line thickness of minor grid lines
+    ImPlotStyleVar_PlotPadding,        // ImVec2, padding between widget frame and plot area, labels, or outside legends (i.e. main padding)
+    ImPlotStyleVar_LabelPadding,       // ImVec2, padding between axes labels, tick labels, and plot edge
+    ImPlotStyleVar_LegendPadding,      // ImVec2, legend padding from plot edges
+    ImPlotStyleVar_LegendInnerPadding, // ImVec2, legend inner padding from legend edges
+    ImPlotStyleVar_LegendSpacing,      // ImVec2, spacing between legend entries
+    ImPlotStyleVar_MousePosPadding,    // ImVec2, padding between plot edge and interior info text
+    ImPlotStyleVar_AnnotationPadding,  // ImVec2, text padding around annotation labels
+    ImPlotStyleVar_FitPadding,         // ImVec2, additional fit padding as a percentage of the fit extents (e.g. ImVec2(0.1f,0.1f) adds 10% to the fit extents of X and Y)
+    ImPlotStyleVar_PlotDefaultSize,    // ImVec2, default size used when ImVec2(0,0) is passed to BeginPlot
+    ImPlotStyleVar_PlotMinSize,        // ImVec2, minimum size plot frame can be when shrunk
+    ImPlotStyleVar_COUNT
+};
+
+// Axis scale
+enum ImPlotScale_ {
+    ImPlotScale_Linear = 0, // default linear scale
+    ImPlotScale_Time,       // date/time scale
+    ImPlotScale_Log10,      // base 10 logartithmic scale
+    ImPlotScale_SymLog,     // symmetric log scale
+};
+
+// Marker specifications.
+enum ImPlotMarker_ {
+    ImPlotMarker_None = -1, // no marker
+    ImPlotMarker_Circle,    // a circle marker (default)
+    ImPlotMarker_Square,    // a square maker
+    ImPlotMarker_Diamond,   // a diamond marker
+    ImPlotMarker_Up,        // an upward-pointing triangle marker
+    ImPlotMarker_Down,      // an downward-pointing triangle marker
+    ImPlotMarker_Left,      // an leftward-pointing triangle marker
+    ImPlotMarker_Right,     // an rightward-pointing triangle marker
+    ImPlotMarker_Cross,     // a cross marker (not fillable)
+    ImPlotMarker_Plus,      // a plus marker (not fillable)
+    ImPlotMarker_Asterisk,  // a asterisk marker (not fillable)
+    ImPlotMarker_COUNT
+};
+
+// Built-in colormaps
+enum ImPlotColormap_ {
+    ImPlotColormap_Deep     = 0,   // a.k.a. seaborn deep             (qual=true,  n=10) (default)
+    ImPlotColormap_Dark     = 1,   // a.k.a. matplotlib "Set1"        (qual=true,  n=9 )
+    ImPlotColormap_Pastel   = 2,   // a.k.a. matplotlib "Pastel1"     (qual=true,  n=9 )
+    ImPlotColormap_Paired   = 3,   // a.k.a. matplotlib "Paired"      (qual=true,  n=12)
+    ImPlotColormap_Viridis  = 4,   // a.k.a. matplotlib "viridis"     (qual=false, n=11)
+    ImPlotColormap_Plasma   = 5,   // a.k.a. matplotlib "plasma"      (qual=false, n=11)
+    ImPlotColormap_Hot      = 6,   // a.k.a. matplotlib/MATLAB "hot"  (qual=false, n=11)
+    ImPlotColormap_Cool     = 7,   // a.k.a. matplotlib/MATLAB "cool" (qual=false, n=11)
+    ImPlotColormap_Pink     = 8,   // a.k.a. matplotlib/MATLAB "pink" (qual=false, n=11)
+    ImPlotColormap_Jet      = 9,   // a.k.a. MATLAB "jet"             (qual=false, n=11)
+    ImPlotColormap_Twilight = 10,  // a.k.a. matplotlib "twilight"    (qual=false, n=11)
+    ImPlotColormap_RdBu     = 11,  // red/blue, Color Brewer          (qual=false, n=11)
+    ImPlotColormap_BrBG     = 12,  // brown/blue-green, Color Brewer  (qual=false, n=11)
+    ImPlotColormap_PiYG     = 13,  // pink/yellow-green, Color Brewer (qual=false, n=11)
+    ImPlotColormap_Spectral = 14,  // color spectrum, Color Brewer    (qual=false, n=11)
+    ImPlotColormap_Greys    = 15,  // white/black                     (qual=false, n=2 )
+};
+
+// Used to position items on a plot (e.g. legends, labels, etc.)
+enum ImPlotLocation_ {
+    ImPlotLocation_Center    = 0,                                          // center-center
+    ImPlotLocation_North     = 1 << 0,                                     // top-center
+    ImPlotLocation_South     = 1 << 1,                                     // bottom-center
+    ImPlotLocation_West      = 1 << 2,                                     // center-left
+    ImPlotLocation_East      = 1 << 3,                                     // center-right
+    ImPlotLocation_NorthWest = ImPlotLocation_North | ImPlotLocation_West, // top-left
+    ImPlotLocation_NorthEast = ImPlotLocation_North | ImPlotLocation_East, // top-right
+    ImPlotLocation_SouthWest = ImPlotLocation_South | ImPlotLocation_West, // bottom-left
+    ImPlotLocation_SouthEast = ImPlotLocation_South | ImPlotLocation_East  // bottom-right
+};
+
+// Enums for different automatic histogram binning methods (k = bin count or w = bin width)
+enum ImPlotBin_ {
+    ImPlotBin_Sqrt    = -1, // k = sqrt(n)
+    ImPlotBin_Sturges = -2, // k = 1 + log2(n)
+    ImPlotBin_Rice    = -3, // k = 2 * cbrt(n)
+    ImPlotBin_Scott   = -4, // w = 3.49 * sigma / cbrt(n)
+};
+
+// Double precision version of ImVec2 used by ImPlot. Extensible by end users.
+IM_MSVC_RUNTIME_CHECKS_OFF
+struct ImPlotPoint {
+    double x, y;
+    constexpr ImPlotPoint()                     : x(0.0), y(0.0) { }
+    constexpr ImPlotPoint(double _x, double _y) : x(_x), y(_y) { }
+    constexpr ImPlotPoint(const ImVec2& p)      : x((double)p.x), y((double)p.y) { }
+    double& operator[] (size_t idx)             { IM_ASSERT(idx == 0 || idx == 1); return ((double*)(void*)(char*)this)[idx]; }
+    double  operator[] (size_t idx) const       { IM_ASSERT(idx == 0 || idx == 1); return ((const double*)(const void*)(const char*)this)[idx]; }
+#ifdef IMPLOT_POINT_CLASS_EXTRA
+    IMPLOT_POINT_CLASS_EXTRA     // Define additional constructors and implicit cast operators in imconfig.h
+                                 // to convert back and forth between your math types and ImPlotPoint.
+#endif
+};
+IM_MSVC_RUNTIME_CHECKS_RESTORE
+
+// Range defined by a min/max value.
+struct ImPlotRange {
+    double Min, Max;
+    constexpr ImPlotRange()                         : Min(0.0), Max(0.0) { }
+    constexpr ImPlotRange(double _min, double _max) : Min(_min), Max(_max) { }
+    bool Contains(double value) const               { return value >= Min && value <= Max;                      }
+    double Size() const                             { return Max - Min;                                         }
+    double Clamp(double value) const                { return (value < Min) ? Min : (value > Max) ? Max : value; }
+};
+
+// Combination of two range limits for X and Y axes. Also an AABB defined by Min()/Max().
+struct ImPlotRect {
+    ImPlotRange X, Y;
+    constexpr ImPlotRect()                                                       : X(0.0,0.0), Y(0.0,0.0) { }
+    constexpr ImPlotRect(double x_min, double x_max, double y_min, double y_max) : X(x_min, x_max), Y(y_min, y_max) { }
+    bool Contains(const ImPlotPoint& p) const                                    { return Contains(p.x, p.y);                 }
+    bool Contains(double x, double y) const                                      { return X.Contains(x) && Y.Contains(y);     }
+    ImPlotPoint Size() const                                                     { return ImPlotPoint(X.Size(), Y.Size());    }
+    ImPlotPoint Clamp(const ImPlotPoint& p)                                      { return Clamp(p.x, p.y);                    }
+    ImPlotPoint Clamp(double x, double y)                                        { return ImPlotPoint(X.Clamp(x),Y.Clamp(y)); }
+    ImPlotPoint Min() const                                                      { return ImPlotPoint(X.Min, Y.Min);          }
+    ImPlotPoint Max() const                                                      { return ImPlotPoint(X.Max, Y.Max);          }
+};
+
+// Plot style structure
+struct ImPlotStyle {
+    // item styling variables
+    float   LineWeight;              // = 1,      item line weight in pixels
+    int     Marker;                  // = ImPlotMarker_None, marker specification
+    float   MarkerSize;              // = 4,      marker size in pixels (roughly the marker's "radius")
+    float   MarkerWeight;            // = 1,      outline weight of markers in pixels
+    float   FillAlpha;               // = 1,      alpha modifier applied to plot fills
+    float   ErrorBarSize;            // = 5,      error bar whisker width in pixels
+    float   ErrorBarWeight;          // = 1.5,    error bar whisker weight in pixels
+    float   DigitalBitHeight;        // = 8,      digital channels bit height (at y = 1.0f) in pixels
+    float   DigitalBitGap;           // = 4,      digital channels bit padding gap in pixels
+    // plot styling variables
+    float   PlotBorderSize;          // = 1,      line thickness of border around plot area
+    float   MinorAlpha;              // = 0.25    alpha multiplier applied to minor axis grid lines
+    ImVec2  MajorTickLen;            // = 10,10   major tick lengths for X and Y axes
+    ImVec2  MinorTickLen;            // = 5,5     minor tick lengths for X and Y axes
+    ImVec2  MajorTickSize;           // = 1,1     line thickness of major ticks
+    ImVec2  MinorTickSize;           // = 1,1     line thickness of minor ticks
+    ImVec2  MajorGridSize;           // = 1,1     line thickness of major grid lines
+    ImVec2  MinorGridSize;           // = 1,1     line thickness of minor grid lines
+    ImVec2  PlotPadding;             // = 10,10   padding between widget frame and plot area, labels, or outside legends (i.e. main padding)
+    ImVec2  LabelPadding;            // = 5,5     padding between axes labels, tick labels, and plot edge
+    ImVec2  LegendPadding;           // = 10,10   legend padding from plot edges
+    ImVec2  LegendInnerPadding;      // = 5,5     legend inner padding from legend edges
+    ImVec2  LegendSpacing;           // = 5,0     spacing between legend entries
+    ImVec2  MousePosPadding;         // = 10,10   padding between plot edge and interior mouse location text
+    ImVec2  AnnotationPadding;       // = 2,2     text padding around annotation labels
+    ImVec2  FitPadding;              // = 0,0     additional fit padding as a percentage of the fit extents (e.g. ImVec2(0.1f,0.1f) adds 10% to the fit extents of X and Y)
+    ImVec2  PlotDefaultSize;         // = 400,300 default size used when ImVec2(0,0) is passed to BeginPlot
+    ImVec2  PlotMinSize;             // = 200,150 minimum size plot frame can be when shrunk
+    // style colors
+    ImVec4  Colors[ImPlotCol_COUNT]; // Array of styling colors. Indexable with ImPlotCol_ enums.
+    // colormap
+    ImPlotColormap Colormap;         // The current colormap. Set this to either an ImPlotColormap_ enum or an index returned by AddColormap.
+    // settings/flags
+    bool    UseLocalTime;            // = false,  axis labels will be formatted for your timezone when ImPlotAxisFlag_Time is enabled
+    bool    UseISO8601;              // = false,  dates will be formatted according to ISO 8601 where applicable (e.g. YYYY-MM-DD, YYYY-MM, --MM-DD, etc.)
+    bool    Use24HourClock;          // = false,  times will be formatted using a 24 hour clock
+    IMPLOT_API ImPlotStyle();
+};
+
+// Support for legacy versions
+#if (IMGUI_VERSION_NUM < 18716) // Renamed in 1.88
+#define ImGuiMod_None       0
+#define ImGuiMod_Ctrl       ImGuiKeyModFlags_Ctrl
+#define ImGuiMod_Shift      ImGuiKeyModFlags_Shift
+#define ImGuiMod_Alt        ImGuiKeyModFlags_Alt
+#define ImGuiMod_Super      ImGuiKeyModFlags_Super
+#elif (IMGUI_VERSION_NUM < 18823) // Renamed in 1.89, sorry
+#define ImGuiMod_None       0
+#define ImGuiMod_Ctrl       ImGuiModFlags_Ctrl
+#define ImGuiMod_Shift      ImGuiModFlags_Shift
+#define ImGuiMod_Alt        ImGuiModFlags_Alt
+#define ImGuiMod_Super      ImGuiModFlags_Super
 #endif
 
-#define CHECKBOX_FLAG(flags, flag) ImGui::CheckboxFlags(#flag, (unsigned int*)&flags, flag)
-
-#if !defined(IMGUI_DISABLE_DEMO_WINDOWS)
-
-// Encapsulates examples for customizing ImPlot.
-namespace MyImPlot {
-
-// Example for Custom Data and Getters section.
-struct Vector2f {
-    Vector2f(float _x, float _y) { x = _x; y = _y; }
-    float x, y;
+// Input mapping structure. Default values listed. See also MapInputDefault, MapInputReverse.
+struct ImPlotInputMap {
+    ImGuiMouseButton Pan;           // LMB    enables panning when held,
+    int              PanMod;        // none   optional modifier that must be held for panning/fitting
+    ImGuiMouseButton Fit;           // LMB    initiates fit when double clicked
+    ImGuiMouseButton Select;        // RMB    begins box selection when pressed and confirms selection when released
+    ImGuiMouseButton SelectCancel;  // LMB    cancels active box selection when pressed; cannot be same as Select
+    int              SelectMod;     // none   optional modifier that must be held for box selection
+    int              SelectHorzMod; // Alt    expands active box selection horizontally to plot edge when held
+    int              SelectVertMod; // Shift  expands active box selection vertically to plot edge when held
+    ImGuiMouseButton Menu;          // RMB    opens context menus (if enabled) when clicked
+    int              OverrideMod;   // Ctrl   when held, all input is ignored; used to enable axis/plots as DND sources
+    int              ZoomMod;       // none   optional modifier that must be held for scroll wheel zooming
+    float            ZoomRate;      // 0.1f   zoom rate for scroll (e.g. 0.1f = 10% plot range every scroll click); make negative to invert
+    IMPLOT_API ImPlotInputMap();
 };
 
-// Example for Custom Data and Getters section.
-struct WaveData {
-    double X, Amp, Freq, Offset;
-    WaveData(double x, double amp, double freq, double offset) { X = x; Amp = amp; Freq = freq; Offset = offset; }
-};
-ImPlotPoint SineWave(int idx, void* wave_data);
-ImPlotPoint SawWave(int idx, void* wave_data);
-ImPlotPoint Spiral(int idx, void* wave_data);
+//-----------------------------------------------------------------------------
+// [SECTION] Callbacks
+//-----------------------------------------------------------------------------
 
-// Example for Tables section.
-void Sparkline(const char* id, const float* values, int count, float min_v, float max_v, int offset, const ImVec4& col, const ImVec2& size);
+// Callback signature for axis tick label formatter.
+typedef int (*ImPlotFormatter)(double value, char* buff, int size, void* user_data);
 
-// Example for Custom Plotters and Tooltips section.
-void PlotCandlestick(const char* label_id, const double* xs, const double* opens, const double* closes, const double* lows, const double* highs, int count, bool tooltip = true, float width_percent = 0.25f, ImVec4 bullCol = ImVec4(0,1,0,1), ImVec4 bearCol = ImVec4(1,0,0,1));
+// Callback signature for data getter.
+typedef ImPlotPoint (*ImPlotGetter)(int idx, void* user_data);
 
-// Example for Custom Styles section.
-void StyleSeaborn();
-
-} // namespace MyImPlot
+// Callback signature for axis transform.
+typedef double (*ImPlotTransform)(double value, void* user_data);
 
 namespace ImPlot {
 
-template <typename T>
-inline T RandomRange(T min, T max) {
-    T scale = rand() / (T) RAND_MAX;
-    return min + scale * ( max - min );
-}
-
-ImVec4 RandomColor() {
-    ImVec4 col;
-    col.x = RandomRange(0.0f,1.0f);
-    col.y = RandomRange(0.0f,1.0f);
-    col.z = RandomRange(0.0f,1.0f);
-    col.w = 1.0f;
-    return col;
-}
-
-double RandomGauss() {
-	static double V1, V2, S;
-	static int phase = 0;
-	double X;
-	if(phase == 0) {
-		do {
-			double U1 = (double)rand() / RAND_MAX;
-			double U2 = (double)rand() / RAND_MAX;
-			V1 = 2 * U1 - 1;
-			V2 = 2 * U2 - 1;
-			S = V1 * V1 + V2 * V2;
-			} while(S >= 1 || S == 0);
-
-		X = V1 * sqrt(-2 * log(S) / S);
-	} else
-		X = V2 * sqrt(-2 * log(S) / S);
-	phase = 1 - phase;
-	return X;
-}
-
-template <int N>
-struct NormalDistribution {
-    NormalDistribution(double mean, double sd) {
-        for (int i = 0; i < N; ++i)
-            Data[i] = RandomGauss()*sd + mean;
-    }
-    double Data[N];
-};
-
-// utility structure for realtime plot
-struct ScrollingBuffer {
-    int MaxSize;
-    int Offset;
-    ImVector<ImVec2> Data;
-    ScrollingBuffer(int max_size = 2000) {
-        MaxSize = max_size;
-        Offset  = 0;
-        Data.reserve(MaxSize);
-    }
-    void AddPoint(float x, float y) {
-        if (Data.size() < MaxSize)
-            Data.push_back(ImVec2(x,y));
-        else {
-            Data[Offset] = ImVec2(x,y);
-            Offset =  (Offset + 1) % MaxSize;
-        }
-    }
-    void Erase() {
-        if (Data.size() > 0) {
-            Data.shrink(0);
-            Offset  = 0;
-        }
-    }
-};
-
-// utility structure for realtime plot
-struct RollingBuffer {
-    float Span;
-    ImVector<ImVec2> Data;
-    RollingBuffer() {
-        Span = 10.0f;
-        Data.reserve(2000);
-    }
-    void AddPoint(float x, float y) {
-        float xmod = fmodf(x, Span);
-        if (!Data.empty() && xmod < Data.back().x)
-            Data.shrink(0);
-        Data.push_back(ImVec2(xmod, y));
-    }
-};
-
-// Huge data used by Time Formatting example (~500 MB allocation!)
-struct HugeTimeData {
-    HugeTimeData(double min) {
-        Ts = new double[Size];
-        Ys = new double[Size];
-        for (int i = 0; i < Size; ++i) {
-            Ts[i] = min + i;
-            Ys[i] = GetY(Ts[i]);
-        }
-    }
-    ~HugeTimeData() { delete[] Ts;  delete[] Ys; }
-    static double GetY(double t) {
-        return 0.5 + 0.25 * sin(t/86400/12) +  0.005 * sin(t/3600);
-    }
-    double* Ts;
-    double* Ys;
-    static const int Size = 60*60*24*366;
-};
-
 //-----------------------------------------------------------------------------
-// [SECTION] Demo Functions
+// [SECTION] Contexts
 //-----------------------------------------------------------------------------
 
-void Demo_Help() {
-    ImGui::Text("ABOUT THIS DEMO:");
-    ImGui::BulletText("Sections below are demonstrating many aspects of the library.");
-    ImGui::BulletText("The \"Tools\" menu above gives access to: Style Editors (ImPlot/ImGui)\n"
-                        "and Metrics (general purpose Dear ImGui debugging tool).");
-    ImGui::Separator();
-    ImGui::Text("PROGRAMMER GUIDE:");
-    ImGui::BulletText("See the ShowDemoWindow() code in implot_demo.cpp. <- you are here!");
-    ImGui::BulletText("If you see visual artifacts, do one of the following:");
-    ImGui::Indent();
-    ImGui::BulletText("Handle ImGuiBackendFlags_RendererHasVtxOffset for 16-bit indices in your backend.");
-    ImGui::BulletText("Or, enable 32-bit indices in imconfig.h.");
-    ImGui::BulletText("Your current configuration is:");
-    ImGui::Indent();
-    ImGui::BulletText("ImDrawIdx: %d-bit", (int)(sizeof(ImDrawIdx) * 8));
-    ImGui::BulletText("ImGuiBackendFlags_RendererHasVtxOffset: %s", (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset) ? "True" : "False");
-    ImGui::Unindent();
-    ImGui::Unindent();
-    ImGui::Separator();
-    ImGui::Text("USER GUIDE:");
-    ShowUserGuide();
-}
+// Creates a new ImPlot context. Call this after ImGui::CreateContext.
+IMPLOT_API ImPlotContext* CreateContext();
+// Destroys an ImPlot context. Call this before ImGui::DestroyContext. nullptr = destroy current context.
+IMPLOT_API void DestroyContext(ImPlotContext* ctx = nullptr);
+// Returns the current ImPlot context. nullptr if no context has ben set.
+IMPLOT_API ImPlotContext* GetCurrentContext();
+// Sets the current ImPlot context.
+IMPLOT_API void SetCurrentContext(ImPlotContext* ctx);
+
+// Sets the current **ImGui** context. This is ONLY necessary if you are compiling
+// ImPlot as a DLL (not recommended) separate from your ImGui compilation. It
+// sets the global variable GImGui, which is not shared across DLL boundaries.
+// See GImGui documentation in imgui.cpp for more details.
+IMPLOT_API void SetImGuiContext(ImGuiContext* ctx);
 
 //-----------------------------------------------------------------------------
-
-void ButtonSelector(const char* label, ImGuiMouseButton* b) {
-    ImGui::PushID(label);
-    if (ImGui::RadioButton("LMB",*b == ImGuiMouseButton_Left))
-        *b = ImGuiMouseButton_Left;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("RMB",*b == ImGuiMouseButton_Right))
-        *b = ImGuiMouseButton_Right;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("MMB",*b == ImGuiMouseButton_Middle))
-        *b = ImGuiMouseButton_Middle;
-    ImGui::PopID();
-}
-
-void ModSelector(const char* label, int* k) {
-    ImGui::PushID(label);
-    ImGui::CheckboxFlags("Ctrl", (unsigned int*)k, ImGuiMod_Ctrl); ImGui::SameLine();
-    ImGui::CheckboxFlags("Shift", (unsigned int*)k, ImGuiMod_Shift); ImGui::SameLine();
-    ImGui::CheckboxFlags("Alt", (unsigned int*)k, ImGuiMod_Alt); ImGui::SameLine();
-    ImGui::CheckboxFlags("Super", (unsigned int*)k, ImGuiMod_Super);
-    ImGui::PopID();
-}
-
-void InputMapping(const char* label, ImGuiMouseButton* b, int* k) {
-    ImGui::LabelText("##","%s",label);
-    if (b != nullptr) {
-        ImGui::SameLine(100);
-        ButtonSelector(label,b);
-    }
-    if (k != nullptr) {
-        ImGui::SameLine(300);
-        ModSelector(label,k);
-    }
-}
-
-void ShowInputMapping() {
-    ImPlotInputMap& map = ImPlot::GetInputMap();
-    InputMapping("Pan",&map.Pan,&map.PanMod);
-    InputMapping("Fit",&map.Fit,nullptr);
-    InputMapping("Select",&map.Select,&map.SelectMod);
-    InputMapping("SelectHorzMod",nullptr,&map.SelectHorzMod);
-    InputMapping("SelectVertMod",nullptr,&map.SelectVertMod);
-    InputMapping("SelectCancel",&map.SelectCancel,nullptr);
-    InputMapping("Menu",&map.Menu,nullptr);
-    InputMapping("OverrideMod",nullptr,&map.OverrideMod);
-    InputMapping("ZoomMod",nullptr,&map.ZoomMod);
-    ImGui::SliderFloat("ZoomRate",&map.ZoomRate,-1,1);
-}
-
-void Demo_Config() {
-    ImGui::ShowFontSelector("Font");
-    ImGui::ShowStyleSelector("ImGui Style");
-    ImPlot::ShowStyleSelector("ImPlot Style");
-    ImPlot::ShowColormapSelector("ImPlot Colormap");
-    ImPlot::ShowInputMapSelector("Input Map");
-    ImGui::Separator();
-    ImGui::Checkbox("Use Local Time", &ImPlot::GetStyle().UseLocalTime);
-    ImGui::Checkbox("Use ISO 8601", &ImPlot::GetStyle().UseISO8601);
-    ImGui::Checkbox("Use 24 Hour Clock", &ImPlot::GetStyle().Use24HourClock);
-    ImGui::Separator();
-    if (ImPlot::BeginPlot("Preview")) {
-        static double now = (double)time(nullptr);
-        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
-        ImPlot::SetupAxisLimits(ImAxis_X1, now, now + 24*3600);
-        for (int i = 0; i < 10; ++i) {
-            double x[2] = {now, now + 24*3600};
-            double y[2] = {0,i/9.0};
-            ImGui::PushID(i);
-            ImPlot::PlotLine("##Line",x,y,2);
-            ImGui::PopID();
-        }
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Begin/End Plot
 //-----------------------------------------------------------------------------
 
-void Demo_LinePlots() {
-    static float xs1[1001], ys1[1001];
-    for (int i = 0; i < 1001; ++i) {
-        xs1[i] = i * 0.001f;
-        ys1[i] = 0.5f + 0.5f * sinf(50 * (xs1[i] + (float)ImGui::GetTime() / 10));
-    }
-    static double xs2[20], ys2[20];
-    for (int i = 0; i < 20; ++i) {
-        xs2[i] = i * 1/19.0f;
-        ys2[i] = xs2[i] * xs2[i];
-    }
-    if (ImPlot::BeginPlot("Line Plots")) {
-        ImPlot::SetupAxes("x","y");
-        ImPlot::PlotLine("f(x)", xs1, ys1, 1001);
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle);
-        ImPlot::PlotLine("g(x)", xs2, ys2, 20,ImPlotLineFlags_Segments);
-        ImPlot::EndPlot();
-    }
-}
+// Starts a 2D plotting context. If this function returns true, EndPlot() MUST
+// be called! You are encouraged to use the following convention:
+//
+// if (BeginPlot(...)) {
+//     PlotLine(...);
+//     ...
+//     EndPlot();
+// }
+//
+// Important notes:
+//
+// - #title_id must be unique to the current ImGui ID scope. If you need to avoid ID
+//   collisions or don't want to display a title in the plot, use double hashes
+//   (e.g. "MyPlot##HiddenIdText" or "##NoTitle").
+// - #size is the **frame** size of the plot widget, not the plot area. The default
+//   size of plots (i.e. when ImVec2(0,0)) can be modified in your ImPlotStyle.
+IMPLOT_API bool BeginPlot(const char* title_id, const ImVec2& size=ImVec2(-1,0), ImPlotFlags flags=0);
+
+// Only call EndPlot() if BeginPlot() returns true! Typically called at the end
+// of an if statement conditioned on BeginPlot(). See example above.
+IMPLOT_API void EndPlot();
 
 //-----------------------------------------------------------------------------
-
-void Demo_FilledLinePlots() {
-    static double xs1[101], ys1[101], ys2[101], ys3[101];
-    srand(0);
-    for (int i = 0; i < 101; ++i) {
-        xs1[i] = (float)i;
-        ys1[i] = RandomRange(400.0,450.0);
-        ys2[i] = RandomRange(275.0,350.0);
-        ys3[i] = RandomRange(150.0,225.0);
-    }
-    static bool show_lines = true;
-    static bool show_fills = true;
-    static float fill_ref = 0;
-    static int shade_mode = 0;
-    static ImPlotShadedFlags flags = 0;
-    ImGui::Checkbox("Lines",&show_lines); ImGui::SameLine();
-    ImGui::Checkbox("Fills",&show_fills);
-    if (show_fills) {
-        ImGui::SameLine();
-        if (ImGui::RadioButton("To -INF",shade_mode == 0))
-            shade_mode = 0;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("To +INF",shade_mode == 1))
-            shade_mode = 1;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("To Ref",shade_mode == 2))
-            shade_mode = 2;
-        if (shade_mode == 2) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(100);
-            ImGui::DragFloat("##Ref",&fill_ref, 1, -100, 500);
-        }
-    }
-
-    if (ImPlot::BeginPlot("Stock Prices")) {
-        ImPlot::SetupAxes("Days","Price");
-        ImPlot::SetupAxesLimits(0,100,0,500);
-        if (show_fills) {
-            ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, 0.25f);
-            ImPlot::PlotShaded("Stock 1", xs1, ys1, 101, shade_mode == 0 ? -INFINITY : shade_mode == 1 ? INFINITY : fill_ref, flags);
-            ImPlot::PlotShaded("Stock 2", xs1, ys2, 101, shade_mode == 0 ? -INFINITY : shade_mode == 1 ? INFINITY : fill_ref, flags);
-            ImPlot::PlotShaded("Stock 3", xs1, ys3, 101, shade_mode == 0 ? -INFINITY : shade_mode == 1 ? INFINITY : fill_ref, flags);
-            ImPlot::PopStyleVar();
-        }
-        if (show_lines) {
-            ImPlot::PlotLine("Stock 1", xs1, ys1, 101);
-            ImPlot::PlotLine("Stock 2", xs1, ys2, 101);
-            ImPlot::PlotLine("Stock 3", xs1, ys3, 101);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Begin/End Subplots
 //-----------------------------------------------------------------------------
 
-void Demo_ShadedPlots() {
-    static float xs[1001], ys[1001], ys1[1001], ys2[1001], ys3[1001], ys4[1001];
-    srand(0);
-    for (int i = 0; i < 1001; ++i) {
-        xs[i]  = i * 0.001f;
-        ys[i]  = 0.25f + 0.25f * sinf(25 * xs[i]) * sinf(5 * xs[i]) + RandomRange(-0.01f, 0.01f);
-        ys1[i] = ys[i] + RandomRange(0.1f, 0.12f);
-        ys2[i] = ys[i] - RandomRange(0.1f, 0.12f);
-        ys3[i] = 0.75f + 0.2f * sinf(25 * xs[i]);
-        ys4[i] = 0.75f + 0.1f * cosf(25 * xs[i]);
-    }
-    static float alpha = 0.25f;
-    ImGui::DragFloat("Alpha",&alpha,0.01f,0,1);
+// Starts a subdivided plotting context. If the function returns true,
+// EndSubplots() MUST be called! Call BeginPlot/EndPlot AT MOST [rows*cols]
+// times in  between the begining and end of the subplot context. Plots are
+// added in row major order.
+//
+// Example:
+//
+// if (BeginSubplots("My Subplot",2,3,ImVec2(800,400)) {
+//     for (int i = 0; i < 6; ++i) {
+//         if (BeginPlot(...)) {
+//             ImPlot::PlotLine(...);
+//             ...
+//             EndPlot();
+//         }
+//     }
+//     EndSubplots();
+// }
+//
+// Produces:
+//
+// [0] | [1] | [2]
+// ----|-----|----
+// [3] | [4] | [5]
+//
+// Important notes:
+//
+// - #title_id must be unique to the current ImGui ID scope. If you need to avoid ID
+//   collisions or don't want to display a title in the plot, use double hashes
+//   (e.g. "MySubplot##HiddenIdText" or "##NoTitle").
+// - #rows and #cols must be greater than 0.
+// - #size is the size of the entire grid of subplots, not the individual plots
+// - #row_ratios and #col_ratios must have AT LEAST #rows and #cols elements,
+//   respectively. These are the sizes of the rows and columns expressed in ratios.
+//   If the user adjusts the dimensions, the arrays are updated with new ratios.
+//
+// Important notes regarding BeginPlot from inside of BeginSubplots:
+//
+// - The #title_id parameter of _BeginPlot_ (see above) does NOT have to be
+//   unique when called inside of a subplot context. Subplot IDs are hashed
+//   for your convenience so you don't have call PushID or generate unique title
+//   strings. Simply pass an empty string to BeginPlot unless you want to title
+//   each subplot.
+// - The #size parameter of _BeginPlot_ (see above) is ignored when inside of a
+//   subplot context. The actual size of the subplot will be based on the
+//   #size value you pass to _BeginSubplots_ and #row/#col_ratios if provided.
 
-    if (ImPlot::BeginPlot("Shaded Plots")) {
-        ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, alpha);
-        ImPlot::PlotShaded("Uncertain Data",xs,ys1,ys2,1001);
-        ImPlot::PlotLine("Uncertain Data", xs, ys, 1001);
-        ImPlot::PlotShaded("Overlapping",xs,ys3,ys4,1001);
-        ImPlot::PlotLine("Overlapping",xs,ys3,1001);
-        ImPlot::PlotLine("Overlapping",xs,ys4,1001);
-        ImPlot::PopStyleVar();
-        ImPlot::EndPlot();
-    }
-}
+IMPLOT_API bool BeginSubplots(const char* title_id,
+                             int rows,
+                             int cols,
+                             const ImVec2& size,
+                             ImPlotSubplotFlags flags = 0,
+                             float* row_ratios        = nullptr,
+                             float* col_ratios        = nullptr);
 
-//-----------------------------------------------------------------------------
-
-void Demo_ScatterPlots() {
-    srand(0);
-    static float xs1[100], ys1[100];
-    for (int i = 0; i < 100; ++i) {
-        xs1[i] = i * 0.01f;
-        ys1[i] = xs1[i] + 0.1f * ((float)rand() / (float)RAND_MAX);
-    }
-    static float xs2[50], ys2[50];
-    for (int i = 0; i < 50; i++) {
-        xs2[i] = 0.25f + 0.2f * ((float)rand() / (float)RAND_MAX);
-        ys2[i] = 0.75f + 0.2f * ((float)rand() / (float)RAND_MAX);
-    }
-
-    if (ImPlot::BeginPlot("Scatter Plot")) {
-        ImPlot::PlotScatter("Data 1", xs1, ys1, 100);
-        ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, 0.25f);
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Square, 6, ImPlot::GetColormapColor(1), IMPLOT_AUTO, ImPlot::GetColormapColor(1));
-        ImPlot::PlotScatter("Data 2", xs2, ys2, 50);
-        ImPlot::PopStyleVar();
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_StairstepPlots() {
-    static float ys1[21], ys2[21];
-    for (int i = 0; i < 21; ++i) {
-        ys1[i] = 0.75f + 0.2f * sinf(10 * i * 0.05f);
-        ys2[i] = 0.25f + 0.2f * sinf(10 * i * 0.05f);
-    }
-    static ImPlotStairsFlags flags = 0;
-    CHECKBOX_FLAG(flags, ImPlotStairsFlags_Shaded);
-    if (ImPlot::BeginPlot("Stairstep Plot")) {
-        ImPlot::SetupAxes("x","f(x)");
-        ImPlot::SetupAxesLimits(0,1,0,1);
-
-        ImPlot::PushStyleColor(ImPlotCol_Line, ImVec4(0.5f,0.5f,0.5f,1.0f));
-        ImPlot::PlotLine("##1",ys1,21,0.05f);
-        ImPlot::PlotLine("##2",ys2,21,0.05f);
-        ImPlot::PopStyleColor();
-
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle);
-        ImPlot::SetNextFillStyle(IMPLOT_AUTO_COL, 0.25f);
-        ImPlot::PlotStairs("Post Step (default)", ys1, 21, 0.05f, 0, flags);
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle);
-        ImPlot::SetNextFillStyle(IMPLOT_AUTO_COL, 0.25f);
-        ImPlot::PlotStairs("Pre Step", ys2, 21, 0.05f, 0, flags|ImPlotStairsFlags_PreStep);
-
-        ImPlot::EndPlot();
-    }
-}
+// Only call EndSubplots() if BeginSubplots() returns true! Typically called at the end
+// of an if statement conditioned on BeginSublots(). See example above.
+IMPLOT_API void EndSubplots();
 
 //-----------------------------------------------------------------------------
-
-void Demo_BarPlots() {
-    static ImS8  data[10] = {1,2,3,4,5,6,7,8,9,10};
-    if (ImPlot::BeginPlot("Bar Plot")) {
-        ImPlot::PlotBars("Vertical",data,10,0.7,1);
-        ImPlot::PlotBars("Horizontal",data,10,0.4,1,ImPlotBarsFlags_Horizontal);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Setup
 //-----------------------------------------------------------------------------
 
-void Demo_BarGroups() {
-    static ImS8  data[30] = {83, 67, 23, 89, 83, 78, 91, 82, 85, 90,  // midterm
-                             80, 62, 56, 99, 55, 78, 88, 78, 90, 100, // final
-                             80, 69, 52, 92, 72, 78, 75, 76, 89, 95}; // course
+// The following API allows you to setup and customize various aspects of the
+// current plot. The functions should be called immediately after BeginPlot
+// and before any other API calls. Typical usage is as follows:
 
-    static const char*  ilabels[]   = {"Midterm Exam","Final Exam","Course Grade"};
-    static const char*  glabels[]   = {"S1","S2","S3","S4","S5","S6","S7","S8","S9","S10"};
-    static const double positions[] = {0,1,2,3,4,5,6,7,8,9};
+// if (BeginPlot(...)) {                     1) begin a new plot
+//     SetupAxis(ImAxis_X1, "My X-Axis");    2) make Setup calls
+//     SetupAxis(ImAxis_Y1, "My Y-Axis");
+//     SetupLegend(ImPlotLocation_North);
+//     ...
+//     SetupFinish();                        3) [optional] explicitly finish setup
+//     PlotLine(...);                        4) plot items
+//     ...
+//     EndPlot();                            5) end the plot
+// }
+//
+// Important notes:
+//
+// - Always call Setup code at the top of your BeginPlot conditional statement.
+// - Setup is locked once you start plotting or explicitly call SetupFinish.
+//   Do NOT call Setup code after you begin plotting or after you make
+//   any non-Setup API calls (e.g. utils like PlotToPixels also lock Setup)
+// - Calling SetupFinish is OPTIONAL, but probably good practice. If you do not
+//   call it yourself, then the first subsequent plotting or utility function will
+//   call it for you.
 
-    static int items  = 3;
-    static int groups = 10;
-    static float size = 0.67f;
+// Enables an axis or sets the label and/or flags for an existing axis. Leave #label = nullptr for no label.
+IMPLOT_API void SetupAxis(ImAxis axis, const char* label=nullptr, ImPlotAxisFlags flags=0);
+// Sets an axis range limits. If ImPlotCond_Always is used, the axes limits will be locked. Inversion with v_min > v_max is not supported; use SetupAxisLimits instead.
+IMPLOT_API void SetupAxisLimits(ImAxis axis, double v_min, double v_max, ImPlotCond cond = ImPlotCond_Once);
+// Links an axis range limits to external values. Set to nullptr for no linkage. The pointer data must remain valid until EndPlot.
+IMPLOT_API void SetupAxisLinks(ImAxis axis, double* link_min, double* link_max);
+// Sets the format of numeric axis labels via formater specifier (default="%g"). Formated values will be double (i.e. use %f).
+IMPLOT_API void SetupAxisFormat(ImAxis axis, const char* fmt);
+// Sets the format of numeric axis labels via formatter callback. Given #value, write a label into #buff. Optionally pass user data.
+IMPLOT_API void SetupAxisFormat(ImAxis axis, ImPlotFormatter formatter, void* data=nullptr);
+// Sets an axis' ticks and optionally the labels. To keep the default ticks, set #keep_default=true.
+IMPLOT_API void SetupAxisTicks(ImAxis axis, const double* values, int n_ticks, const char* const labels[]=nullptr, bool keep_default=false);
+// Sets an axis' ticks and optionally the labels for the next plot. To keep the default ticks, set #keep_default=true.
+IMPLOT_API void SetupAxisTicks(ImAxis axis, double v_min, double v_max, int n_ticks, const char* const labels[]=nullptr, bool keep_default=false);
+// Sets an axis' scale using built-in options.
+IMPLOT_API void SetupAxisScale(ImAxis axis, ImPlotScale scale);
+// Sets an axis' scale using user supplied forward and inverse transfroms.
+IMPLOT_API void SetupAxisScale(ImAxis axis, ImPlotTransform forward, ImPlotTransform inverse, void* data=nullptr);
+// Sets an axis' limits constraints.
+IMPLOT_API void SetupAxisLimitsConstraints(ImAxis axis, double v_min, double v_max);
+// Sets an axis' zoom constraints.
+IMPLOT_API void SetupAxisZoomConstraints(ImAxis axis, double z_min, double z_max);
 
-    static ImPlotBarGroupsFlags flags = 0;
-    static bool horz = false;
+// Sets the label and/or flags for primary X and Y axes (shorthand for two calls to SetupAxis).
+IMPLOT_API void SetupAxes(const char* x_label, const char* y_label, ImPlotAxisFlags x_flags=0, ImPlotAxisFlags y_flags=0);
+// Sets the primary X and Y axes range limits. If ImPlotCond_Always is used, the axes limits will be locked (shorthand for two calls to SetupAxisLimits).
+IMPLOT_API void SetupAxesLimits(double x_min, double x_max, double y_min, double y_max, ImPlotCond cond = ImPlotCond_Once);
 
-    ImGui::CheckboxFlags("Stacked", (unsigned int*)&flags, ImPlotBarGroupsFlags_Stacked);
-    ImGui::SameLine();
-    ImGui::Checkbox("Horizontal",&horz);
+// Sets up the plot legend. This can also be called immediately after BeginSubplots when using ImPlotSubplotFlags_ShareItems.
+IMPLOT_API void SetupLegend(ImPlotLocation location, ImPlotLegendFlags flags=0);
+// Set the location of the current plot's mouse position text (default = South|East).
+IMPLOT_API void SetupMouseText(ImPlotLocation location, ImPlotMouseTextFlags flags=0);
 
-    ImGui::SliderInt("Items",&items,1,3);
-    ImGui::SliderFloat("Size",&size,0,1);
-
-    if (ImPlot::BeginPlot("Bar Group")) {
-        ImPlot::SetupLegend(ImPlotLocation_East, ImPlotLegendFlags_Outside);
-        if (horz) {
-            ImPlot::SetupAxes("Score","Student",ImPlotAxisFlags_AutoFit,ImPlotAxisFlags_AutoFit);
-            ImPlot::SetupAxisTicks(ImAxis_Y1,positions, groups, glabels);
-            ImPlot::PlotBarGroups(ilabels,data,items,groups,size,0,flags|ImPlotBarGroupsFlags_Horizontal);
-        }
-        else {
-            ImPlot::SetupAxes("Student","Score",ImPlotAxisFlags_AutoFit,ImPlotAxisFlags_AutoFit);
-            ImPlot::SetupAxisTicks(ImAxis_X1,positions, groups, glabels);
-            ImPlot::PlotBarGroups(ilabels,data,items,groups,size,0,flags);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_BarStacks() {
-
-    static ImPlotColormap Liars = -1;
-    if (Liars == -1) {
-        static const ImU32 Liars_Data[6] = { 4282515870, 4282609140, 4287357182, 4294630301, 4294945280, 4294921472 };
-        Liars = ImPlot::AddColormap("Liars", Liars_Data, 6);
-    }
-
-    static bool diverging = true;
-    ImGui::Checkbox("Diverging",&diverging);
-
-    static const char* politicians[] = {"Trump","Bachman","Cruz","Gingrich","Palin","Santorum","Walker","Perry","Ryan","McCain","Rubio","Romney","Rand Paul","Christie","Biden","Kasich","Sanders","J Bush","H Clinton","Obama"};
-    static int data_reg[] = {18,26,7,14,10,8,6,11,4,4,3,8,6,8,6,5,0,3,1,2,                // Pants on Fire
-                             43,36,30,21,30,27,25,17,11,22,15,16,16,17,12,12,14,6,13,12,  // False
-                             16,13,28,22,15,21,15,18,30,17,24,18,13,10,14,15,17,22,14,12, // Mostly False
-                             17,10,13,25,12,22,19,26,23,17,22,27,20,26,29,17,18,22,21,27, // Half True
-                             5,7,16,10,10,12,23,13,17,20,22,16,23,19,20,26,36,29,27,26,   // Mostly True
-                             1,8,6,8,23,10,12,15,15,20,14,15,22,20,19,25,15,18,24,21};    // True
-    static const char* labels_reg[] = {"Pants on Fire","False","Mostly False","Half True","Mostly True","True"};
-
-
-    static int data_div[] = {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,                                         // Pants on Fire (dummy, to order legend logically)
-                             0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,                                         // False         (dummy, to order legend logically)
-                             0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,                                         // Mostly False  (dummy, to order legend logically)
-                             -16,-13,-28,-22,-15,-21,-15,-18,-30,-17,-24,-18,-13,-10,-14,-15,-17,-22,-14,-12, // Mostly False
-                             -43,-36,-30,-21,-30,-27,-25,-17,-11,-22,-15,-16,-16,-17,-12,-12,-14,-6,-13,-12,  // False
-                             -18,-26,-7,-14,-10,-8,-6,-11,-4,-4,-3,-8,-6,-8,-6,-5,0,-3,-1,-2,                 // Pants on Fire
-                             17,10,13,25,12,22,19,26,23,17,22,27,20,26,29,17,18,22,21,27,                     // Half True
-                             5,7,16,10,10,12,23,13,17,20,22,16,23,19,20,26,36,29,27,26,                       // Mostly True
-                             1,8,6,8,23,10,12,15,15,20,14,15,22,20,19,25,15,18,24,21};                        // True
-    static const char* labels_div[] = {"Pants on Fire","False","Mostly False","Mostly False","False","Pants on Fire","Half True","Mostly True","True"};
-
-    ImPlot::PushColormap(Liars);
-    if (ImPlot::BeginPlot("PolitiFact: Who Lies More?",ImVec2(-1,400),ImPlotFlags_NoMouseText)) {
-        ImPlot::SetupLegend(ImPlotLocation_South, ImPlotLegendFlags_Outside|ImPlotLegendFlags_Horizontal);
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_NoDecorations,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_Invert);
-        ImPlot::SetupAxisTicks(ImAxis_Y1,0,19,20,politicians,false);
-        if (diverging)
-            ImPlot::PlotBarGroups(labels_div,data_div,9,20,0.75,0,ImPlotBarGroupsFlags_Stacked|ImPlotBarGroupsFlags_Horizontal);
-        else
-            ImPlot::PlotBarGroups(labels_reg,data_reg,6,20,0.75,0,ImPlotBarGroupsFlags_Stacked|ImPlotBarGroupsFlags_Horizontal);
-        ImPlot::EndPlot();
-    }
-    ImPlot::PopColormap();
-}
+// Explicitly finalize plot setup. Once you call this, you cannot make anymore Setup calls for the current plot!
+// Note that calling this function is OPTIONAL; it will be called by the first subsequent setup-locking API call.
+IMPLOT_API void SetupFinish();
 
 //-----------------------------------------------------------------------------
-
-void Demo_ErrorBars() {
-    static float xs[5]    = {1,2,3,4,5};
-    static float bar[5]   = {1,2,5,3,4};
-    static float lin1[5]  = {8,8,9,7,8};
-    static float lin2[5]  = {6,7,6,9,6};
-    static float err1[5]  = {0.2f, 0.4f, 0.2f, 0.6f, 0.4f};
-    static float err2[5]  = {0.4f, 0.2f, 0.4f, 0.8f, 0.6f};
-    static float err3[5]  = {0.09f, 0.14f, 0.09f, 0.12f, 0.16f};
-    static float err4[5]  = {0.02f, 0.08f, 0.15f, 0.05f, 0.2f};
-
-
-    if (ImPlot::BeginPlot("##ErrorBars")) {
-        ImPlot::SetupAxesLimits(0, 6, 0, 10);
-        ImPlot::PlotBars("Bar", xs, bar, 5, 0.5f);
-        ImPlot::PlotErrorBars("Bar", xs, bar, err1, 5);
-        ImPlot::SetNextErrorBarStyle(ImPlot::GetColormapColor(1), 0);
-        ImPlot::PlotErrorBars("Line", xs, lin1, err1, err2, 5);
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Square);
-        ImPlot::PlotLine("Line", xs, lin1, 5);
-        ImPlot::PushStyleColor(ImPlotCol_ErrorBar, ImPlot::GetColormapColor(2));
-        ImPlot::PlotErrorBars("Scatter", xs, lin2, err2, 5);
-        ImPlot::PlotErrorBars("Scatter", xs, lin2,  err3, err4, 5, ImPlotErrorBarsFlags_Horizontal);
-        ImPlot::PopStyleColor();
-        ImPlot::PlotScatter("Scatter", xs, lin2, 5);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] SetNext
 //-----------------------------------------------------------------------------
 
-void Demo_StemPlots() {
-    static double xs[51], ys1[51], ys2[51];
-    for (int i = 0; i < 51; ++i) {
-        xs[i] = i * 0.02;
-        ys1[i] = 1.0 + 0.5 * sin(25*xs[i])*cos(2*xs[i]);
-        ys2[i] = 0.5 + 0.25  * sin(10*xs[i]) * sin(xs[i]);
-    }
-    if (ImPlot::BeginPlot("Stem Plots")) {
-        ImPlot::SetupAxisLimits(ImAxis_X1,0,1.0);
-        ImPlot::SetupAxisLimits(ImAxis_Y1,0,1.6);
-        ImPlot::PlotStems("Stems 1",xs,ys1,51);
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Circle);
-        ImPlot::PlotStems("Stems 2", xs, ys2,51);
-        ImPlot::EndPlot();
-    }
-}
+// Though you should default to the `Setup` API above, there are some scenarios
+// where (re)configuring a plot or axis before `BeginPlot` is needed (e.g. if
+// using a preceding button or slider widget to change the plot limits). In
+// this case, you can use the `SetNext` API below. While this is not as feature
+// rich as the Setup API, most common needs are provided. These functions can be
+// called anwhere except for inside of `Begin/EndPlot`. For example:
+
+// if (ImGui::Button("Center Plot"))
+//     ImPlot::SetNextPlotLimits(-1,1,-1,1);
+// if (ImPlot::BeginPlot(...)) {
+//     ...
+//     ImPlot::EndPlot();
+// }
+//
+// Important notes:
+//
+// - You must still enable non-default axes with SetupAxis for these functions
+//   to work properly.
+
+// Sets an upcoming axis range limits. If ImPlotCond_Always is used, the axes limits will be locked.
+IMPLOT_API void SetNextAxisLimits(ImAxis axis, double v_min, double v_max, ImPlotCond cond = ImPlotCond_Once);
+// Links an upcoming axis range limits to external values. Set to nullptr for no linkage. The pointer data must remain valid until EndPlot!
+IMPLOT_API void SetNextAxisLinks(ImAxis axis, double* link_min, double* link_max);
+// Set an upcoming axis to auto fit to its data.
+IMPLOT_API void SetNextAxisToFit(ImAxis axis);
+
+// Sets the upcoming primary X and Y axes range limits. If ImPlotCond_Always is used, the axes limits will be locked (shorthand for two calls to SetupAxisLimits).
+IMPLOT_API void SetNextAxesLimits(double x_min, double x_max, double y_min, double y_max, ImPlotCond cond = ImPlotCond_Once);
+// Sets all upcoming axes to auto fit to their data.
+IMPLOT_API void SetNextAxesToFit();
 
 //-----------------------------------------------------------------------------
-
-void Demo_InfiniteLines() {
-    static double vals[] = {0.25, 0.5, 0.75};
-    if (ImPlot::BeginPlot("##Infinite")) {
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_NoInitialFit,ImPlotAxisFlags_NoInitialFit);
-        ImPlot::PlotInfLines("Vertical",vals,3);
-        ImPlot::PlotInfLines("Horizontal",vals,3,ImPlotInfLinesFlags_Horizontal);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Plot Items
 //-----------------------------------------------------------------------------
 
-void Demo_PieCharts() {
-    static const char* labels1[]    = {"Frogs","Hogs","Dogs","Logs"};
-    static float data1[]            = {0.15f,  0.30f,  0.2f, 0.05f};
-    static ImPlotPieChartFlags flags = 0;
-    ImGui::SetNextItemWidth(250);
-    ImGui::DragFloat4("Values", data1, 0.01f, 0, 1);
-    CHECKBOX_FLAG(flags, ImPlotPieChartFlags_Normalize);
-    CHECKBOX_FLAG(flags, ImPlotPieChartFlags_IgnoreHidden);
-    CHECKBOX_FLAG(flags, ImPlotPieChartFlags_Exploding);
+// The main plotting API is provied below. Call these functions between
+// Begin/EndPlot and after any Setup API calls. Each plots data on the current
+// x and y axes, which can be changed with `SetAxis/Axes`.
+//
+// The templated functions are explicitly instantiated in implot_items.cpp.
+// They are not intended to be used generically with custom types. You will get
+// a linker error if you try! All functions support the following scalar types:
+//
+// float, double, ImS8, ImU8, ImS16, ImU16, ImS32, ImU32, ImS64, ImU64
+//
+//
+// If you need to plot custom or non-homogenous data you have a few options:
+//
+// 1. If your data is a simple struct/class (e.g. Vector2f), you can use striding.
+//    This is the most performant option if applicable.
+//
+//    struct Vector2f { float X, Y; };
+//    ...
+//    Vector2f data[42];
+//    ImPlot::PlotLine("line", &data[0].x, &data[0].y, 42, 0, 0, sizeof(Vector2f));
+//
+// 2. Write a custom getter C function or C++ lambda and pass it and optionally your data to
+//    an ImPlot function post-fixed with a G (e.g. PlotScatterG). This has a slight performance
+//    cost, but probably not enough to worry about unless your data is very large. Examples:
+//
+//    ImPlotPoint MyDataGetter(int idx, void* data) {
+//        MyData* my_data = (MyData*)data;
+//        ImPlotPoint p;
+//        p.x = my_data->GetTime(idx);
+//        p.y = my_data->GetValue(idx);
+//        return p
+//    }
+//    ...
+//    auto my_lambda = [](int idx, void*) {
+//        double t = idx / 999.0;
+//        return ImPlotPoint(t, 0.5+0.5*std::sin(2*PI*10*t));
+//    };
+//    ...
+//    if (ImPlot::BeginPlot("MyPlot")) {
+//        MyData my_data;
+//        ImPlot::PlotScatterG("scatter", MyDataGetter, &my_data, my_data.Size());
+//        ImPlot::PlotLineG("line", my_lambda, nullptr, 1000);
+//        ImPlot::EndPlot();
+//    }
+//
+// NB: All types are converted to double before plotting. You may lose information
+// if you try plotting extremely large 64-bit integral types. Proceed with caution!
 
-    if (ImPlot::BeginPlot("##Pie1", ImVec2(250,250), ImPlotFlags_Equal | ImPlotFlags_NoMouseText)) {
-        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(0, 1, 0, 1);
-        ImPlot::PlotPieChart(labels1, data1, 4, 0.5, 0.5, 0.4, "%.2f", 90, flags);
-        ImPlot::EndPlot();
-    }
+// Plots a standard 2D line plot.
+IMPLOT_TMP void PlotLine(const char* label_id, const T* values, int count, double xscale=1, double xstart=0, ImPlotLineFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotLine(const char* label_id, const T* xs, const T* ys, int count, ImPlotLineFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotLineG(const char* label_id, ImPlotGetter getter, void* data, int count, ImPlotLineFlags flags=0);
 
-    ImGui::SameLine();
+// Plots a standard 2D scatter plot. Default marker is ImPlotMarker_Circle.
+IMPLOT_TMP void PlotScatter(const char* label_id, const T* values, int count, double xscale=1, double xstart=0, ImPlotScatterFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotScatter(const char* label_id, const T* xs, const T* ys, int count, ImPlotScatterFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotScatterG(const char* label_id, ImPlotGetter getter, void* data, int count, ImPlotScatterFlags flags=0);
 
-    static const char* labels2[]   = {"A","B","C","D","E"};
-    static int data2[]             = {1,1,2,3,5};
+// Plots a a stairstep graph. The y value is continued constantly to the right from every x position, i.e. the interval [x[i], x[i+1]) has the value y[i]
+IMPLOT_TMP void PlotStairs(const char* label_id, const T* values, int count, double xscale=1, double xstart=0, ImPlotStairsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotStairs(const char* label_id, const T* xs, const T* ys, int count, ImPlotStairsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotStairsG(const char* label_id, ImPlotGetter getter, void* data, int count, ImPlotStairsFlags flags=0);
 
-    ImPlot::PushColormap(ImPlotColormap_Pastel);
-    if (ImPlot::BeginPlot("##Pie2", ImVec2(250,250), ImPlotFlags_Equal | ImPlotFlags_NoMouseText)) {
-        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(0, 1, 0, 1);
-        ImPlot::PlotPieChart(labels2, data2, 5, 0.5, 0.5, 0.4, "%.0f", 180, flags);
-        ImPlot::EndPlot();
-    }
-    ImPlot::PopColormap();
-}
+// Plots a shaded (filled) region between two lines, or a line and a horizontal reference. Set yref to +/-INFINITY for infinite fill extents.
+IMPLOT_TMP void PlotShaded(const char* label_id, const T* values, int count, double yref=0, double xscale=1, double xstart=0, ImPlotShadedFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotShaded(const char* label_id, const T* xs, const T* ys, int count, double yref=0, ImPlotShadedFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotShaded(const char* label_id, const T* xs, const T* ys1, const T* ys2, int count, ImPlotShadedFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotShadedG(const char* label_id, ImPlotGetter getter1, void* data1, ImPlotGetter getter2, void* data2, int count, ImPlotShadedFlags flags=0);
 
-//-----------------------------------------------------------------------------
+// Plots a bar graph. Vertical by default. #bar_size and #shift are in plot units.
+IMPLOT_TMP void PlotBars(const char* label_id, const T* values, int count, double bar_size=0.67, double shift=0, ImPlotBarsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotBars(const char* label_id, const T* xs, const T* ys, int count, double bar_size, ImPlotBarsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotBarsG(const char* label_id, ImPlotGetter getter, void* data, int count, double bar_size, ImPlotBarsFlags flags=0);
 
-void Demo_Heatmaps() {
-    static float values1[7][7]  = {{0.8f, 2.4f, 2.5f, 3.9f, 0.0f, 4.0f, 0.0f},
-                                    {2.4f, 0.0f, 4.0f, 1.0f, 2.7f, 0.0f, 0.0f},
-                                    {1.1f, 2.4f, 0.8f, 4.3f, 1.9f, 4.4f, 0.0f},
-                                    {0.6f, 0.0f, 0.3f, 0.0f, 3.1f, 0.0f, 0.0f},
-                                    {0.7f, 1.7f, 0.6f, 2.6f, 2.2f, 6.2f, 0.0f},
-                                    {1.3f, 1.2f, 0.0f, 0.0f, 0.0f, 3.2f, 5.1f},
-                                    {0.1f, 2.0f, 0.0f, 1.4f, 0.0f, 1.9f, 6.3f}};
-    static float scale_min       = 0;
-    static float scale_max       = 6.3f;
-    static const char* xlabels[] = {"C1","C2","C3","C4","C5","C6","C7"};
-    static const char* ylabels[] = {"R1","R2","R3","R4","R5","R6","R7"};
+// Plots a group of bars. #values is a row-major matrix with #item_count rows and #group_count cols. #label_ids should have #item_count elements.
+IMPLOT_TMP void PlotBarGroups(const char* const label_ids[], const T* values, int item_count, int group_count, double group_size=0.67, double shift=0, ImPlotBarGroupsFlags flags=0);
 
-    static ImPlotColormap map = ImPlotColormap_Viridis;
-    if (ImPlot::ColormapButton(ImPlot::GetColormapName(map),ImVec2(225,0),map)) {
-        map = (map + 1) % ImPlot::GetColormapCount();
-        // We bust the color cache of our plots so that item colors will
-        // resample the new colormap in the event that they have already
-        // been created. See documentation in implot.h.
-        BustColorCache("##Heatmap1");
-        BustColorCache("##Heatmap2");
-    }
+// Plots vertical error bar. The label_id should be the same as the label_id of the associated line or bar plot.
+IMPLOT_TMP void PlotErrorBars(const char* label_id, const T* xs, const T* ys, const T* err, int count, ImPlotErrorBarsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotErrorBars(const char* label_id, const T* xs, const T* ys, const T* neg, const T* pos, int count, ImPlotErrorBarsFlags flags=0, int offset=0, int stride=sizeof(T));
 
-    ImGui::SameLine();
-    ImGui::LabelText("##Colormap Index", "%s", "Change Colormap");
-    ImGui::SetNextItemWidth(225);
-    ImGui::DragFloatRange2("Min / Max",&scale_min, &scale_max, 0.01f, -20, 20);
+// Plots stems. Vertical by default.
+IMPLOT_TMP void PlotStems(const char* label_id, const T* values, int count, double ref=0, double scale=1, double start=0, ImPlotStemsFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_TMP void PlotStems(const char* label_id, const T* xs, const T* ys, int count, double ref=0, ImPlotStemsFlags flags=0, int offset=0, int stride=sizeof(T));
 
-    static ImPlotHeatmapFlags hm_flags = 0;
+// Plots infinite vertical or horizontal lines (e.g. for references or asymptotes).
+IMPLOT_TMP void PlotInfLines(const char* label_id, const T* values, int count, ImPlotInfLinesFlags flags=0, int offset=0, int stride=sizeof(T));
 
-    ImGui::CheckboxFlags("Column Major", (unsigned int*)&hm_flags, ImPlotHeatmapFlags_ColMajor);
+// Plots a pie chart. Center and radius are in plot units. #label_fmt can be set to nullptr for no labels.
+IMPLOT_TMP void PlotPieChart(const char* const label_ids[], const T* values, int count, double x, double y, double radius, ImPlotFormatter fmt, void* fmt_data=nullptr, double angle0=90, ImPlotPieChartFlags flags=0);
+IMPLOT_TMP void PlotPieChart(const char* const label_ids[], const T* values, int count, double x, double y, double radius, const char* label_fmt="%.1f", double angle0=90, ImPlotPieChartFlags flags=0);
 
-    static ImPlotAxisFlags axes_flags = ImPlotAxisFlags_Lock | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoTickMarks;
+// Plots a 2D heatmap chart. Values are expected to be in row-major order by default. Leave #scale_min and scale_max both at 0 for automatic color scaling, or set them to a predefined range. #label_fmt can be set to nullptr for no labels.
+IMPLOT_TMP void PlotHeatmap(const char* label_id, const T* values, int rows, int cols, double scale_min=0, double scale_max=0, const char* label_fmt="%.1f", const ImPlotPoint& bounds_min=ImPlotPoint(0,0), const ImPlotPoint& bounds_max=ImPlotPoint(1,1), ImPlotHeatmapFlags flags=0);
 
-    ImPlot::PushColormap(map);
+// Plots a horizontal histogram. #bins can be a positive integer or an ImPlotBin_ method. If #range is left unspecified, the min/max of #values will be used as the range.
+// Otherwise, outlier values outside of the range are not binned. The largest bin count or density is returned.
+IMPLOT_TMP double PlotHistogram(const char* label_id, const T* values, int count, int bins=ImPlotBin_Sturges, double bar_scale=1.0, ImPlotRange range=ImPlotRange(), ImPlotHistogramFlags flags=0);
 
-    if (ImPlot::BeginPlot("##Heatmap1",ImVec2(225,225),ImPlotFlags_NoLegend|ImPlotFlags_NoMouseText)) {
-        ImPlot::SetupAxes(nullptr, nullptr, axes_flags, axes_flags);
-        ImPlot::SetupAxisTicks(ImAxis_X1,0 + 1.0/14.0, 1 - 1.0/14.0, 7, xlabels);
-        ImPlot::SetupAxisTicks(ImAxis_Y1,1 - 1.0/14.0, 0 + 1.0/14.0, 7, ylabels);
-        ImPlot::PlotHeatmap("heat",values1[0],7,7,scale_min,scale_max,"%g",ImPlotPoint(0,0),ImPlotPoint(1,1),hm_flags);
-        ImPlot::EndPlot();
-    }
-    ImGui::SameLine();
-    ImPlot::ColormapScale("##HeatScale",scale_min, scale_max, ImVec2(60,225));
+// Plots two dimensional, bivariate histogram as a heatmap. #x_bins and #y_bins can be a positive integer or an ImPlotBin. If #range is left unspecified, the min/max of
+// #xs an #ys will be used as the ranges. Otherwise, outlier values outside of range are not binned. The largest bin count or density is returned.
+IMPLOT_TMP double PlotHistogram2D(const char* label_id, const T* xs, const T* ys, int count, int x_bins=ImPlotBin_Sturges, int y_bins=ImPlotBin_Sturges, ImPlotRect range=ImPlotRect(), ImPlotHistogramFlags flags=0);
 
-    ImGui::SameLine();
+// Plots digital data. Digital plots do not respond to y drag or zoom, and are always referenced to the bottom of the plot.
+IMPLOT_TMP void PlotDigital(const char* label_id, const T* xs, const T* ys, int count, ImPlotDigitalFlags flags=0, int offset=0, int stride=sizeof(T));
+IMPLOT_API void PlotDigitalG(const char* label_id, ImPlotGetter getter, void* data, int count, ImPlotDigitalFlags flags=0);
 
-    const int size = 80;
-    static double values2[size*size];
-    srand((unsigned int)(ImGui::GetTime()*1000000));
-    for (int i = 0; i < size*size; ++i)
-        values2[i] = RandomRange(0.0,1.0);
-
-    if (ImPlot::BeginPlot("##Heatmap2",ImVec2(225,225))) {
-        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(-1,1,-1,1);
-        ImPlot::PlotHeatmap("heat1",values2,size,size,0,1,nullptr);
-        ImPlot::PlotHeatmap("heat2",values2,size,size,0,1,nullptr, ImPlotPoint(-1,-1), ImPlotPoint(0,0));
-        ImPlot::EndPlot();
-    }
-    ImPlot::PopColormap();
-
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Histogram() {
-    static ImPlotHistogramFlags hist_flags = ImPlotHistogramFlags_Density;
-    static int  bins       = 50;
-    static double mu       = 5;
-    static double sigma    = 2;
-    ImGui::SetNextItemWidth(200);
-    if (ImGui::RadioButton("Sqrt",bins==ImPlotBin_Sqrt))       { bins = ImPlotBin_Sqrt;    } ImGui::SameLine();
-    if (ImGui::RadioButton("Sturges",bins==ImPlotBin_Sturges)) { bins = ImPlotBin_Sturges; } ImGui::SameLine();
-    if (ImGui::RadioButton("Rice",bins==ImPlotBin_Rice))       { bins = ImPlotBin_Rice;    } ImGui::SameLine();
-    if (ImGui::RadioButton("Scott",bins==ImPlotBin_Scott))     { bins = ImPlotBin_Scott;   } ImGui::SameLine();
-    if (ImGui::RadioButton("N Bins",bins>=0))                  { bins = 50;                }
-    if (bins>=0) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(200);
-        ImGui::SliderInt("##Bins", &bins, 1, 100);
-    }
-    ImGui::CheckboxFlags("Horizontal", (unsigned int*)&hist_flags, ImPlotHistogramFlags_Horizontal);
-    ImGui::SameLine();
-    ImGui::CheckboxFlags("Density", (unsigned int*)&hist_flags, ImPlotHistogramFlags_Density);
-    ImGui::SameLine();
-    ImGui::CheckboxFlags("Cumulative", (unsigned int*)&hist_flags, ImPlotHistogramFlags_Cumulative);
-
-    static bool range = false;
-    ImGui::Checkbox("Range", &range);
-    static float rmin = -3;
-    static float rmax = 13;
-    if (range) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(200);
-        ImGui::DragFloat2("##Range",&rmin,0.1f,-3,13);
-        ImGui::SameLine();
-        ImGui::CheckboxFlags("Exclude Outliers", (unsigned int*)&hist_flags, ImPlotHistogramFlags_NoOutliers);
-    }
-    static NormalDistribution<10000> dist(mu, sigma);
-    static double x[100];
-    static double y[100];
-    if (hist_flags & ImPlotHistogramFlags_Density) {
-        for (int i = 0; i < 100; ++i) {
-            x[i] = -3 + 16 * (double)i/99.0;
-            y[i] = exp( - (x[i]-mu)*(x[i]-mu) / (2*sigma*sigma)) / (sigma * sqrt(2*3.141592653589793238));
-        }
-        if (hist_flags & ImPlotHistogramFlags_Cumulative) {
-            for (int i = 1; i < 100; ++i)
-                y[i] += y[i-1];
-            for (int i = 0; i < 100; ++i)
-                y[i] /= y[99];
-        }
-    }
-
-    if (ImPlot::BeginPlot("##Histograms")) {
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_AutoFit,ImPlotAxisFlags_AutoFit);
-        ImPlot::SetNextFillStyle(IMPLOT_AUTO_COL,0.5f);
-        ImPlot::PlotHistogram("Empirical", dist.Data, 10000, bins, 1.0, range ? ImPlotRange(rmin,rmax) : ImPlotRange(), hist_flags);
-        if ((hist_flags & ImPlotHistogramFlags_Density) && !(hist_flags & ImPlotHistogramFlags_NoOutliers)) {
-            if (hist_flags & ImPlotHistogramFlags_Horizontal)
-                ImPlot::PlotLine("Theoretical",y,x,100);
-            else
-                ImPlot::PlotLine("Theoretical",x,y,100);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Histogram2D() {
-    static int count     = 50000;
-    static int xybins[2] = {100,100};
-
-    static ImPlotHistogramFlags hist_flags = 0;
-
-    ImGui::SliderInt("Count",&count,100,100000);
-    ImGui::SliderInt2("Bins",xybins,1,500);
-    ImGui::SameLine();
-    ImGui::CheckboxFlags("Density", (unsigned int*)&hist_flags, ImPlotHistogramFlags_Density);
-
-    static NormalDistribution<100000> dist1(1, 2);
-    static NormalDistribution<100000> dist2(1, 1);
-    double max_count = 0;
-    ImPlotAxisFlags flags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_Foreground;
-    ImPlot::PushColormap("Hot");
-    if (ImPlot::BeginPlot("##Hist2D",ImVec2(ImGui::GetContentRegionAvail().x-100-ImGui::GetStyle().ItemSpacing.x,0))) {
-        ImPlot::SetupAxes(nullptr, nullptr, flags, flags);
-        ImPlot::SetupAxesLimits(-6,6,-6,6);
-        max_count = ImPlot::PlotHistogram2D("Hist2D",dist1.Data,dist2.Data,count,xybins[0],xybins[1],ImPlotRect(-6,6,-6,6), hist_flags);
-        ImPlot::EndPlot();
-    }
-    ImGui::SameLine();
-    ImPlot::ColormapScale(hist_flags & ImPlotHistogramFlags_Density ? "Density" : "Count",0,max_count,ImVec2(100,0));
-    ImPlot::PopColormap();
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_DigitalPlots() {
-    ImGui::BulletText("Digital plots do not respond to Y drag and zoom, so that");
-    ImGui::Indent();
-    ImGui::Text("you can drag analog plots over the rising/falling digital edge.");
-    ImGui::Unindent();
-
-    static bool paused = false;
-    static ScrollingBuffer dataDigital[2];
-    static ScrollingBuffer dataAnalog[2];
-    static bool showDigital[2] = {true, false};
-    static bool showAnalog[2] = {true, false};
-
-    char label[32];
-    ImGui::Checkbox("digital_0", &showDigital[0]); ImGui::SameLine();
-    ImGui::Checkbox("digital_1", &showDigital[1]); ImGui::SameLine();
-    ImGui::Checkbox("analog_0",  &showAnalog[0]);  ImGui::SameLine();
-    ImGui::Checkbox("analog_1",  &showAnalog[1]);
-
-    static float t = 0;
-    if (!paused) {
-        t += ImGui::GetIO().DeltaTime;
-        //digital signal values
-        if (showDigital[0])
-            dataDigital[0].AddPoint(t, sinf(2*t) > 0.45);
-        if (showDigital[1])
-            dataDigital[1].AddPoint(t, sinf(2*t) < 0.45);
-        //Analog signal values
-        if (showAnalog[0])
-            dataAnalog[0].AddPoint(t, sinf(2*t));
-        if (showAnalog[1])
-            dataAnalog[1].AddPoint(t, cosf(2*t));
-    }
-    if (ImPlot::BeginPlot("##Digital")) {
-        ImPlot::SetupAxisLimits(ImAxis_X1, t - 10.0, t, paused ? ImGuiCond_Once : ImGuiCond_Always);
-        ImPlot::SetupAxisLimits(ImAxis_Y1, -1, 1);
-        for (int i = 0; i < 2; ++i) {
-            if (showDigital[i] && dataDigital[i].Data.size() > 0) {
-                snprintf(label, sizeof(label), "digital_%d", i);
-                ImPlot::PlotDigital(label, &dataDigital[i].Data[0].x, &dataDigital[i].Data[0].y, dataDigital[i].Data.size(), 0, dataDigital[i].Offset, 2 * sizeof(float));
-            }
-        }
-        for (int i = 0; i < 2; ++i) {
-            if (showAnalog[i]) {
-                snprintf(label, sizeof(label), "analog_%d", i);
-                if (dataAnalog[i].Data.size() > 0)
-                    ImPlot::PlotLine(label, &dataAnalog[i].Data[0].x, &dataAnalog[i].Data[0].y, dataAnalog[i].Data.size(), 0, dataAnalog[i].Offset, 2 * sizeof(float));
-            }
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Images() {
-    ImGui::BulletText("Below we are displaying the font texture, which is the only texture we have\naccess to in this demo.");
-    ImGui::BulletText("Use the 'ImTextureID' type as storage to pass pointers or identifiers to your\nown texture data.");
-    ImGui::BulletText("See ImGui Wiki page 'Image Loading and Displaying Examples'.");
-    static ImVec2 bmin(0,0);
-    static ImVec2 bmax(1,1);
-    static ImVec2 uv0(0,0);
-    static ImVec2 uv1(1,1);
-    static ImVec4 tint(1,1,1,1);
-    ImGui::SliderFloat2("Min", &bmin.x, -2, 2, "%.1f");
-    ImGui::SliderFloat2("Max", &bmax.x, -2, 2, "%.1f");
-    ImGui::SliderFloat2("UV0", &uv0.x, -2, 2, "%.1f");
-    ImGui::SliderFloat2("UV1", &uv1.x, -2, 2, "%.1f");
-    ImGui::ColorEdit4("Tint",&tint.x);
-    if (ImPlot::BeginPlot("##image")) {
+// Plots an axis-aligned image. #bounds_min/bounds_max are in plot coordinates (y-up) and #uv0/uv1 are in texture coordinates (y-down).
 #ifdef IMGUI_HAS_TEXTURES
-        // We use the font atlas ImTextureRef for this demo, but in your real code when you submit
-        // an image that you have loaded yourself, you would normally have a ImTextureID which works
-        // just as well (as ImTextureRef can be constructed from ImTextureID).
-        ImPlot::PlotImage("my image", ImGui::GetIO().Fonts->TexRef, bmin, bmax, uv0, uv1, tint);
+IMPLOT_API void PlotImage(const char* label_id, ImTextureRef tex_ref, const ImPlotPoint& bounds_min, const ImPlotPoint& bounds_max, const ImVec2& uv0 = ImVec2(0, 0), const ImVec2& uv1 = ImVec2(1, 1), const ImVec4& tint_col = ImVec4(1, 1, 1, 1), ImPlotImageFlags flags = 0);
 #else
-        ImPlot::PlotImage("my image", ImGui::GetIO().Fonts->TexID, bmin, bmax, uv0, uv1, tint);
+IMPLOT_API void PlotImage(const char* label_id, ImTextureID tex_ref, const ImPlotPoint& bounds_min, const ImPlotPoint& bounds_max, const ImVec2& uv0=ImVec2(0,0), const ImVec2& uv1=ImVec2(1,1), const ImVec4& tint_col=ImVec4(1,1,1,1), ImPlotImageFlags flags=0);
 #endif
-        ImPlot::EndPlot();
-    }
-}
+
+// Plots a centered text label at point x,y with an optional pixel offset. Text color can be changed with ImPlot::PushStyleColor(ImPlotCol_InlayText, ...).
+IMPLOT_API void PlotText(const char* text, double x, double y, const ImVec2& pix_offset=ImVec2(0,0), ImPlotTextFlags flags=0);
+
+// Plots a dummy item (i.e. adds a legend entry colored by ImPlotCol_Line)
+IMPLOT_API void PlotDummy(const char* label_id, ImPlotDummyFlags flags=0);
 
 //-----------------------------------------------------------------------------
-
-void Demo_RealtimePlots() {
-    ImGui::BulletText("Move your mouse to change the data!");
-    ImGui::BulletText("This example assumes 60 FPS. Higher FPS requires larger buffer size.");
-    static ScrollingBuffer sdata1, sdata2;
-    static RollingBuffer   rdata1, rdata2;
-    ImVec2 mouse = ImGui::GetMousePos();
-    static float t = 0;
-    t += ImGui::GetIO().DeltaTime;
-    sdata1.AddPoint(t, mouse.x * 0.0005f);
-    rdata1.AddPoint(t, mouse.x * 0.0005f);
-    sdata2.AddPoint(t, mouse.y * 0.0005f);
-    rdata2.AddPoint(t, mouse.y * 0.0005f);
-
-    static float history = 10.0f;
-    ImGui::SliderFloat("History",&history,1,30,"%.1f s");
-    rdata1.Span = history;
-    rdata2.Span = history;
-
-    static ImPlotAxisFlags flags = ImPlotAxisFlags_NoTickLabels;
-
-    if (ImPlot::BeginPlot("##Scrolling", ImVec2(-1,150))) {
-        ImPlot::SetupAxes(nullptr, nullptr, flags, flags);
-        ImPlot::SetupAxisLimits(ImAxis_X1,t - history, t, ImGuiCond_Always);
-        ImPlot::SetupAxisLimits(ImAxis_Y1,0,1);
-        ImPlot::SetNextFillStyle(IMPLOT_AUTO_COL,0.5f);
-        ImPlot::PlotShaded("Mouse X", &sdata1.Data[0].x, &sdata1.Data[0].y, sdata1.Data.size(), -INFINITY, 0, sdata1.Offset, 2 * sizeof(float));
-        ImPlot::PlotLine("Mouse Y", &sdata2.Data[0].x, &sdata2.Data[0].y, sdata2.Data.size(), 0, sdata2.Offset, 2*sizeof(float));
-        ImPlot::EndPlot();
-    }
-    if (ImPlot::BeginPlot("##Rolling", ImVec2(-1,150))) {
-        ImPlot::SetupAxes(nullptr, nullptr, flags, flags);
-        ImPlot::SetupAxisLimits(ImAxis_X1,0,history, ImGuiCond_Always);
-        ImPlot::SetupAxisLimits(ImAxis_Y1,0,1);
-        ImPlot::PlotLine("Mouse X", &rdata1.Data[0].x, &rdata1.Data[0].y, rdata1.Data.size(), 0, 0, 2 * sizeof(float));
-        ImPlot::PlotLine("Mouse Y", &rdata2.Data[0].x, &rdata2.Data[0].y, rdata2.Data.size(), 0, 0, 2 * sizeof(float));
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Plot Tools
 //-----------------------------------------------------------------------------
 
-void Demo_MarkersAndText() {
-    static float mk_size = ImPlot::GetStyle().MarkerSize;
-    static float mk_weight = ImPlot::GetStyle().MarkerWeight;
-    ImGui::DragFloat("Marker Size",&mk_size,0.1f,2.0f,10.0f,"%.2f px");
-    ImGui::DragFloat("Marker Weight", &mk_weight,0.05f,0.5f,3.0f,"%.2f px");
+// The following can be used to render interactive elements and/or annotations.
+// Like the item plotting functions above, they apply to the current x and y
+// axes, which can be changed with `SetAxis/SetAxes`. These functions return true
+// when user interaction causes the provided coordinates to change. Additional
+// user interactions can be retrieved through the optional output parameters.
 
-    if (ImPlot::BeginPlot("##MarkerStyles", ImVec2(-1,0), ImPlotFlags_CanvasOnly)) {
+// Shows a draggable point at x,y. #col defaults to ImGuiCol_Text.
+IMPLOT_API bool DragPoint(int id, double* x, double* y, const ImVec4& col, float size = 4, ImPlotDragToolFlags flags = 0, bool* out_clicked = nullptr, bool* out_hovered = nullptr, bool* held = nullptr);
+// Shows a draggable vertical guide line at an x-value. #col defaults to ImGuiCol_Text.
+IMPLOT_API bool DragLineX(int id, double* x, const ImVec4& col, float thickness = 1, ImPlotDragToolFlags flags = 0, bool* out_clicked = nullptr, bool* out_hovered = nullptr, bool* held = nullptr);
+// Shows a draggable horizontal guide line at a y-value. #col defaults to ImGuiCol_Text.
+IMPLOT_API bool DragLineY(int id, double* y, const ImVec4& col, float thickness = 1, ImPlotDragToolFlags flags = 0, bool* out_clicked = nullptr, bool* out_hovered = nullptr, bool* held = nullptr);
+// Shows a draggable and resizeable rectangle.
+IMPLOT_API bool DragRect(int id, double* x1, double* y1, double* x2, double* y2, const ImVec4& col, ImPlotDragToolFlags flags = 0, bool* out_clicked = nullptr, bool* out_hovered = nullptr, bool* held = nullptr);
 
-        ImPlot::SetupAxes(nullptr, nullptr, ImPlotAxisFlags_NoDecorations, ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(0, 10, 0, 12);
+// Shows an annotation callout at a chosen point. Clamping keeps annotations in the plot area. Annotations are always rendered on top.
+IMPLOT_API void Annotation(double x, double y, const ImVec4& col, const ImVec2& pix_offset, bool clamp, bool round = false);
+IMPLOT_API void Annotation(double x, double y, const ImVec4& col, const ImVec2& pix_offset, bool clamp, const char* fmt, ...)           IM_FMTARGS(6);
+IMPLOT_API void AnnotationV(double x, double y, const ImVec4& col, const ImVec2& pix_offset, bool clamp, const char* fmt, va_list args) IM_FMTLIST(6);
 
-        ImS8 xs[2] = {1,4};
-        ImS8 ys[2] = {10,11};
+// Shows a x-axis tag at the specified coordinate value.
+IMPLOT_API void TagX(double x, const ImVec4& col, bool round = false);
+IMPLOT_API void TagX(double x, const ImVec4& col, const char* fmt, ...)           IM_FMTARGS(3);
+IMPLOT_API void TagXV(double x, const ImVec4& col, const char* fmt, va_list args) IM_FMTLIST(3);
 
-        // filled markers
-        for (int m = 0; m < ImPlotMarker_COUNT; ++m) {
-            ImGui::PushID(m);
-            ImPlot::SetNextMarkerStyle(m, mk_size, IMPLOT_AUTO_COL, mk_weight);
-            ImPlot::PlotLine("##Filled", xs, ys, 2);
-            ImGui::PopID();
-            ys[0]--; ys[1]--;
-        }
-        xs[0] = 6; xs[1] = 9; ys[0] = 10; ys[1] = 11;
-        // open markers
-        for (int m = 0; m < ImPlotMarker_COUNT; ++m) {
-            ImGui::PushID(m);
-            ImPlot::SetNextMarkerStyle(m, mk_size, ImVec4(0,0,0,0), mk_weight);
-            ImPlot::PlotLine("##Open", xs, ys, 2);
-            ImGui::PopID();
-            ys[0]--; ys[1]--;
-        }
-
-        ImPlot::PlotText("Filled Markers", 2.5f, 6.0f);
-        ImPlot::PlotText("Open Markers",   7.5f, 6.0f);
-
-        ImPlot::PushStyleColor(ImPlotCol_InlayText, ImVec4(1,0,1,1));
-        ImPlot::PlotText("Vertical Text", 5.0f, 6.0f, ImVec2(0,0), ImPlotTextFlags_Vertical);
-        ImPlot::PopStyleColor();
-
-        ImPlot::EndPlot();
-    }
-}
+// Shows a y-axis tag at the specified coordinate value.
+IMPLOT_API void TagY(double y, const ImVec4& col, bool round = false);
+IMPLOT_API void TagY(double y, const ImVec4& col, const char* fmt, ...)           IM_FMTARGS(3);
+IMPLOT_API void TagYV(double y, const ImVec4& col, const char* fmt, va_list args) IM_FMTLIST(3);
 
 //-----------------------------------------------------------------------------
-
-void Demo_NaNValues() {
-
-    static bool include_nan = true;
-    static ImPlotLineFlags flags = 0;
-
-    float data1[5] = {0.0f,0.25f,0.5f,0.75f,1.0f};
-    float data2[5] = {0.0f,0.25f,0.5f,0.75f,1.0f};
-
-    if (include_nan)
-        data1[2] = NAN;
-
-    ImGui::Checkbox("Include NaN",&include_nan);
-    ImGui::SameLine();
-    ImGui::CheckboxFlags("Skip NaN", (unsigned int*)&flags, ImPlotLineFlags_SkipNaN);
-
-    if (ImPlot::BeginPlot("##NaNValues")) {
-        ImPlot::SetNextMarkerStyle(ImPlotMarker_Square);
-        ImPlot::PlotLine("line", data1, data2, 5, flags);
-        ImPlot::PlotBars("bars", data1, 5);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Plot Utils
 //-----------------------------------------------------------------------------
 
-void Demo_LogScale() {
-    static double xs[1001], ys1[1001], ys2[1001], ys3[1001];
-    for (int i = 0; i < 1001; ++i) {
-        xs[i]  = i*0.1f;
-        ys1[i] = sin(xs[i]) + 1;
-        ys2[i] = log(xs[i]);
-        ys3[i] = pow(10.0, xs[i]);
-    }
-    if (ImPlot::BeginPlot("Log Plot", ImVec2(-1,0))) {
-        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Log10);
-        ImPlot::SetupAxesLimits(0.1, 100, 0, 10);
-        ImPlot::PlotLine("f(x) = x",        xs, xs,  1001);
-        ImPlot::PlotLine("f(x) = sin(x)+1", xs, ys1, 1001);
-        ImPlot::PlotLine("f(x) = log(x)",   xs, ys2, 1001);
-        ImPlot::PlotLine("f(x) = 10^x",     xs, ys3, 21);
-        ImPlot::EndPlot();
-    }
-}
+// Select which axis/axes will be used for subsequent plot elements.
+IMPLOT_API void SetAxis(ImAxis axis);
+IMPLOT_API void SetAxes(ImAxis x_axis, ImAxis y_axis);
+
+// Convert pixels to a position in the current plot's coordinate system. Passing IMPLOT_AUTO uses the current axes.
+IMPLOT_API ImPlotPoint PixelsToPlot(const ImVec2& pix, ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+IMPLOT_API ImPlotPoint PixelsToPlot(float x, float y, ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+
+// Convert a position in the current plot's coordinate system to pixels. Passing IMPLOT_AUTO uses the current axes.
+IMPLOT_API ImVec2 PlotToPixels(const ImPlotPoint& plt, ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+IMPLOT_API ImVec2 PlotToPixels(double x, double y, ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+
+// Get the current Plot position (top-left) in pixels.
+IMPLOT_API ImVec2 GetPlotPos();
+// Get the curent Plot size in pixels.
+IMPLOT_API ImVec2 GetPlotSize();
+
+// Returns the mouse position in x,y coordinates of the current plot. Passing IMPLOT_AUTO uses the current axes.
+IMPLOT_API ImPlotPoint GetPlotMousePos(ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+// Returns the current plot axis range.
+IMPLOT_API ImPlotRect GetPlotLimits(ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+
+// Returns true if the plot area in the current plot is hovered.
+IMPLOT_API bool IsPlotHovered();
+// Returns true if the axis label area in the current plot is hovered.
+IMPLOT_API bool IsAxisHovered(ImAxis axis);
+// Returns true if the bounding frame of a subplot is hovered.
+IMPLOT_API bool IsSubplotsHovered();
+
+// Returns true if the current plot is being box selected.
+IMPLOT_API bool IsPlotSelected();
+// Returns the current plot box selection bounds. Passing IMPLOT_AUTO uses the current axes.
+IMPLOT_API ImPlotRect GetPlotSelection(ImAxis x_axis = IMPLOT_AUTO, ImAxis y_axis = IMPLOT_AUTO);
+// Cancels a the current plot box selection.
+IMPLOT_API void CancelPlotSelection();
+
+// Hides or shows the next plot item (i.e. as if it were toggled from the legend).
+// Use ImPlotCond_Always if you need to forcefully set this every frame.
+IMPLOT_API void HideNextItem(bool hidden = true, ImPlotCond cond = ImPlotCond_Once);
+
+// Use the following around calls to Begin/EndPlot to align l/r/t/b padding.
+// Consider using Begin/EndSubplots first. They are more feature rich and
+// accomplish the same behaviour by default. The functions below offer lower
+// level control of plot alignment.
+
+// Align axis padding over multiple plots in a single row or column. #group_id must
+// be unique. If this function returns true, EndAlignedPlots() must be called.
+IMPLOT_API bool BeginAlignedPlots(const char* group_id, bool vertical = true);
+// Only call EndAlignedPlots() if BeginAlignedPlots() returns true!
+IMPLOT_API void EndAlignedPlots();
 
 //-----------------------------------------------------------------------------
-
-void Demo_SymmetricLogScale() {
-    static double xs[1001], ys1[1001], ys2[1001];
-    for (int i = 0; i < 1001; ++i) {
-        xs[i]  = i*0.1f-50;
-        ys1[i] = sin(xs[i]);
-        ys2[i] = i*0.002 - 1;
-    }
-    if (ImPlot::BeginPlot("SymLog Plot", ImVec2(-1,0))) {
-        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_SymLog);
-        ImPlot::PlotLine("f(x) = a*x+b",xs,ys2,1001);
-        ImPlot::PlotLine("f(x) = sin(x)",xs,ys1,1001);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Legend Utils
 //-----------------------------------------------------------------------------
 
-void Demo_TimeScale() {
-
-    static double t_min = 1609459200; // 01/01/2021 @ 12:00:00am (UTC)
-    static double t_max = 1640995200; // 01/01/2022 @ 12:00:00am (UTC)
-
-    ImGui::BulletText("When ImPlotAxisFlags_Time is enabled on the X-Axis, values are interpreted as\n"
-                        "UNIX timestamps in seconds and axis labels are formated as date/time.");
-    ImGui::BulletText("By default, labels are in UTC time but can be set to use local time instead.");
-
-    ImGui::Checkbox("Local Time",&ImPlot::GetStyle().UseLocalTime);
-    ImGui::SameLine();
-    ImGui::Checkbox("ISO 8601",&ImPlot::GetStyle().UseISO8601);
-    ImGui::SameLine();
-    ImGui::Checkbox("24 Hour Clock",&ImPlot::GetStyle().Use24HourClock);
-
-    static HugeTimeData* data = nullptr;
-    if (data == nullptr) {
-        ImGui::SameLine();
-        if (ImGui::Button("Generate Huge Data (~500MB!)")) {
-            static HugeTimeData sdata(t_min);
-            data = &sdata;
-        }
-    }
-
-    if (ImPlot::BeginPlot("##Time", ImVec2(-1,0))) {
-        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
-        ImPlot::SetupAxesLimits(t_min,t_max,0,1);
-        if (data != nullptr) {
-            // downsample our data
-            int downsample = (int)ImPlot::GetPlotLimits().X.Size() / 1000 + 1;
-            int start = (int)(ImPlot::GetPlotLimits().X.Min - t_min);
-            start = start < 0 ? 0 : start > HugeTimeData::Size - 1 ? HugeTimeData::Size - 1 : start;
-            int end = (int)(ImPlot::GetPlotLimits().X.Max - t_min) + 1000;
-            end = end < 0 ? 0 : end > HugeTimeData::Size - 1 ? HugeTimeData::Size - 1 : end;
-            int size = (end - start)/downsample;
-            // plot it
-            ImPlot::PlotLine("Time Series", &data->Ts[start], &data->Ys[start], size, 0, 0, sizeof(double)*downsample);
-        }
-        // plot time now
-        double t_now = (double)time(nullptr);
-        double y_now = HugeTimeData::GetY(t_now);
-        ImPlot::PlotScatter("Now",&t_now,&y_now,1);
-        ImPlot::Annotation(t_now,y_now,ImPlot::GetLastItemColor(),ImVec2(10,10),false,"Now");
-        ImPlot::EndPlot();
-    }
-}
+// Begin a popup for a legend entry.
+IMPLOT_API bool BeginLegendPopup(const char* label_id, ImGuiMouseButton mouse_button=1);
+// End a popup for a legend entry.
+IMPLOT_API void EndLegendPopup();
+// Returns true if a plot item legend entry is hovered.
+IMPLOT_API bool IsLegendEntryHovered(const char* label_id);
 
 //-----------------------------------------------------------------------------
-
-static inline double TransformForward_Sqrt(double v, void*) {
-    return sqrt(v);
-}
-
-static inline double TransformInverse_Sqrt(double v, void*) {
-    return v*v;
-}
-
-void Demo_CustomScale() {
-    static float v[100];
-    for (int i = 0; i < 100; ++i) {
-        v[i] = i*0.01f;
-    }
-    if (ImPlot::BeginPlot("Sqrt")) {
-        ImPlot::SetupAxis(ImAxis_X1, "Linear");
-        ImPlot::SetupAxis(ImAxis_Y1, "Sqrt");
-        ImPlot::SetupAxisScale(ImAxis_Y1, TransformForward_Sqrt, TransformInverse_Sqrt);
-        ImPlot::SetupAxisLimitsConstraints(ImAxis_Y1, 0, INFINITY);
-        ImPlot::PlotLine("##data",v,v,100);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Drag and Drop
 //-----------------------------------------------------------------------------
 
-void Demo_MultipleAxes() {
-    static float xs[1001], xs2[1001], ys1[1001], ys2[1001], ys3[1001];
-    for (int i = 0; i < 1001; ++i) {
-        xs[i]  = (i*0.1f);
-        xs2[i] = xs[i] + 10.0f;
-        ys1[i] = sinf(xs[i]) * 3 + 1;
-        ys2[i] = cosf(xs[i]) * 0.2f + 0.5f;
-        ys3[i] = sinf(xs[i]+0.5f) * 100 + 200;
-    }
+// Turns the current plot's plotting area into a drag and drop target. Don't forget to call EndDragDropTarget!
+IMPLOT_API bool BeginDragDropTargetPlot();
+// Turns the current plot's X-axis into a drag and drop target. Don't forget to call EndDragDropTarget!
+IMPLOT_API bool BeginDragDropTargetAxis(ImAxis axis);
+// Turns the current plot's legend into a drag and drop target. Don't forget to call EndDragDropTarget!
+IMPLOT_API bool BeginDragDropTargetLegend();
+// Ends a drag and drop target (currently just an alias for ImGui::EndDragDropTarget).
+IMPLOT_API void EndDragDropTarget();
 
-    static bool x2_axis = true;
-    static bool y2_axis = true;
-    static bool y3_axis = true;
+// NB: By default, plot and axes drag and drop *sources* require holding the Ctrl modifier to initiate the drag.
+// You can change the modifier if desired. If ImGuiMod_None is provided, the axes will be locked from panning.
 
-    ImGui::Checkbox("X-Axis 2", &x2_axis);
-    ImGui::SameLine();
-    ImGui::Checkbox("Y-Axis 2", &y2_axis);
-    ImGui::SameLine();
-    ImGui::Checkbox("Y-Axis 3", &y3_axis);
-
-    ImGui::BulletText("You can drag axes to the opposite side of the plot.");
-    ImGui::BulletText("Hover over legend items to see which axis they are plotted on.");
-
-    if (ImPlot::BeginPlot("Multi-Axis Plot", ImVec2(-1,0))) {
-        ImPlot::SetupAxes("X-Axis 1", "Y-Axis 1");
-        ImPlot::SetupAxesLimits(0, 100, 0, 10);
-        if (x2_axis) {
-            ImPlot::SetupAxis(ImAxis_X2, "X-Axis 2",ImPlotAxisFlags_AuxDefault);
-            ImPlot::SetupAxisLimits(ImAxis_X2, 0, 100);
-        }
-        if (y2_axis) {
-            ImPlot::SetupAxis(ImAxis_Y2, "Y-Axis 2",ImPlotAxisFlags_AuxDefault);
-            ImPlot::SetupAxisLimits(ImAxis_Y2, 0, 1);
-        }
-        if (y3_axis) {
-            ImPlot::SetupAxis(ImAxis_Y3, "Y-Axis 3",ImPlotAxisFlags_AuxDefault);
-            ImPlot::SetupAxisLimits(ImAxis_Y3, 0, 300);
-        }
-
-        ImPlot::PlotLine("f(x) = x", xs, xs, 1001);
-        if (x2_axis) {
-            ImPlot::SetAxes(ImAxis_X2, ImAxis_Y1);
-            ImPlot::PlotLine("f(x) = sin(x)*3+1", xs2, ys1, 1001);
-        }
-        if (y2_axis) {
-            ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
-            ImPlot::PlotLine("f(x) = cos(x)*.2+.5", xs, ys2, 1001);
-        }
-        if (x2_axis && y3_axis) {
-            ImPlot::SetAxes(ImAxis_X2, ImAxis_Y3);
-            ImPlot::PlotLine("f(x) = sin(x+.5)*100+200 ", xs2, ys3, 1001);
-        }
-        ImPlot::EndPlot();
-    }
-}
+// Turns the current plot's plotting area into a drag and drop source. You must hold Ctrl. Don't forget to call EndDragDropSource!
+IMPLOT_API bool BeginDragDropSourcePlot(ImGuiDragDropFlags flags=0);
+// Turns the current plot's X-axis into a drag and drop source. You must hold Ctrl. Don't forget to call EndDragDropSource!
+IMPLOT_API bool BeginDragDropSourceAxis(ImAxis axis, ImGuiDragDropFlags flags=0);
+// Turns an item in the current plot's legend into drag and drop source. Don't forget to call EndDragDropSource!
+IMPLOT_API bool BeginDragDropSourceItem(const char* label_id, ImGuiDragDropFlags flags=0);
+// Ends a drag and drop source (currently just an alias for ImGui::EndDragDropSource).
+IMPLOT_API void EndDragDropSource();
 
 //-----------------------------------------------------------------------------
-
-void Demo_LinkedAxes() {
-    static ImPlotRect lims(0,1,0,1);
-    static bool linkx = true, linky = true;
-    int data[2] = {0,1};
-    ImGui::Checkbox("Link X", &linkx);
-    ImGui::SameLine();
-    ImGui::Checkbox("Link Y", &linky);
-
-    ImGui::DragScalarN("Limits",ImGuiDataType_Double,&lims.X.Min,4,0.01f);
-
-    if (BeginAlignedPlots("AlignedGroup")) {
-        if (ImPlot::BeginPlot("Plot A")) {
-            ImPlot::SetupAxisLinks(ImAxis_X1, linkx ? &lims.X.Min : nullptr, linkx ? &lims.X.Max : nullptr);
-            ImPlot::SetupAxisLinks(ImAxis_Y1, linky ? &lims.Y.Min : nullptr, linky ? &lims.Y.Max : nullptr);
-            ImPlot::PlotLine("Line",data,2);
-            ImPlot::EndPlot();
-        }
-        if (ImPlot::BeginPlot("Plot B")) {
-            ImPlot::SetupAxisLinks(ImAxis_X1, linkx ? &lims.X.Min : nullptr, linkx ? &lims.X.Max : nullptr);
-            ImPlot::SetupAxisLinks(ImAxis_Y1, linky ? &lims.Y.Min : nullptr, linky ? &lims.Y.Max : nullptr);
-            ImPlot::PlotLine("Line",data,2);
-            ImPlot::EndPlot();
-        }
-        ImPlot::EndAlignedPlots();
-    }
-}
-
+// [SECTION] Styling
 //-----------------------------------------------------------------------------
 
-void Demo_AxisConstraints() {
-    static float constraints[4] = {-10,10,1,20};
-    static ImPlotAxisFlags flags;
-    ImGui::DragFloat2("Limits Constraints", &constraints[0], 0.01f);
-    ImGui::DragFloat2("Zoom Constraints", &constraints[2], 0.01f);
-    CHECKBOX_FLAG(flags, ImPlotAxisFlags_PanStretch);
-    if (ImPlot::BeginPlot("##AxisConstraints",ImVec2(-1,0))) {
-        ImPlot::SetupAxes("X","Y",flags,flags);
-        ImPlot::SetupAxesLimits(-1,1,-1,1);
-        ImPlot::SetupAxisLimitsConstraints(ImAxis_X1,constraints[0], constraints[1]);
-        ImPlot::SetupAxisZoomConstraints(ImAxis_X1,constraints[2], constraints[3]);
-        ImPlot::SetupAxisLimitsConstraints(ImAxis_Y1,constraints[0], constraints[1]);
-        ImPlot::SetupAxisZoomConstraints(ImAxis_Y1,constraints[2], constraints[3]);
-        ImPlot::EndPlot();
-    }
-}
+// Styling colors in ImPlot works similarly to styling colors in ImGui, but
+// with one important difference. Like ImGui, all style colors are stored in an
+// indexable array in ImPlotStyle. You can permanently modify these values through
+// GetStyle().Colors, or temporarily modify them with Push/Pop functions below.
+// However, by default all style colors in ImPlot default to a special color
+// IMPLOT_AUTO_COL. The behavior of this color depends upon the style color to
+// which it as applied:
+//
+//     1) For style colors associated with plot items (e.g. ImPlotCol_Line),
+//        IMPLOT_AUTO_COL tells ImPlot to color the item with the next unused
+//        color in the current colormap. Thus, every item will have a different
+//        color up to the number of colors in the colormap, at which point the
+//        colormap will roll over. For most use cases, you should not need to
+//        set these style colors to anything but IMPLOT_COL_AUTO; you are
+//        probably better off changing the current colormap. However, if you
+//        need to explicitly color a particular item you may either Push/Pop
+//        the style color around the item in question, or use the SetNextXXXStyle
+//        API below. If you permanently set one of these style colors to a specific
+//        color, or forget to call Pop, then all subsequent items will be styled
+//        with the color you set.
+//
+//     2) For style colors associated with plot styling (e.g. ImPlotCol_PlotBg),
+//        IMPLOT_AUTO_COL tells ImPlot to set that color from color data in your
+//        **ImGuiStyle**. The ImGuiCol_ that these style colors default to are
+//        detailed above, and in general have been mapped to produce plots visually
+//        consistent with your current ImGui style. Of course, you are free to
+//        manually set these colors to whatever you like, and further can Push/Pop
+//        them around individual plots for plot-specific styling (e.g. coloring axes).
+
+// Provides access to plot style structure for permanant modifications to colors, sizes, etc.
+IMPLOT_API ImPlotStyle& GetStyle();
+
+// Style plot colors for current ImGui style (default).
+IMPLOT_API void StyleColorsAuto(ImPlotStyle* dst = nullptr);
+// Style plot colors for ImGui "Classic".
+IMPLOT_API void StyleColorsClassic(ImPlotStyle* dst = nullptr);
+// Style plot colors for ImGui "Dark".
+IMPLOT_API void StyleColorsDark(ImPlotStyle* dst = nullptr);
+// Style plot colors for ImGui "Light".
+IMPLOT_API void StyleColorsLight(ImPlotStyle* dst = nullptr);
+
+// Use PushStyleX to temporarily modify your ImPlotStyle. The modification
+// will last until the matching call to PopStyleX. You MUST call a pop for
+// every push, otherwise you will leak memory! This behaves just like ImGui.
+
+// Temporarily modify a style color. Don't forget to call PopStyleColor!
+IMPLOT_API void PushStyleColor(ImPlotCol idx, ImU32 col);
+IMPLOT_API void PushStyleColor(ImPlotCol idx, const ImVec4& col);
+// Undo temporary style color modification(s). Undo multiple pushes at once by increasing count.
+IMPLOT_API void PopStyleColor(int count = 1);
+
+// Temporarily modify a style variable of float type. Don't forget to call PopStyleVar!
+IMPLOT_API void PushStyleVar(ImPlotStyleVar idx, float val);
+// Temporarily modify a style variable of int type. Don't forget to call PopStyleVar!
+IMPLOT_API void PushStyleVar(ImPlotStyleVar idx, int val);
+// Temporarily modify a style variable of ImVec2 type. Don't forget to call PopStyleVar!
+IMPLOT_API void PushStyleVar(ImPlotStyleVar idx, const ImVec2& val);
+// Undo temporary style variable modification(s). Undo multiple pushes at once by increasing count.
+IMPLOT_API void PopStyleVar(int count = 1);
+
+// The following can be used to modify the style of the next plot item ONLY. They do
+// NOT require calls to PopStyleX. Leave style attributes you don't want modified to
+// IMPLOT_AUTO or IMPLOT_AUTO_COL. Automatic styles will be deduced from the current
+// values in your ImPlotStyle or from Colormap data.
+
+// Set the line color and weight for the next item only.
+IMPLOT_API void SetNextLineStyle(const ImVec4& col = IMPLOT_AUTO_COL, float weight = IMPLOT_AUTO);
+// Set the fill color for the next item only.
+IMPLOT_API void SetNextFillStyle(const ImVec4& col = IMPLOT_AUTO_COL, float alpha_mod = IMPLOT_AUTO);
+// Set the marker style for the next item only.
+IMPLOT_API void SetNextMarkerStyle(ImPlotMarker marker = IMPLOT_AUTO, float size = IMPLOT_AUTO, const ImVec4& fill = IMPLOT_AUTO_COL, float weight = IMPLOT_AUTO, const ImVec4& outline = IMPLOT_AUTO_COL);
+// Set the error bar style for the next item only.
+IMPLOT_API void SetNextErrorBarStyle(const ImVec4& col = IMPLOT_AUTO_COL, float size = IMPLOT_AUTO, float weight = IMPLOT_AUTO);
+
+// Gets the last item primary color (i.e. its legend icon color)
+IMPLOT_API ImVec4 GetLastItemColor();
+
+// Returns the null terminated string name for an ImPlotCol.
+IMPLOT_API const char* GetStyleColorName(ImPlotCol idx);
+// Returns the null terminated string name for an ImPlotMarker.
+IMPLOT_API const char* GetMarkerName(ImPlotMarker idx);
 
 //-----------------------------------------------------------------------------
-
-void Demo_EqualAxes() {
-    ImGui::BulletText("Equal constraint applies to axis pairs (e.g ImAxis_X1/Y1, ImAxis_X2/Y2)");
-    static double xs1[360], ys1[360];
-    for (int i = 0; i < 360; ++i) {
-        double angle = i * 2 * PI / 359.0;
-        xs1[i] = cos(angle); ys1[i] = sin(angle);
-    }
-    float xs2[] = {-1,0,1,0,-1};
-    float ys2[] = {0,1,0,-1,0};
-    if (ImPlot::BeginPlot("##EqualAxes",ImVec2(-1,0),ImPlotFlags_Equal)) {
-        ImPlot::SetupAxis(ImAxis_X2, nullptr, ImPlotAxisFlags_AuxDefault);
-        ImPlot::SetupAxis(ImAxis_Y2, nullptr, ImPlotAxisFlags_AuxDefault);
-        ImPlot::PlotLine("Circle",xs1,ys1,360);
-        ImPlot::SetAxes(ImAxis_X2, ImAxis_Y2);
-        ImPlot::PlotLine("Diamond",xs2,ys2,5);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Colormaps
 //-----------------------------------------------------------------------------
 
-void Demo_AutoFittingData() {
-    ImGui::BulletText("The Y-axis has been configured to auto-fit to only the data visible in X-axis range.");
-    ImGui::BulletText("Zoom and pan the X-axis. Disable Stems to see a difference in fit.");
-    ImGui::BulletText("If ImPlotAxisFlags_RangeFit is disabled, the axis will fit ALL data.");
+// Item styling is based on colormaps when the relevant ImPlotCol_XXX is set to
+// IMPLOT_AUTO_COL (default). Several built-in colormaps are available. You can
+// add and then push/pop your own colormaps as well. To permanently set a colormap,
+// modify the Colormap index member of your ImPlotStyle.
 
-    static ImPlotAxisFlags xflags = ImPlotAxisFlags_None;
-    static ImPlotAxisFlags yflags = ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit;
+// Colormap data will be ignored and a custom color will be used if you have done one of the following:
+//     1) Modified an item style color in your ImPlotStyle to anything other than IMPLOT_AUTO_COL.
+//     2) Pushed an item style color using PushStyleColor().
+//     3) Set the next item style with a SetNextXXXStyle function.
 
-    ImGui::TextUnformatted("X: "); ImGui::SameLine();
-    ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-    ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##X", (unsigned int*)&xflags, ImPlotAxisFlags_RangeFit);
+// Add a new colormap. The color data will be copied. The colormap can be used by pushing either the returned index or the
+// string name with PushColormap. The colormap name must be unique and the size must be greater than 1. You will receive
+// an assert otherwise! By default colormaps are considered to be qualitative (i.e. discrete). If you want to create a
+// continuous colormap, set #qual=false. This will treat the colors you provide as keys, and ImPlot will build a linearly
+// interpolated lookup table. The memory footprint of this table will be exactly ((size-1)*255+1)*4 bytes.
+IMPLOT_API ImPlotColormap AddColormap(const char* name, const ImVec4* cols, int size, bool qual=true);
+IMPLOT_API ImPlotColormap AddColormap(const char* name, const ImU32*  cols, int size, bool qual=true);
 
-    ImGui::TextUnformatted("Y: "); ImGui::SameLine();
-    ImGui::CheckboxFlags("ImPlotAxisFlags_AutoFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_AutoFit); ImGui::SameLine();
-    ImGui::CheckboxFlags("ImPlotAxisFlags_RangeFit##Y", (unsigned int*)&yflags, ImPlotAxisFlags_RangeFit);
+// Returns the number of available colormaps (i.e. the built-in + user-added count).
+IMPLOT_API int GetColormapCount();
+// Returns a null terminated string name for a colormap given an index. Returns nullptr if index is invalid.
+IMPLOT_API const char* GetColormapName(ImPlotColormap cmap);
+// Returns an index number for a colormap given a valid string name. Returns -1 if name is invalid.
+IMPLOT_API ImPlotColormap GetColormapIndex(const char* name);
 
-    static double data[101];
-    srand(0);
-    for (int i = 0; i < 101; ++i)
-        data[i] = 1 + sin(i/10.0f);
+// Temporarily switch to one of the built-in (i.e. ImPlotColormap_XXX) or user-added colormaps (i.e. a return value of AddColormap). Don't forget to call PopColormap!
+IMPLOT_API void PushColormap(ImPlotColormap cmap);
+// Push a colormap by string name. Use built-in names such as "Default", "Deep", "Jet", etc. or a string you provided to AddColormap. Don't forget to call PopColormap!
+IMPLOT_API void PushColormap(const char* name);
+// Undo temporary colormap modification(s). Undo multiple pushes at once by increasing count.
+IMPLOT_API void PopColormap(int count = 1);
 
-    if (ImPlot::BeginPlot("##DataFitting")) {
-        ImPlot::SetupAxes("X","Y",xflags,yflags);
-        ImPlot::PlotLine("Line",data,101);
-        ImPlot::PlotStems("Stems",data,101);
-        ImPlot::EndPlot();
-    };
-}
+// Returns the next color from the current colormap and advances the colormap for the current plot.
+// Can also be used with no return value to skip colors if desired. You need to call this between Begin/EndPlot!
+IMPLOT_API ImVec4 NextColormapColor();
 
-//-----------------------------------------------------------------------------
+// Colormap utils. If cmap = IMPLOT_AUTO (default), the current colormap is assumed.
+// Pass an explicit colormap index (built-in or user-added) to specify otherwise.
 
-ImPlotPoint SinewaveGetter(int i, void* data) {
-    float f = *(float*)data;
-    return ImPlotPoint(i,sinf(f*i));
-}
+// Returns the size of a colormap.
+IMPLOT_API int GetColormapSize(ImPlotColormap cmap = IMPLOT_AUTO);
+// Returns a color from a colormap given an index >= 0 (modulo will be performed).
+IMPLOT_API ImVec4 GetColormapColor(int idx, ImPlotColormap cmap = IMPLOT_AUTO);
+// Sample a color from the current colormap given t between 0 and 1.
+IMPLOT_API ImVec4 SampleColormap(float t, ImPlotColormap cmap = IMPLOT_AUTO);
 
-void Demo_SubplotsSizing() {
+// Shows a vertical color scale with linear spaced ticks using the specified color map. Use double hashes to hide label (e.g. "##NoLabel"). If scale_min > scale_max, the scale to color mapping will be reversed.
+IMPLOT_API void ColormapScale(const char* label, double scale_min, double scale_max, const ImVec2& size = ImVec2(0,0), const char* format = "%g", ImPlotColormapScaleFlags flags = 0, ImPlotColormap cmap = IMPLOT_AUTO);
+// Shows a horizontal slider with a colormap gradient background. Optionally returns the color sampled at t in [0 1].
+IMPLOT_API bool ColormapSlider(const char* label, float* t, ImVec4* out = nullptr, const char* format = "", ImPlotColormap cmap = IMPLOT_AUTO);
+// Shows a button with a colormap gradient brackground.
+IMPLOT_API bool ColormapButton(const char* label, const ImVec2& size = ImVec2(0,0), ImPlotColormap cmap = IMPLOT_AUTO);
 
-    static ImPlotSubplotFlags flags = ImPlotSubplotFlags_ShareItems|ImPlotSubplotFlags_NoLegend;
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_NoResize", (unsigned int*)&flags, ImPlotSubplotFlags_NoResize);
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_NoTitle", (unsigned int*)&flags, ImPlotSubplotFlags_NoTitle);
-
-    static int rows = 3;
-    static int cols = 3;
-    ImGui::SliderInt("Rows",&rows,1,5);
-    ImGui::SliderInt("Cols",&cols,1,5);
-    if (rows < 1 || cols < 1) {
-        ImGui::TextColored(ImVec4(1,0,0,1), "Nice try, but the number of rows and columns must be greater than 0!");
-        return;
-    }
-    static float rratios[] = {5,1,1,1,1,1};
-    static float cratios[] = {5,1,1,1,1,1};
-    ImGui::DragScalarN("Row Ratios",ImGuiDataType_Float,rratios,rows,0.01f,nullptr);
-    ImGui::DragScalarN("Col Ratios",ImGuiDataType_Float,cratios,cols,0.01f,nullptr);
-    if (ImPlot::BeginSubplots("My Subplots", rows, cols, ImVec2(-1,400), flags, rratios, cratios)) {
-        int id = 0;
-        for (int i = 0; i < rows*cols; ++i) {
-            if (ImPlot::BeginPlot("",ImVec2(),ImPlotFlags_NoLegend)) {
-                ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_NoDecorations,ImPlotAxisFlags_NoDecorations);
-                float fi = 0.01f * (i+1);
-                if (rows*cols > 1) {
-                    ImPlot::SetNextLineStyle(SampleColormap((float)i/(float)(rows*cols-1),ImPlotColormap_Jet));
-                }
-                char label[16];
-                snprintf(label, sizeof(label), "data%d", id++);
-                ImPlot::PlotLineG(label,SinewaveGetter,&fi,1000);
-                ImPlot::EndPlot();
-            }
-        }
-        ImPlot::EndSubplots();
-    }
-}
+// When items in a plot sample their color from a colormap, the color is cached and does not change
+// unless explicitly overriden. Therefore, if you change the colormap after the item has already been plotted,
+// item colors will NOT update. If you need item colors to resample the new colormap, then use this
+// function to bust the cached colors. If #plot_title_id is nullptr, then every item in EVERY existing plot
+// will be cache busted. Otherwise only the plot specified by #plot_title_id will be busted. For the
+// latter, this function must be called in the same ImGui ID scope that the plot is in. You should rarely if ever
+// need this function, but it is available for applications that require runtime colormap swaps (e.g. Heatmaps demo).
+IMPLOT_API void BustColorCache(const char* plot_title_id = nullptr);
 
 //-----------------------------------------------------------------------------
-
-void Demo_SubplotItemSharing() {
-    static ImPlotSubplotFlags flags = ImPlotSubplotFlags_ShareItems;
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_ShareItems", (unsigned int*)&flags, ImPlotSubplotFlags_ShareItems);
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_ColMajor", (unsigned int*)&flags, ImPlotSubplotFlags_ColMajor);
-    ImGui::BulletText("Drag and drop items from the legend onto plots (except for 'common')");
-    static int rows = 2;
-    static int cols = 3;
-    static int id[] = {0,1,2,3,4,5};
-    static int curj = -1;
-    if (ImPlot::BeginSubplots("##ItemSharing", rows, cols, ImVec2(-1,400), flags)) {
-        ImPlot::SetupLegend(ImPlotLocation_South, ImPlotLegendFlags_Sort|ImPlotLegendFlags_Horizontal);
-        for (int i = 0; i < rows*cols; ++i) {
-            if (ImPlot::BeginPlot("")) {
-                float fc = 0.01f;
-                ImPlot::PlotLineG("common",SinewaveGetter,&fc,1000);
-                for (int j = 0; j < 6; ++j) {
-                    if (id[j] == i) {
-                        char label[8];
-                        float fj = 0.01f * (j+2);
-                        snprintf(label, sizeof(label), "data%d", j);
-                        ImPlot::PlotLineG(label,SinewaveGetter,&fj,1000);
-                        if (ImPlot::BeginDragDropSourceItem(label)) {
-                            curj = j;
-                            ImGui::SetDragDropPayload("MY_DND",nullptr,0);
-                            ImPlot::ItemIcon(GetLastItemColor()); ImGui::SameLine();
-                            ImGui::TextUnformatted(label);
-                            ImPlot::EndDragDropSource();
-                        }
-                    }
-                }
-                if (ImPlot::BeginDragDropTargetPlot()) {
-                    if (ImGui::AcceptDragDropPayload("MY_DND"))
-                        id[curj] = i;
-                    ImPlot::EndDragDropTarget();
-                }
-                ImPlot::EndPlot();
-            }
-        }
-        ImPlot::EndSubplots();
-    }
-}
-
+// [SECTION] Input Mapping
 //-----------------------------------------------------------------------------
 
-void Demo_SubplotAxisLinking() {
-    static ImPlotSubplotFlags flags = ImPlotSubplotFlags_LinkRows | ImPlotSubplotFlags_LinkCols;
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_LinkRows", (unsigned int*)&flags, ImPlotSubplotFlags_LinkRows);
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_LinkCols", (unsigned int*)&flags, ImPlotSubplotFlags_LinkCols);
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_LinkAllX", (unsigned int*)&flags, ImPlotSubplotFlags_LinkAllX);
-    ImGui::CheckboxFlags("ImPlotSubplotFlags_LinkAllY", (unsigned int*)&flags, ImPlotSubplotFlags_LinkAllY);
+// Provides access to input mapping structure for permanant modifications to controls for pan, select, etc.
+IMPLOT_API ImPlotInputMap& GetInputMap();
 
-    static int rows = 2;
-    static int cols = 2;
-    if (ImPlot::BeginSubplots("##AxisLinking", rows, cols, ImVec2(-1,400), flags)) {
-        for (int i = 0; i < rows*cols; ++i) {
-            if (ImPlot::BeginPlot("")) {
-                ImPlot::SetupAxesLimits(0,1000,-1,1);
-                float fc = 0.01f;
-                ImPlot::PlotLineG("common",SinewaveGetter,&fc,1000);
-                ImPlot::EndPlot();
-            }
-        }
-        ImPlot::EndSubplots();
-    }
-}
+// Default input mapping: pan = LMB drag, box select = RMB drag, fit = LMB double click, context menu = RMB click, zoom = scroll.
+IMPLOT_API void MapInputDefault(ImPlotInputMap* dst = nullptr);
+// Reverse input mapping: pan = RMB drag, box select = LMB drag, fit = LMB double click, context menu = RMB click, zoom = scroll.
+IMPLOT_API void MapInputReverse(ImPlotInputMap* dst = nullptr);
 
 //-----------------------------------------------------------------------------
-
-void Demo_LegendOptions() {
-    static ImPlotLocation loc = ImPlotLocation_East;
-    ImGui::CheckboxFlags("North", (unsigned int*)&loc, ImPlotLocation_North); ImGui::SameLine();
-    ImGui::CheckboxFlags("South", (unsigned int*)&loc, ImPlotLocation_South); ImGui::SameLine();
-    ImGui::CheckboxFlags("West",  (unsigned int*)&loc, ImPlotLocation_West);  ImGui::SameLine();
-    ImGui::CheckboxFlags("East",  (unsigned int*)&loc, ImPlotLocation_East);
-
-    static ImPlotLegendFlags flags = 0;
-
-    CHECKBOX_FLAG(flags, ImPlotLegendFlags_Horizontal);
-    CHECKBOX_FLAG(flags, ImPlotLegendFlags_Outside);
-    CHECKBOX_FLAG(flags, ImPlotLegendFlags_Sort);
-
-    ImGui::SliderFloat2("LegendPadding", (float*)&GetStyle().LegendPadding, 0.0f, 20.0f, "%.0f");
-    ImGui::SliderFloat2("LegendInnerPadding", (float*)&GetStyle().LegendInnerPadding, 0.0f, 10.0f, "%.0f");
-    ImGui::SliderFloat2("LegendSpacing", (float*)&GetStyle().LegendSpacing, 0.0f, 5.0f, "%.0f");
-
-    static int num_dummy_items = 25;
-    ImGui::SliderInt("Num Dummy Items (Demo Scrolling)", &num_dummy_items, 0, 100);
-
-    if (ImPlot::BeginPlot("##Legend",ImVec2(-1,0))) {
-        ImPlot::SetupLegend(loc, flags);
-        static MyImPlot::WaveData data1(0.001, 0.2, 4, 0.2);
-        static MyImPlot::WaveData data2(0.001, 0.2, 4, 0.4);
-        static MyImPlot::WaveData data3(0.001, 0.2, 4, 0.6);
-        static MyImPlot::WaveData data4(0.001, 0.2, 4, 0.8);
-        static MyImPlot::WaveData data5(0.001, 0.2, 4, 1.0);
-
-        ImPlot::PlotLineG("Item 002", MyImPlot::SawWave, &data1, 1000);         // "Item B" added to legend
-        ImPlot::PlotLineG("Item 001##IDText", MyImPlot::SawWave, &data2, 1000);  // "Item A" added to legend, text after ## used for ID only
-        ImPlot::PlotLineG("##NotListed", MyImPlot::SawWave, &data3, 1000);     // plotted, but not added to legend
-        ImPlot::PlotLineG("Item 003", MyImPlot::SawWave, &data4, 1000);         // "Item C" added to legend
-        ImPlot::PlotLineG("Item 003", MyImPlot::SawWave,  &data5, 1000);         // combined with previous "Item C"
-
-        for (int i = 0; i < num_dummy_items; ++i) {
-            char label[16];
-            snprintf(label, sizeof(label), "Item %03d", i+4);
-            ImPlot::PlotDummy(label);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Miscellaneous
 //-----------------------------------------------------------------------------
 
-void Demo_DragPoints() {
-    ImGui::BulletText("Click and drag each point.");
-    static ImPlotDragToolFlags flags = ImPlotDragToolFlags_None;
-    ImGui::CheckboxFlags("NoCursors", (unsigned int*)&flags, ImPlotDragToolFlags_NoCursors); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoFit", (unsigned int*)&flags, ImPlotDragToolFlags_NoFit); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoInput", (unsigned int*)&flags, ImPlotDragToolFlags_NoInputs);
-    ImPlotAxisFlags ax_flags = ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoTickMarks;
-    bool clicked[4] = {false, false, false, false};
-    bool hovered[4] = {false, false, false, false};
-    bool held[4]    = {false, false, false, false};
-    if (ImPlot::BeginPlot("##Bezier",ImVec2(-1,0),ImPlotFlags_CanvasOnly)) {
-        ImPlot::SetupAxes(nullptr,nullptr,ax_flags,ax_flags);
-        ImPlot::SetupAxesLimits(0,1,0,1);
-        static ImPlotPoint P[] = {ImPlotPoint(.05f,.05f), ImPlotPoint(0.2,0.4),  ImPlotPoint(0.8,0.6),  ImPlotPoint(.95f,.95f)};
+// Render icons similar to those that appear in legends (nifty for data lists).
+IMPLOT_API void ItemIcon(const ImVec4& col);
+IMPLOT_API void ItemIcon(ImU32 col);
+IMPLOT_API void ColormapIcon(ImPlotColormap cmap);
 
-        ImPlot::DragPoint(0,&P[0].x,&P[0].y, ImVec4(0,0.9f,0,1),4,flags, &clicked[0], &hovered[0], &held[0]);
-        ImPlot::DragPoint(1,&P[1].x,&P[1].y, ImVec4(1,0.5f,1,1),4,flags, &clicked[1], &hovered[1], &held[1]);
-        ImPlot::DragPoint(2,&P[2].x,&P[2].y, ImVec4(0,0.5f,1,1),4,flags, &clicked[2], &hovered[2], &held[2]);
-        ImPlot::DragPoint(3,&P[3].x,&P[3].y, ImVec4(0,0.9f,0,1),4,flags, &clicked[3], &hovered[3], &held[3]);
+// Get the plot draw list for custom rendering to the current plot area. Call between Begin/EndPlot.
+IMPLOT_API ImDrawList* GetPlotDrawList();
+// Push clip rect for rendering to current plot area. The rect can be expanded or contracted by #expand pixels. Call between Begin/EndPlot.
+IMPLOT_API void PushPlotClipRect(float expand=0);
+// Pop plot clip rect. Call between Begin/EndPlot.
+IMPLOT_API void PopPlotClipRect();
 
-        static ImPlotPoint B[100];
-        for (int i = 0; i < 100; ++i) {
-            double t  = i / 99.0;
-            double u  = 1 - t;
-            double w1 = u*u*u;
-            double w2 = 3*u*u*t;
-            double w3 = 3*u*t*t;
-            double w4 = t*t*t;
-            B[i] = ImPlotPoint(w1*P[0].x + w2*P[1].x + w3*P[2].x + w4*P[3].x, w1*P[0].y + w2*P[1].y + w3*P[2].y + w4*P[3].y);
-        }
-
-        ImPlot::SetNextLineStyle(ImVec4(1,0.5f,1,1),hovered[1]||held[1] ? 2.0f : 1.0f);
-        ImPlot::PlotLine("##h1",&P[0].x, &P[0].y, 2, 0, 0, sizeof(ImPlotPoint));
-        ImPlot::SetNextLineStyle(ImVec4(0,0.5f,1,1), hovered[2]||held[2] ? 2.0f : 1.0f);
-        ImPlot::PlotLine("##h2",&P[2].x, &P[2].y, 2, 0, 0, sizeof(ImPlotPoint));
-        ImPlot::SetNextLineStyle(ImVec4(0,0.9f,0,1), hovered[0]||held[0]||hovered[3]||held[3] ? 3.0f : 2.0f);
-        ImPlot::PlotLine("##bez",&B[0].x, &B[0].y, 100, 0, 0, sizeof(ImPlotPoint));
-        ImPlot::EndPlot();
-    }
-}
+// Shows ImPlot style selector dropdown menu.
+IMPLOT_API bool ShowStyleSelector(const char* label);
+// Shows ImPlot colormap selector dropdown menu.
+IMPLOT_API bool ShowColormapSelector(const char* label);
+// Shows ImPlot input map selector dropdown menu.
+IMPLOT_API bool ShowInputMapSelector(const char* label);
+// Shows ImPlot style editor block (not a window).
+IMPLOT_API void ShowStyleEditor(ImPlotStyle* ref = nullptr);
+// Add basic help/info block for end users (not a window).
+IMPLOT_API void ShowUserGuide();
+// Shows ImPlot metrics/debug information window.
+IMPLOT_API void ShowMetricsWindow(bool* p_popen = nullptr);
 
 //-----------------------------------------------------------------------------
-
-void Demo_DragLines() {
-    ImGui::BulletText("Click and drag the horizontal and vertical lines.");
-    static double x1 = 0.2;
-    static double x2 = 0.8;
-    static double y1 = 0.25;
-    static double y2 = 0.75;
-    static double f = 0.1;
-    bool clicked = false;
-    bool hovered = false;
-    bool held = false;
-    static ImPlotDragToolFlags flags = ImPlotDragToolFlags_None;
-    ImGui::CheckboxFlags("NoCursors", (unsigned int*)&flags, ImPlotDragToolFlags_NoCursors); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoFit", (unsigned int*)&flags, ImPlotDragToolFlags_NoFit); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoInput", (unsigned int*)&flags, ImPlotDragToolFlags_NoInputs);
-    if (ImPlot::BeginPlot("##lines",ImVec2(-1,0))) {
-        ImPlot::SetupAxesLimits(0,1,0,1);
-        ImPlot::DragLineX(0,&x1,ImVec4(1,1,1,1),1,flags);
-        ImPlot::DragLineX(1,&x2,ImVec4(1,1,1,1),1,flags);
-        ImPlot::DragLineY(2,&y1,ImVec4(1,1,1,1),1,flags);
-        ImPlot::DragLineY(3,&y2,ImVec4(1,1,1,1),1,flags);
-        double xs[1000], ys[1000];
-        for (int i = 0; i < 1000; ++i) {
-            xs[i] = (x2+x1)/2+fabs(x2-x1)*(i/1000.0f - 0.5f);
-            ys[i] = (y1+y2)/2+fabs(y2-y1)/2*sin(f*i/10);
-        }
-        ImPlot::DragLineY(120482,&f,ImVec4(1,0.5f,1,1),1,flags, &clicked, &hovered, &held);
-        ImPlot::SetNextLineStyle(IMPLOT_AUTO_COL, hovered||held ? 2.0f : 1.0f);
-        ImPlot::PlotLine("Interactive Data", xs, ys, 1000);
-        ImPlot::EndPlot();
-    }
-}
-
+// [SECTION] Demo
 //-----------------------------------------------------------------------------
 
-void Demo_DragRects() {
+// Shows the ImPlot demo window (add implot_demo.cpp to your sources!)
+IMPLOT_API void ShowDemoWindow(bool* p_open = nullptr);
 
-    static float x_data[512];
-    static float y_data1[512];
-    static float y_data2[512];
-    static float y_data3[512];
-    static float sampling_freq = 44100;
-    static float freq = 500;
-    bool clicked = false;
-    bool hovered = false;
-    bool held = false;
-    for (size_t i = 0; i < 512; ++i) {
-        const float t = i / sampling_freq;
-        x_data[i] = t;
-        const float arg = 2 * 3.14f * freq * t;
-        y_data1[i] = sinf(arg);
-        y_data2[i] = y_data1[i] * -0.6f + sinf(2 * arg) * 0.4f;
-        y_data3[i] = y_data2[i] * -0.6f + sinf(3 * arg) * 0.4f;
-    }
-    ImGui::BulletText("Click and drag the edges, corners, and center of the rect.");
-    ImGui::BulletText("Double click edges to expand rect to plot extents.");
-    static ImPlotRect rect(0.0025,0.0045,0,0.5);
-    static ImPlotDragToolFlags flags = ImPlotDragToolFlags_None;
-    ImGui::CheckboxFlags("NoCursors", (unsigned int*)&flags, ImPlotDragToolFlags_NoCursors); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoFit", (unsigned int*)&flags, ImPlotDragToolFlags_NoFit); ImGui::SameLine();
-    ImGui::CheckboxFlags("NoInput", (unsigned int*)&flags, ImPlotDragToolFlags_NoInputs);
-
-    if (ImPlot::BeginPlot("##Main",ImVec2(-1,150))) {
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_NoTickLabels,ImPlotAxisFlags_NoTickLabels);
-        ImPlot::SetupAxesLimits(0,0.01,-1,1);
-        ImPlot::PlotLine("Signal 1", x_data, y_data1, 512);
-        ImPlot::PlotLine("Signal 2", x_data, y_data2, 512);
-        ImPlot::PlotLine("Signal 3", x_data, y_data3, 512);
-        ImPlot::DragRect(0,&rect.X.Min,&rect.Y.Min,&rect.X.Max,&rect.Y.Max,ImVec4(1,0,1,1),flags, &clicked, &hovered, &held);
-        ImPlot::EndPlot();
-    }
-    ImVec4 bg_col = held ? ImVec4(0.5f,0,0.5f,1) : (hovered ? ImVec4(0.25f,0,0.25f,1) : ImPlot::GetStyle().Colors[ImPlotCol_PlotBg]);
-    ImPlot::PushStyleColor(ImPlotCol_PlotBg, bg_col);
-    if (ImPlot::BeginPlot("##rect",ImVec2(-1,150), ImPlotFlags_CanvasOnly)) {
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_NoDecorations,ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(rect.X.Min, rect.X.Max, rect.Y.Min, rect.Y.Max, ImGuiCond_Always);
-        ImPlot::PlotLine("Signal 1", x_data, y_data1, 512);
-        ImPlot::PlotLine("Signal 2", x_data, y_data2, 512);
-        ImPlot::PlotLine("Signal 3", x_data, y_data3, 512);
-        ImPlot::EndPlot();
-    }
-    ImPlot::PopStyleColor();
-    ImGui::Text("Rect is %sclicked, %shovered, %sheld", clicked ? "" : "not ", hovered ? "" : "not ", held ? "" : "not ");
-}
+}  // namespace ImPlot
 
 //-----------------------------------------------------------------------------
-
-ImPlotPoint FindCentroid(const ImVector<ImPlotPoint>& data, const ImPlotRect& bounds, int& cnt) {
-    cnt = 0;
-    ImPlotPoint avg;
-    ImPlotRect bounds_fixed;
-    bounds_fixed.X.Min = bounds.X.Min < bounds.X.Max ? bounds.X.Min : bounds.X.Max;
-    bounds_fixed.X.Max = bounds.X.Min < bounds.X.Max ? bounds.X.Max : bounds.X.Min;
-    bounds_fixed.Y.Min = bounds.Y.Min < bounds.Y.Max ? bounds.Y.Min : bounds.Y.Max;
-    bounds_fixed.Y.Max = bounds.Y.Min < bounds.Y.Max ? bounds.Y.Max : bounds.Y.Min;
-    for (int i = 0; i < data.size(); ++i) {
-        if (bounds_fixed.Contains(data[i].x, data[i].y)) {
-            avg.x += data[i].x;
-            avg.y += data[i].y;
-            cnt++;
-        }
-    }
-    if (cnt > 0) {
-        avg.x = avg.x / cnt;
-        avg.y = avg.y / cnt;
-    }
-    return avg;
-}
-
+// [SECTION] Obsolete API
 //-----------------------------------------------------------------------------
 
-void Demo_Querying() {
-    static ImVector<ImPlotPoint> data;
-    static ImVector<ImPlotRect> rects;
-    static ImPlotRect limits, select;
-    static bool init = true;
-    if (init) {
-        for (int i = 0; i < 50; ++i)
-        {
-            double x = RandomRange(0.1, 0.9);
-            double y = RandomRange(0.1, 0.9);
-            data.push_back(ImPlotPoint(x,y));
-        }
-        init = false;
-    }
+// The following functions will be removed! Keep your copy of implot up to date!
+// Occasionally set '#define IMPLOT_DISABLE_OBSOLETE_FUNCTIONS' to stay ahead.
+// If you absolutely must use these functions and do not want to receive compiler
+// warnings, set '#define IMPLOT_DISABLE_OBSOLETE_WARNINGS'.
 
-    ImGui::BulletText("Box select and left click mouse to create a new query rect.");
-    ImGui::BulletText("Ctrl + click in the plot area to draw points.");
+#ifndef IMPLOT_DISABLE_OBSOLETE_FUNCTIONS
 
-    if (ImGui::Button("Clear Queries"))
-        rects.shrink(0);
-
-    if (ImPlot::BeginPlot("##Centroid")) {
-        ImPlot::SetupAxesLimits(0,1,0,1);
-        if (ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0) && ImGui::GetIO().KeyCtrl) {
-            ImPlotPoint pt = ImPlot::GetPlotMousePos();
-            data.push_back(pt);
-        }
-        ImPlot::PlotScatter("Points", &data[0].x, &data[0].y, data.size(), 0, 0, 2 * sizeof(double));
-        if (ImPlot::IsPlotSelected()) {
-            select = ImPlot::GetPlotSelection();
-            int cnt;
-            ImPlotPoint centroid = FindCentroid(data,select,cnt);
-            if (cnt > 0) {
-                ImPlot::SetNextMarkerStyle(ImPlotMarker_Square,6);
-                ImPlot::PlotScatter("Centroid", &centroid.x, &centroid.y, 1);
-            }
-            if (ImGui::IsMouseClicked(ImPlot::GetInputMap().SelectCancel)) {
-                CancelPlotSelection();
-                rects.push_back(select);
-            }
-        }
-        for (int i = 0; i < rects.size(); ++i) {
-            int cnt;
-            ImPlotPoint centroid = FindCentroid(data,rects[i],cnt);
-            if (cnt > 0) {
-                ImPlot::SetNextMarkerStyle(ImPlotMarker_Square,6);
-                ImPlot::PlotScatter("Centroid", &centroid.x, &centroid.y, 1);
-            }
-            ImPlot::DragRect(i,&rects[i].X.Min,&rects[i].Y.Min,&rects[i].X.Max,&rects[i].Y.Max,ImVec4(1,0,1,1));
-        }
-        limits  = ImPlot::GetPlotLimits();
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Annotations() {
-    static bool clamp = false;
-    ImGui::Checkbox("Clamp",&clamp);
-    if (ImPlot::BeginPlot("##Annotations")) {
-        ImPlot::SetupAxesLimits(0,2,0,1);
-        static float p[] = {0.25f, 0.25f, 0.75f, 0.75f, 0.25f};
-        ImPlot::PlotScatter("##Points",&p[0],&p[1],4);
-        ImVec4 col = GetLastItemColor();
-        ImPlot::Annotation(0.25,0.25,col,ImVec2(-15,15),clamp,"BL");
-        ImPlot::Annotation(0.75,0.25,col,ImVec2(15,15),clamp,"BR");
-        ImPlot::Annotation(0.75,0.75,col,ImVec2(15,-15),clamp,"TR");
-        ImPlot::Annotation(0.25,0.75,col,ImVec2(-15,-15),clamp,"TL");
-        ImPlot::Annotation(0.5,0.5,col,ImVec2(0,0),clamp,"Center");
-
-        ImPlot::Annotation(1.25,0.75,ImVec4(0,1,0,1),ImVec2(0,0),clamp);
-
-        float bx[] = {1.2f,1.5f,1.8f};
-        float by[] = {0.25f, 0.5f, 0.75f};
-        ImPlot::PlotBars("##Bars",bx,by,3,0.2);
-        for (int i = 0; i < 3; ++i)
-            ImPlot::Annotation(bx[i],by[i],ImVec4(0,0,0,0),ImVec2(0,-5),clamp,"B[%d]=%.2f",i,by[i]);
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Tags() {
-    static bool show = true;
-    ImGui::Checkbox("Show Tags",&show);
-    if (ImPlot::BeginPlot("##Tags")) {
-        ImPlot::SetupAxis(ImAxis_X2);
-        ImPlot::SetupAxis(ImAxis_Y2);
-        if (show) {
-            ImPlot::TagX(0.25, ImVec4(1,1,0,1));
-            ImPlot::TagY(0.75, ImVec4(1,1,0,1));
-            static double drag_tag = 0.25;
-            ImPlot::DragLineY(0,&drag_tag,ImVec4(1,0,0,1),1,ImPlotDragToolFlags_NoFit);
-            ImPlot::TagY(drag_tag, ImVec4(1,0,0,1), "Drag");
-            SetAxes(ImAxis_X2, ImAxis_Y2);
-            ImPlot::TagX(0.5, ImVec4(0,1,1,1), "%s", "MyTag");
-            ImPlot::TagY(0.5, ImVec4(0,1,1,1), "Tag: %d", 42);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_DragAndDrop() {
-    ImGui::BulletText("Drag/drop items from the left column.");
-    ImGui::BulletText("Drag/drop items between plots.");
-    ImGui::Indent();
-    ImGui::BulletText("Plot 1 Targets: Plot, Y-Axes, Legend");
-    ImGui::BulletText("Plot 1 Sources: Legend Item Labels");
-    ImGui::BulletText("Plot 2 Targets: Plot, X-Axis, Y-Axis");
-    ImGui::BulletText("Plot 2 Sources: Plot, X-Axis, Y-Axis (hold Ctrl)");
-    ImGui::Unindent();
-
-    // convenience struct to manage DND items; do this however you like
-    struct MyDndItem {
-        int              Idx;
-        int              Plt;
-        ImAxis           Yax;
-        char             Label[16];
-        ImVector<ImVec2> Data;
-        ImVec4           Color;
-        MyDndItem()        {
-            static int i = 0;
-            Idx = i++;
-            Plt = 0;
-            Yax = ImAxis_Y1;
-            snprintf(Label, sizeof(Label), "%02d Hz", Idx+1);
-            Color = RandomColor();
-            Data.reserve(1001);
-            for (int k = 0; k < 1001; ++k) {
-                float t = k * 1.0f / 999;
-                Data.push_back(ImVec2(t, 0.5f + 0.5f * sinf(2*3.14f*t*(Idx+1))));
-            }
-        }
-        void Reset() { Plt = 0; Yax = ImAxis_Y1; }
-    };
-
-    const int         k_dnd = 20;
-    static MyDndItem  dnd[k_dnd];
-    static MyDndItem* dndx = nullptr; // for plot 2
-    static MyDndItem* dndy = nullptr; // for plot 2
-
-    // child window to serve as initial source for our DND items
-    ImGui::BeginChild("DND_LEFT",ImVec2(100,400));
-    if (ImGui::Button("Reset Data")) {
-        for (int k = 0; k < k_dnd; ++k)
-            dnd[k].Reset();
-        dndx = dndy = nullptr;
-    }
-    for (int k = 0; k < k_dnd; ++k) {
-        if (dnd[k].Plt > 0)
-            continue;
-        ImPlot::ItemIcon(dnd[k].Color); ImGui::SameLine();
-        ImGui::Selectable(dnd[k].Label, false, 0, ImVec2(100, 0));
-        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None)) {
-            ImGui::SetDragDropPayload("MY_DND", &k, sizeof(int));
-            ImPlot::ItemIcon(dnd[k].Color); ImGui::SameLine();
-            ImGui::TextUnformatted(dnd[k].Label);
-            ImGui::EndDragDropSource();
-        }
-    }
-    ImGui::EndChild();
-    if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-            int i = *(int*)payload->Data; dnd[i].Reset();
-        }
-        ImGui::EndDragDropTarget();
-    }
-
-    ImGui::SameLine();
-    ImGui::BeginChild("DND_RIGHT",ImVec2(-1,400));
-    // plot 1 (time series)
-    ImPlotAxisFlags flags = ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoGridLines | ImPlotAxisFlags_NoHighlight;
-    if (ImPlot::BeginPlot("##DND1", ImVec2(-1,195))) {
-        ImPlot::SetupAxis(ImAxis_X1, nullptr, flags|ImPlotAxisFlags_Lock);
-        ImPlot::SetupAxis(ImAxis_Y1, "[drop here]", flags);
-        ImPlot::SetupAxis(ImAxis_Y2, "[drop here]", flags|ImPlotAxisFlags_Opposite);
-        ImPlot::SetupAxis(ImAxis_Y3, "[drop here]", flags|ImPlotAxisFlags_Opposite);
-
-        for (int k = 0; k < k_dnd; ++k) {
-            if (dnd[k].Plt == 1 && dnd[k].Data.size() > 0) {
-                ImPlot::SetAxis(dnd[k].Yax);
-                ImPlot::SetNextLineStyle(dnd[k].Color);
-                ImPlot::PlotLine(dnd[k].Label, &dnd[k].Data[0].x, &dnd[k].Data[0].y, dnd[k].Data.size(), 0, 0, 2 * sizeof(float));
-                // allow legend item labels to be DND sources
-                if (ImPlot::BeginDragDropSourceItem(dnd[k].Label)) {
-                    ImGui::SetDragDropPayload("MY_DND", &k, sizeof(int));
-                    ImPlot::ItemIcon(dnd[k].Color); ImGui::SameLine();
-                    ImGui::TextUnformatted(dnd[k].Label);
-                    ImPlot::EndDragDropSource();
-                }
-            }
-        }
-        // allow the main plot area to be a DND target
-        if (ImPlot::BeginDragDropTargetPlot()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                int i = *(int*)payload->Data; dnd[i].Plt = 1; dnd[i].Yax = ImAxis_Y1;
-            }
-            ImPlot::EndDragDropTarget();
-        }
-        // allow each y-axis to be a DND target
-        for (int y = ImAxis_Y1; y <= ImAxis_Y3; ++y) {
-            if (ImPlot::BeginDragDropTargetAxis(y)) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                    int i = *(int*)payload->Data; dnd[i].Plt = 1; dnd[i].Yax = y;
-                }
-                ImPlot::EndDragDropTarget();
-            }
-        }
-        // allow the legend to be a DND target
-        if (ImPlot::BeginDragDropTargetLegend()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                int i = *(int*)payload->Data; dnd[i].Plt = 1; dnd[i].Yax = ImAxis_Y1;
-            }
-            ImPlot::EndDragDropTarget();
-        }
-        ImPlot::EndPlot();
-    }
-    // plot 2 (Lissajous)
-    if (ImPlot::BeginPlot("##DND2", ImVec2(-1,195))) {
-        ImPlot::PushStyleColor(ImPlotCol_AxisBg, dndx != nullptr ? dndx->Color : ImPlot::GetStyle().Colors[ImPlotCol_AxisBg]);
-        ImPlot::SetupAxis(ImAxis_X1, dndx == nullptr ? "[drop here]" : dndx->Label, flags);
-        ImPlot::PushStyleColor(ImPlotCol_AxisBg, dndy != nullptr ? dndy->Color : ImPlot::GetStyle().Colors[ImPlotCol_AxisBg]);
-        ImPlot::SetupAxis(ImAxis_Y1, dndy == nullptr ? "[drop here]" : dndy->Label, flags);
-        ImPlot::PopStyleColor(2);
-        if (dndx != nullptr && dndy != nullptr) {
-            ImVec4 mixed((dndx->Color.x + dndy->Color.x)/2,(dndx->Color.y + dndy->Color.y)/2,(dndx->Color.z + dndy->Color.z)/2,(dndx->Color.w + dndy->Color.w)/2);
-            ImPlot::SetNextLineStyle(mixed);
-            ImPlot::PlotLine("##dndxy", &dndx->Data[0].y, &dndy->Data[0].y, dndx->Data.size(), 0, 0, 2 * sizeof(float));
-        }
-        // allow the x-axis to be a DND target
-        if (ImPlot::BeginDragDropTargetAxis(ImAxis_X1)) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                int i = *(int*)payload->Data; dndx = &dnd[i];
-            }
-            ImPlot::EndDragDropTarget();
-        }
-        // allow the x-axis to be a DND source
-        if (dndx != nullptr && ImPlot::BeginDragDropSourceAxis(ImAxis_X1)) {
-            ImGui::SetDragDropPayload("MY_DND", &dndx->Idx, sizeof(int));
-            ImPlot::ItemIcon(dndx->Color); ImGui::SameLine();
-            ImGui::TextUnformatted(dndx->Label);
-            ImPlot::EndDragDropSource();
-        }
-        // allow the y-axis to be a DND target
-        if (ImPlot::BeginDragDropTargetAxis(ImAxis_Y1)) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                int i = *(int*)payload->Data; dndy = &dnd[i];
-            }
-            ImPlot::EndDragDropTarget();
-        }
-        // allow the y-axis to be a DND source
-        if (dndy != nullptr && ImPlot::BeginDragDropSourceAxis(ImAxis_Y1)) {
-            ImGui::SetDragDropPayload("MY_DND", &dndy->Idx, sizeof(int));
-            ImPlot::ItemIcon(dndy->Color); ImGui::SameLine();
-            ImGui::TextUnformatted(dndy->Label);
-            ImPlot::EndDragDropSource();
-        }
-        // allow the plot area to be a DND target
-        if (ImPlot::BeginDragDropTargetPlot()) {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("MY_DND")) {
-                int i = *(int*)payload->Data; dndx = dndy = &dnd[i];
-            }
-        }
-        // allow the plot area to be a DND source
-        if (ImPlot::BeginDragDropSourcePlot()) {
-            ImGui::TextUnformatted("Yes, you can\ndrag this!");
-            ImPlot::EndDragDropSource();
-        }
-        ImPlot::EndPlot();
-    }
-    ImGui::EndChild();
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_Tables() {
-#ifdef IMGUI_HAS_TABLE
-    static ImGuiTableFlags flags = ImGuiTableFlags_BordersOuter | ImGuiTableFlags_BordersV |
-                                   ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_Reorderable;
-    static bool anim = true;
-    static int offset = 0;
-    ImGui::BulletText("Plots can be used inside of ImGui tables as another means of creating subplots.");
-    ImGui::Checkbox("Animate",&anim);
-    if (anim)
-        offset = (offset + 1) % 100;
-    if (ImGui::BeginTable("##table", 3, flags, ImVec2(-1,0))) {
-        ImGui::TableSetupColumn("Electrode", ImGuiTableColumnFlags_WidthFixed, 75.0f);
-        ImGui::TableSetupColumn("Voltage", ImGuiTableColumnFlags_WidthFixed, 75.0f);
-        ImGui::TableSetupColumn("EMG Signal");
-        ImGui::TableHeadersRow();
-        ImPlot::PushColormap(ImPlotColormap_Cool);
-        for (int row = 0; row < 10; row++) {
-            ImGui::TableNextRow();
-            static float data[100];
-            srand(row);
-            for (int i = 0; i < 100; ++i)
-                data[i] = RandomRange(0.0f,10.0f);
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("EMG %d", row);
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("%.3f V", data[offset]);
-            ImGui::TableSetColumnIndex(2);
-            ImGui::PushID(row);
-            MyImPlot::Sparkline("##spark",data,100,0,11.0f,offset,ImPlot::GetColormapColor(row),ImVec2(-1, 35));
-            ImGui::PopID();
-        }
-        ImPlot::PopColormap();
-        ImGui::EndTable();
-    }
+#ifndef IMPLOT_DISABLE_DEPRECATED_WARNINGS
+#if __cplusplus > 201402L
+#define IMPLOT_DEPRECATED(method) [[deprecated]] method
+#elif defined( __GNUC__ ) && !defined( __INTEL_COMPILER ) && ( __GNUC__ > 3 || ( __GNUC__ == 3 && __GNUC_MINOR__ >= 1 ) )
+#define IMPLOT_DEPRECATED(method) method __attribute__( ( deprecated ) )
+#elif defined( _MSC_VER )
+#define IMPLOT_DEPRECATED(method) __declspec(deprecated) method
 #else
-    ImGui::BulletText("You need to merge the ImGui 'tables' branch for this section.");
+#define IMPLOT_DEPRECATED(method) method
 #endif
-}
+#else
+#define IMPLOT_DEPRECATED(method) method
+#endif
 
-//-----------------------------------------------------------------------------
+enum ImPlotFlagsObsolete_ {
+    ImPlotFlags_YAxis2 = 1 << 20,
+    ImPlotFlags_YAxis3 = 1 << 21,
+};
 
-void Demo_OffsetAndStride() {
-    static const int k_circles    = 11;
-    static const int k_points_per = 50;
-    static const int k_size       = 2 * k_points_per * k_circles;
-    static double interleaved_data[k_size];
-    for (int p = 0; p < k_points_per; ++p) {
-        for (int c = 0; c < k_circles; ++c) {
-            double r = (double)c / (k_circles - 1) * 0.2 + 0.2;
-            interleaved_data[p*2*k_circles + 2*c + 0] = 0.5 + r * cos((double)p/k_points_per * 6.28);
-            interleaved_data[p*2*k_circles + 2*c + 1] = 0.5 + r * sin((double)p/k_points_per * 6.28);
-        }
-    }
-    static int offset = 0;
-    ImGui::BulletText("Offsetting is useful for realtime plots (see above) and circular buffers.");
-    ImGui::BulletText("Striding is useful for interleaved data (e.g. audio) or plotting structs.");
-    ImGui::BulletText("Here, all circle data is stored in a single interleaved buffer:");
-    ImGui::BulletText("[c0.x0 c0.y0 ... cn.x0 cn.y0 c0.x1 c0.y1 ... cn.x1 cn.y1 ... cn.xm cn.ym]");
-    ImGui::BulletText("The offset value indicates which circle point index is considered the first.");
-    ImGui::BulletText("Offsets can be negative and/or larger than the actual data count.");
-    ImGui::SliderInt("Offset", &offset, -2*k_points_per, 2*k_points_per);
-    if (ImPlot::BeginPlot("##strideoffset",ImVec2(-1,0),ImPlotFlags_Equal)) {
-        ImPlot::PushColormap(ImPlotColormap_Jet);
-        char buff[32];
-        for (int c = 0; c < k_circles; ++c) {
-            snprintf(buff, sizeof(buff), "Circle %d", c);
-            ImPlot::PlotLine(buff, &interleaved_data[c*2 + 0], &interleaved_data[c*2 + 1], k_points_per, 0, offset, 2*k_circles*sizeof(double));
-        }
-        ImPlot::EndPlot();
-        ImPlot::PopColormap();
-    }
-    // offset++; uncomment for animation!
-}
+namespace ImPlot {
 
-//-----------------------------------------------------------------------------
-
-void Demo_CustomDataAndGetters() {
-    ImGui::BulletText("You can plot custom structs using the stride feature.");
-    ImGui::BulletText("Most plotters can also be passed a function pointer for getting data.");
-    ImGui::Indent();
-        ImGui::BulletText("You can optionally pass user data to be given to your getter function.");
-        ImGui::BulletText("C++ lambdas can be passed as function pointers as well!");
-    ImGui::Unindent();
-
-    MyImPlot::Vector2f vec2_data[2] = { MyImPlot::Vector2f(0,0), MyImPlot::Vector2f(1,1) };
-
-    if (ImPlot::BeginPlot("##Custom Data")) {
-
-        // custom structs using stride example:
-        ImPlot::PlotLine("Vector2f", &vec2_data[0].x, &vec2_data[0].y, 2, 0, 0, sizeof(MyImPlot::Vector2f) /* or sizeof(float) * 2 */);
-
-        // custom getter example 1:
-        ImPlot::PlotLineG("Spiral", MyImPlot::Spiral, nullptr, 1000);
-
-        // custom getter example 2:
-        static MyImPlot::WaveData data1(0.001, 0.2, 2, 0.75);
-        static MyImPlot::WaveData data2(0.001, 0.2, 4, 0.25);
-        ImPlot::PlotLineG("Waves", MyImPlot::SineWave, &data1, 1000);
-        ImPlot::PlotLineG("Waves", MyImPlot::SawWave, &data2, 1000);
-        ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, 0.25f);
-        ImPlot::PlotShadedG("Waves", MyImPlot::SineWave, &data1, MyImPlot::SawWave, &data2, 1000);
-        ImPlot::PopStyleVar();
-
-        // you can also pass C++ lambdas:
-        // auto lamda = [](void* data, int idx) { ... return ImPlotPoint(x,y); };
-        // ImPlot::PlotLine("My Lambda", lambda, data, 1000);
-
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-int MetricFormatter(double value, char* buff, int size, void* data) {
-    const char* unit = (const char*)data;
-    static double v[]      = {1000000000,1000000,1000,1,0.001,0.000001,0.000000001};
-    static const char* p[] = {"G","M","k","","m","u","n"};
-    if (value == 0) {
-        return snprintf(buff,size,"0 %s", unit);
-    }
-    for (int i = 0; i < 7; ++i) {
-        if (fabs(value) >= v[i]) {
-            return snprintf(buff,size,"%g %s%s",value/v[i],p[i],unit);
-        }
-    }
-    return snprintf(buff,size,"%g %s%s",value/v[6],p[6],unit);
-}
-
-void Demo_TickLabels()  {
-    static bool custom_fmt    = true;
-    static bool custom_ticks  = false;
-    static bool custom_labels = true;
-    ImGui::Checkbox("Show Custom Format", &custom_fmt);
-    ImGui::SameLine();
-    ImGui::Checkbox("Show Custom Ticks", &custom_ticks);
-    if (custom_ticks) {
-        ImGui::SameLine();
-        ImGui::Checkbox("Show Custom Labels", &custom_labels);
-    }
-    const double pi = 3.14;
-    const char* pi_str[] = {"PI"};
-    static double yticks[] = {100,300,700,900};
-    static const char*  ylabels[] = {"One","Three","Seven","Nine"};
-    static double yticks_aux[] = {0.2,0.4,0.6};
-    static const char* ylabels_aux[] = {"A","B","C","D","E","F"};
-    if (ImPlot::BeginPlot("##Ticks")) {
-        ImPlot::SetupAxesLimits(2.5,5,0,1000);
-        ImPlot::SetupAxis(ImAxis_Y2, nullptr, ImPlotAxisFlags_AuxDefault);
-        ImPlot::SetupAxis(ImAxis_Y3, nullptr, ImPlotAxisFlags_AuxDefault);
-        if (custom_fmt) {
-            ImPlot::SetupAxisFormat(ImAxis_X1, "%g ms");
-            ImPlot::SetupAxisFormat(ImAxis_Y1, MetricFormatter, (void*)"Hz");
-            ImPlot::SetupAxisFormat(ImAxis_Y2, "%g dB");
-            ImPlot::SetupAxisFormat(ImAxis_Y3, MetricFormatter, (void*)"m");
-        }
-        if (custom_ticks) {
-            ImPlot::SetupAxisTicks(ImAxis_X1, &pi,1,custom_labels ? pi_str : nullptr, true);
-            ImPlot::SetupAxisTicks(ImAxis_Y1, yticks, 4, custom_labels ? ylabels : nullptr, false);
-            ImPlot::SetupAxisTicks(ImAxis_Y2, yticks_aux, 3, custom_labels ? ylabels_aux : nullptr, false);
-            ImPlot::SetupAxisTicks(ImAxis_Y3, 0, 1, 6, custom_labels ? ylabels_aux : nullptr, false);
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_CustomStyles() {
-    ImPlot::PushColormap(ImPlotColormap_Deep);
-    // normally you wouldn't change the entire style each frame
-    ImPlotStyle backup = ImPlot::GetStyle();
-    MyImPlot::StyleSeaborn();
-    if (ImPlot::BeginPlot("seaborn style")) {
-        ImPlot::SetupAxes( "x-axis", "y-axis");
-        ImPlot::SetupAxesLimits(-0.5f, 9.5f, 0, 10);
-        unsigned int lin[10] = {8,8,9,7,8,8,8,9,7,8};
-        unsigned int bar[10] = {1,2,5,3,4,1,2,5,3,4};
-        unsigned int dot[10] = {7,6,6,7,8,5,6,5,8,7};
-        ImPlot::PlotBars("Bars", bar, 10, 0.5f);
-        ImPlot::PlotLine("Line", lin, 10);
-        ImPlot::NextColormapColor(); // skip green
-        ImPlot::PlotScatter("Scatter", dot, 10);
-        ImPlot::EndPlot();
-    }
-    ImPlot::GetStyle() = backup;
-    ImPlot::PopColormap();
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_CustomRendering() {
-    if (ImPlot::BeginPlot("##CustomRend")) {
-        ImVec2 cntr = ImPlot::PlotToPixels(ImPlotPoint(0.5f,  0.5f));
-        ImVec2 rmin = ImPlot::PlotToPixels(ImPlotPoint(0.25f, 0.75f));
-        ImVec2 rmax = ImPlot::PlotToPixels(ImPlotPoint(0.75f, 0.25f));
-        ImPlot::PushPlotClipRect();
-        ImPlot::GetPlotDrawList()->AddCircleFilled(cntr,20,IM_COL32(255,255,0,255),20);
-        ImPlot::GetPlotDrawList()->AddRect(rmin, rmax, IM_COL32(128,0,255,255));
-        ImPlot::PopPlotClipRect();
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_LegendPopups() {
-    ImGui::BulletText("You can implement legend context menus to inject per-item controls and widgets.");
-    ImGui::BulletText("Right click the legend label/icon to edit custom item attributes.");
-
-    static float  frequency = 0.1f;
-    static float  amplitude = 0.5f;
-    static ImVec4 color     = ImVec4(1,1,0,1);
-    static float  alpha     = 1.0f;
-    static bool   line      = false;
-    static float  thickness = 1;
-    static bool   markers   = false;
-    static bool   shaded    = false;
-
-    static float vals[101];
-    for (int i = 0; i < 101; ++i)
-        vals[i] = amplitude * sinf(frequency * i);
-
-    if (ImPlot::BeginPlot("Right Click the Legend")) {
-        ImPlot::SetupAxesLimits(0,100,-1,1);
-        // rendering logic
-        ImPlot::PushStyleVar(ImPlotStyleVar_FillAlpha, alpha);
-        if (!line) {
-            ImPlot::SetNextFillStyle(color);
-            ImPlot::PlotBars("Right Click Me", vals, 101);
-        }
-        else {
-            if (markers) ImPlot::SetNextMarkerStyle(ImPlotMarker_Square);
-            ImPlot::SetNextLineStyle(color, thickness);
-            ImPlot::PlotLine("Right Click Me", vals, 101);
-            if (shaded) ImPlot::PlotShaded("Right Click Me",vals,101);
-        }
-        ImPlot::PopStyleVar();
-        // custom legend context menu
-        if (ImPlot::BeginLegendPopup("Right Click Me")) {
-            ImGui::SliderFloat("Frequency",&frequency,0,1,"%0.2f");
-            ImGui::SliderFloat("Amplitude",&amplitude,0,1,"%0.2f");
-            ImGui::Separator();
-            ImGui::ColorEdit3("Color",&color.x);
-            ImGui::SliderFloat("Transparency",&alpha,0,1,"%.2f");
-            ImGui::Checkbox("Line Plot", &line);
-            if (line) {
-                ImGui::SliderFloat("Thickness", &thickness, 0, 5);
-                ImGui::Checkbox("Markers", &markers);
-                ImGui::Checkbox("Shaded",&shaded);
-            }
-            ImPlot::EndLegendPopup();
-        }
-        ImPlot::EndPlot();
-    }
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_ColormapWidgets() {
-    static int cmap = ImPlotColormap_Viridis;
-
-    if (ImPlot::ColormapButton("Button",ImVec2(0,0),cmap)) {
-        cmap = (cmap + 1) % ImPlot::GetColormapCount();
-    }
-
-    static float t = 0.5f;
-    static ImVec4 col;
-    ImGui::ColorButton("##Display",col,ImGuiColorEditFlags_NoInputs);
-    ImGui::SameLine();
-    ImPlot::ColormapSlider("Slider", &t, &col, "%.3f", cmap);
-
-    ImPlot::ColormapIcon(cmap); ImGui::SameLine(); ImGui::Text("Icon");
-
-    static ImPlotColormapScaleFlags flags = 0;
-    static float scale[2] = {0, 100};
-    ImPlot::ColormapScale("Scale",scale[0],scale[1],ImVec2(0,0),"%g dB",flags,cmap);
-    ImGui::InputFloat2("Scale",scale);
-    CHECKBOX_FLAG(flags, ImPlotColormapScaleFlags_NoLabel);
-    CHECKBOX_FLAG(flags, ImPlotColormapScaleFlags_Opposite);
-    CHECKBOX_FLAG(flags, ImPlotColormapScaleFlags_Invert);
-}
-
-//-----------------------------------------------------------------------------
-
-void Demo_CustomPlottersAndTooltips()  {
-    ImGui::BulletText("You can create custom plotters or extend ImPlot using implot_internal.h.");
-    double dates[]  = {1546300800,1546387200,1546473600,1546560000,1546819200,1546905600,1546992000,1547078400,1547164800,1547424000,1547510400,1547596800,1547683200,1547769600,1547942400,1548028800,1548115200,1548201600,1548288000,1548374400,1548633600,1548720000,1548806400,1548892800,1548979200,1549238400,1549324800,1549411200,1549497600,1549584000,1549843200,1549929600,1550016000,1550102400,1550188800,1550361600,1550448000,1550534400,1550620800,1550707200,1550793600,1551052800,1551139200,1551225600,1551312000,1551398400,1551657600,1551744000,1551830400,1551916800,1552003200,1552262400,1552348800,1552435200,1552521600,1552608000,1552867200,1552953600,1553040000,1553126400,1553212800,1553472000,1553558400,1553644800,1553731200,1553817600,1554076800,1554163200,1554249600,1554336000,1554422400,1554681600,1554768000,1554854400,1554940800,1555027200,1555286400,1555372800,1555459200,1555545600,1555632000,1555891200,1555977600,1556064000,1556150400,1556236800,1556496000,1556582400,1556668800,1556755200,1556841600,1557100800,1557187200,1557273600,1557360000,1557446400,1557705600,1557792000,1557878400,1557964800,1558051200,1558310400,1558396800,1558483200,1558569600,1558656000,1558828800,1558915200,1559001600,1559088000,1559174400,1559260800,1559520000,1559606400,1559692800,1559779200,1559865600,1560124800,1560211200,1560297600,1560384000,1560470400,1560729600,1560816000,1560902400,1560988800,1561075200,1561334400,1561420800,1561507200,1561593600,1561680000,1561939200,1562025600,1562112000,1562198400,1562284800,1562544000,1562630400,1562716800,1562803200,1562889600,1563148800,1563235200,1563321600,1563408000,1563494400,1563753600,1563840000,1563926400,1564012800,1564099200,1564358400,1564444800,1564531200,1564617600,1564704000,1564963200,1565049600,1565136000,1565222400,1565308800,1565568000,1565654400,1565740800,1565827200,1565913600,1566172800,1566259200,1566345600,1566432000,1566518400,1566777600,1566864000,1566950400,1567036800,1567123200,1567296000,1567382400,1567468800,1567555200,1567641600,1567728000,1567987200,1568073600,1568160000,1568246400,1568332800,1568592000,1568678400,1568764800,1568851200,1568937600,1569196800,1569283200,1569369600,1569456000,1569542400,1569801600,1569888000,1569974400,1570060800,1570147200,1570406400,1570492800,1570579200,1570665600,1570752000,1571011200,1571097600,1571184000,1571270400,1571356800,1571616000,1571702400,1571788800,1571875200,1571961600};
-    double opens[]  = {1284.7,1319.9,1318.7,1328,1317.6,1321.6,1314.3,1325,1319.3,1323.1,1324.7,1321.3,1323.5,1322,1281.3,1281.95,1311.1,1315,1314,1313.1,1331.9,1334.2,1341.3,1350.6,1349.8,1346.4,1343.4,1344.9,1335.6,1337.9,1342.5,1337,1338.6,1337,1340.4,1324.65,1324.35,1349.5,1371.3,1367.9,1351.3,1357.8,1356.1,1356,1347.6,1339.1,1320.6,1311.8,1314,1312.4,1312.3,1323.5,1319.1,1327.2,1332.1,1320.3,1323.1,1328,1330.9,1338,1333,1335.3,1345.2,1341.1,1332.5,1314,1314.4,1310.7,1314,1313.1,1315,1313.7,1320,1326.5,1329.2,1314.2,1312.3,1309.5,1297.4,1293.7,1277.9,1295.8,1295.2,1290.3,1294.2,1298,1306.4,1299.8,1302.3,1297,1289.6,1302,1300.7,1303.5,1300.5,1303.2,1306,1318.7,1315,1314.5,1304.1,1294.7,1293.7,1291.2,1290.2,1300.4,1284.2,1284.25,1301.8,1295.9,1296.2,1304.4,1323.1,1340.9,1341,1348,1351.4,1351.4,1343.5,1342.3,1349,1357.6,1357.1,1354.7,1361.4,1375.2,1403.5,1414.7,1433.2,1438,1423.6,1424.4,1418,1399.5,1435.5,1421.25,1434.1,1412.4,1409.8,1412.2,1433.4,1418.4,1429,1428.8,1420.6,1441,1460.4,1441.7,1438.4,1431,1439.3,1427.4,1431.9,1439.5,1443.7,1425.6,1457.5,1451.2,1481.1,1486.7,1512.1,1515.9,1509.2,1522.3,1513,1526.6,1533.9,1523,1506.3,1518.4,1512.4,1508.8,1545.4,1537.3,1551.8,1549.4,1536.9,1535.25,1537.95,1535.2,1556,1561.4,1525.6,1516.4,1507,1493.9,1504.9,1506.5,1513.1,1506.5,1509.7,1502,1506.8,1521.5,1529.8,1539.8,1510.9,1511.8,1501.7,1478,1485.4,1505.6,1511.6,1518.6,1498.7,1510.9,1510.8,1498.3,1492,1497.7,1484.8,1494.2,1495.6,1495.6,1487.5,1491.1,1495.1,1506.4};
-    double highs[]  = {1284.75,1320.6,1327,1330.8,1326.8,1321.6,1326,1328,1325.8,1327.1,1326,1326,1323.5,1322.1,1282.7,1282.95,1315.8,1316.3,1314,1333.2,1334.7,1341.7,1353.2,1354.6,1352.2,1346.4,1345.7,1344.9,1340.7,1344.2,1342.7,1342.1,1345.2,1342,1350,1324.95,1330.75,1369.6,1374.3,1368.4,1359.8,1359,1357,1356,1353.4,1340.6,1322.3,1314.1,1316.1,1312.9,1325.7,1323.5,1326.3,1336,1332.1,1330.1,1330.4,1334.7,1341.1,1344.2,1338.8,1348.4,1345.6,1342.8,1334.7,1322.3,1319.3,1314.7,1316.6,1316.4,1315,1325.4,1328.3,1332.2,1329.2,1316.9,1312.3,1309.5,1299.6,1296.9,1277.9,1299.5,1296.2,1298.4,1302.5,1308.7,1306.4,1305.9,1307,1297.2,1301.7,1305,1305.3,1310.2,1307,1308,1319.8,1321.7,1318.7,1316.2,1305.9,1295.8,1293.8,1293.7,1304.2,1302,1285.15,1286.85,1304,1302,1305.2,1323,1344.1,1345.2,1360.1,1355.3,1363.8,1353,1344.7,1353.6,1358,1373.6,1358.2,1369.6,1377.6,1408.9,1425.5,1435.9,1453.7,1438,1426,1439.1,1418,1435,1452.6,1426.65,1437.5,1421.5,1414.1,1433.3,1441.3,1431.4,1433.9,1432.4,1440.8,1462.3,1467,1443.5,1444,1442.9,1447,1437.6,1440.8,1445.7,1447.8,1458.2,1461.9,1481.8,1486.8,1522.7,1521.3,1521.1,1531.5,1546.1,1534.9,1537.7,1538.6,1523.6,1518.8,1518.4,1514.6,1540.3,1565,1554.5,1556.6,1559.8,1541.9,1542.9,1540.05,1558.9,1566.2,1561.9,1536.2,1523.8,1509.1,1506.2,1532.2,1516.6,1519.7,1515,1519.5,1512.1,1524.5,1534.4,1543.3,1543.3,1542.8,1519.5,1507.2,1493.5,1511.4,1525.8,1522.2,1518.8,1515.3,1518,1522.3,1508,1501.5,1503,1495.5,1501.1,1497.9,1498.7,1492.1,1499.4,1506.9,1520.9};
-    double lows[]   = {1282.85,1315,1318.7,1309.6,1317.6,1312.9,1312.4,1319.1,1319,1321,1318.1,1321.3,1319.9,1312,1280.5,1276.15,1308,1309.9,1308.5,1312.3,1329.3,1333.1,1340.2,1347,1345.9,1338,1340.8,1335,1332,1337.9,1333,1336.8,1333.2,1329.9,1340.4,1323.85,1324.05,1349,1366.3,1351.2,1349.1,1352.4,1350.7,1344.3,1338.9,1316.3,1308.4,1306.9,1309.6,1306.7,1312.3,1315.4,1319,1327.2,1317.2,1320,1323,1328,1323,1327.8,1331.7,1335.3,1336.6,1331.8,1311.4,1310,1309.5,1308,1310.6,1302.8,1306.6,1313.7,1320,1322.8,1311,1312.1,1303.6,1293.9,1293.5,1291,1277.9,1294.1,1286,1289.1,1293.5,1296.9,1298,1299.6,1292.9,1285.1,1288.5,1296.3,1297.2,1298.4,1298.6,1302,1300.3,1312,1310.8,1301.9,1292,1291.1,1286.3,1289.2,1289.9,1297.4,1283.65,1283.25,1292.9,1295.9,1290.8,1304.2,1322.7,1336.1,1341,1343.5,1345.8,1340.3,1335.1,1341.5,1347.6,1352.8,1348.2,1353.7,1356.5,1373.3,1398,1414.7,1427,1416.4,1412.7,1420.1,1396.4,1398.8,1426.6,1412.85,1400.7,1406,1399.8,1404.4,1415.5,1417.2,1421.9,1415,1413.7,1428.1,1434,1435.7,1427.5,1429.4,1423.9,1425.6,1427.5,1434.8,1422.3,1412.1,1442.5,1448.8,1468.2,1484.3,1501.6,1506.2,1498.6,1488.9,1504.5,1518.3,1513.9,1503.3,1503,1506.5,1502.1,1503,1534.8,1535.3,1541.4,1528.6,1525.6,1535.25,1528.15,1528,1542.6,1514.3,1510.7,1505.5,1492.1,1492.9,1496.8,1493.1,1503.4,1500.9,1490.7,1496.3,1505.3,1505.3,1517.9,1507.4,1507.1,1493.3,1470.5,1465,1480.5,1501.7,1501.4,1493.3,1492.1,1505.1,1495.7,1478,1487.1,1480.8,1480.6,1487,1488.3,1484.8,1484,1490.7,1490.4,1503.1};
-    double closes[] = {1283.35,1315.3,1326.1,1317.4,1321.5,1317.4,1323.5,1319.2,1321.3,1323.3,1319.7,1325.1,1323.6,1313.8,1282.05,1279.05,1314.2,1315.2,1310.8,1329.1,1334.5,1340.2,1340.5,1350,1347.1,1344.3,1344.6,1339.7,1339.4,1343.7,1337,1338.9,1340.1,1338.7,1346.8,1324.25,1329.55,1369.6,1372.5,1352.4,1357.6,1354.2,1353.4,1346,1341,1323.8,1311.9,1309.1,1312.2,1310.7,1324.3,1315.7,1322.4,1333.8,1319.4,1327.1,1325.8,1330.9,1325.8,1331.6,1336.5,1346.7,1339.2,1334.7,1313.3,1316.5,1312.4,1313.4,1313.3,1312.2,1313.7,1319.9,1326.3,1331.9,1311.3,1313.4,1309.4,1295.2,1294.7,1294.1,1277.9,1295.8,1291.2,1297.4,1297.7,1306.8,1299.4,1303.6,1302.2,1289.9,1299.2,1301.8,1303.6,1299.5,1303.2,1305.3,1319.5,1313.6,1315.1,1303.5,1293,1294.6,1290.4,1291.4,1302.7,1301,1284.15,1284.95,1294.3,1297.9,1304.1,1322.6,1339.3,1340.1,1344.9,1354,1357.4,1340.7,1342.7,1348.2,1355.1,1355.9,1354.2,1362.1,1360.1,1408.3,1411.2,1429.5,1430.1,1426.8,1423.4,1425.1,1400.8,1419.8,1432.9,1423.55,1412.1,1412.2,1412.8,1424.9,1419.3,1424.8,1426.1,1423.6,1435.9,1440.8,1439.4,1439.7,1434.5,1436.5,1427.5,1432.2,1433.3,1441.8,1437.8,1432.4,1457.5,1476.5,1484.2,1519.6,1509.5,1508.5,1517.2,1514.1,1527.8,1531.2,1523.6,1511.6,1515.7,1515.7,1508.5,1537.6,1537.2,1551.8,1549.1,1536.9,1529.4,1538.05,1535.15,1555.9,1560.4,1525.5,1515.5,1511.1,1499.2,1503.2,1507.4,1499.5,1511.5,1513.4,1515.8,1506.2,1515.1,1531.5,1540.2,1512.3,1515.2,1506.4,1472.9,1489,1507.9,1513.8,1512.9,1504.4,1503.9,1512.8,1500.9,1488.7,1497.6,1483.5,1494,1498.3,1494.1,1488.1,1487.5,1495.7,1504.7,1505.3};
-    static bool tooltip = true;
-    ImGui::Checkbox("Show Tooltip", &tooltip);
-    ImGui::SameLine();
-    static ImVec4 bullCol = ImVec4(0.000f, 1.000f, 0.441f, 1.000f);
-    static ImVec4 bearCol = ImVec4(0.853f, 0.050f, 0.310f, 1.000f);
-    ImGui::SameLine(); ImGui::ColorEdit4("##Bull", &bullCol.x, ImGuiColorEditFlags_NoInputs);
-    ImGui::SameLine(); ImGui::ColorEdit4("##Bear", &bearCol.x, ImGuiColorEditFlags_NoInputs);
-    ImPlot::GetStyle().UseLocalTime = false;
-
-    if (ImPlot::BeginPlot("Candlestick Chart",ImVec2(-1,0))) {
-        ImPlot::SetupAxes(nullptr,nullptr,0,ImPlotAxisFlags_AutoFit|ImPlotAxisFlags_RangeFit);
-        ImPlot::SetupAxesLimits(1546300800, 1571961600, 1250, 1600);
-        ImPlot::SetupAxisScale(ImAxis_X1, ImPlotScale_Time);
-        ImPlot::SetupAxisLimitsConstraints(ImAxis_X1, 1546300800, 1571961600);
-        ImPlot::SetupAxisZoomConstraints(ImAxis_X1, 60*60*24*14, 1571961600-1546300800);
-        ImPlot::SetupAxisFormat(ImAxis_Y1, "$%.0f");
-        MyImPlot::PlotCandlestick("GOOGL",dates, opens, closes, lows, highs, 218, tooltip, 0.25f, bullCol, bearCol);
-        ImPlot::EndPlot();
-    }
-    }
-
-//-----------------------------------------------------------------------------
-// DEMO WINDOW
-//-----------------------------------------------------------------------------
-
-void DemoHeader(const char* label, void(*demo)()) {
-    if (ImGui::TreeNodeEx(label)) {
-        demo();
-        ImGui::TreePop();
-    }
-}
-
-void ShowDemoWindow(bool* p_open) {
-    static bool show_implot_metrics      = false;
-    static bool show_implot_style_editor = false;
-    static bool show_imgui_metrics       = false;
-    static bool show_imgui_style_editor  = false;
-    static bool show_imgui_demo          = false;
-
-    if (show_implot_metrics) {
-        ImPlot::ShowMetricsWindow(&show_implot_metrics);
-    }
-    if (show_implot_style_editor) {
-        ImGui::SetNextWindowSize(ImVec2(415,762), ImGuiCond_Appearing);
-        ImGui::Begin("Style Editor (ImPlot)", &show_implot_style_editor);
-        ImPlot::ShowStyleEditor();
-        ImGui::End();
-    }
-    if (show_imgui_style_editor) {
-        ImGui::Begin("Style Editor (ImGui)", &show_imgui_style_editor);
-        ImGui::ShowStyleEditor();
-        ImGui::End();
-    }
-    if (show_imgui_metrics) {
-        ImGui::ShowMetricsWindow(&show_imgui_metrics);
-    }
-    if (show_imgui_demo) {
-        ImGui::ShowDemoWindow(&show_imgui_demo);
-    }
-    ImGui::SetNextWindowPos(ImVec2(50, 50), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(600, 750), ImGuiCond_FirstUseEver);
-    ImGui::Begin("ImPlot Demo", p_open, ImGuiWindowFlags_MenuBar);
-    if (ImGui::BeginMenuBar()) {
-        if (ImGui::BeginMenu("Tools")) {
-            ImGui::MenuItem("Metrics",      nullptr, &show_implot_metrics);
-            ImGui::MenuItem("Style Editor", nullptr, &show_implot_style_editor);
-            ImGui::Separator();
-            ImGui::MenuItem("ImGui Metrics",       nullptr, &show_imgui_metrics);
-            ImGui::MenuItem("ImGui Style Editor",  nullptr, &show_imgui_style_editor);
-            ImGui::MenuItem("ImGui Demo",          nullptr, &show_imgui_demo);
-            ImGui::EndMenu();
-        }
-        ImGui::EndMenuBar();
-    }
-    //-------------------------------------------------------------------------
-    ImGui::Text("ImPlot says hello. (%s)", IMPLOT_VERSION);
-    // display warning about 16-bit indices
-    static bool showWarning = sizeof(ImDrawIdx)*8 == 16 && (ImGui::GetIO().BackendFlags & ImGuiBackendFlags_RendererHasVtxOffset) == false;
-    if (showWarning) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1,1,0,1));
-        ImGui::TextWrapped("WARNING: ImDrawIdx is 16-bit and ImGuiBackendFlags_RendererHasVtxOffset is false. Expect visual glitches and artifacts! See README for more information.");
-        ImGui::PopStyleColor();
-    }
-
-    ImGui::Spacing();
-
-    if (ImGui::BeginTabBar("ImPlotDemoTabs")) {
-        if (ImGui::BeginTabItem("Plots")) {
-            DemoHeader("Line Plots", Demo_LinePlots);
-            DemoHeader("Filled Line Plots", Demo_FilledLinePlots);
-            DemoHeader("Shaded Plots##", Demo_ShadedPlots);
-            DemoHeader("Scatter Plots", Demo_ScatterPlots);
-            DemoHeader("Realtime Plots", Demo_RealtimePlots);
-            DemoHeader("Stairstep Plots", Demo_StairstepPlots);
-            DemoHeader("Bar Plots", Demo_BarPlots);
-            DemoHeader("Bar Groups", Demo_BarGroups);
-            DemoHeader("Bar Stacks", Demo_BarStacks);
-            DemoHeader("Error Bars", Demo_ErrorBars);
-            DemoHeader("Stem Plots##", Demo_StemPlots);
-            DemoHeader("Infinite Lines", Demo_InfiniteLines);
-            DemoHeader("Pie Charts", Demo_PieCharts);
-            DemoHeader("Heatmaps", Demo_Heatmaps);
-            DemoHeader("Histogram", Demo_Histogram);
-            DemoHeader("Histogram 2D", Demo_Histogram2D);
-            DemoHeader("Digital Plots", Demo_DigitalPlots);
-            DemoHeader("Images", Demo_Images);
-            DemoHeader("Markers and Text", Demo_MarkersAndText);
-            DemoHeader("NaN Values", Demo_NaNValues);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Subplots")) {
-            DemoHeader("Sizing", Demo_SubplotsSizing);
-            DemoHeader("Item Sharing", Demo_SubplotItemSharing);
-            DemoHeader("Axis Linking", Demo_SubplotAxisLinking);
-            DemoHeader("Tables", Demo_Tables);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Axes")) {
-            DemoHeader("Log Scale", Demo_LogScale);
-            DemoHeader("Symmetric Log Scale", Demo_SymmetricLogScale);
-            DemoHeader("Time Scale", Demo_TimeScale);
-            DemoHeader("Custom Scale", Demo_CustomScale);
-            DemoHeader("Multiple Axes", Demo_MultipleAxes);
-            DemoHeader("Tick Labels", Demo_TickLabels);
-            DemoHeader("Linked Axes", Demo_LinkedAxes);
-            DemoHeader("Axis Constraints", Demo_AxisConstraints);
-            DemoHeader("Equal Axes", Demo_EqualAxes);
-            DemoHeader("Auto-Fitting Data", Demo_AutoFittingData);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Tools")) {
-            DemoHeader("Offset and Stride", Demo_OffsetAndStride);
-            DemoHeader("Drag Points", Demo_DragPoints);
-            DemoHeader("Drag Lines", Demo_DragLines);
-            DemoHeader("Drag Rects", Demo_DragRects);
-            DemoHeader("Querying", Demo_Querying);
-            DemoHeader("Annotations", Demo_Annotations);
-            DemoHeader("Tags", Demo_Tags);
-            DemoHeader("Drag and Drop", Demo_DragAndDrop);
-            DemoHeader("Legend Options", Demo_LegendOptions);
-            DemoHeader("Legend Popups", Demo_LegendPopups);
-            DemoHeader("Colormap Widgets", Demo_ColormapWidgets);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Custom")) {
-            DemoHeader("Custom Styles", Demo_CustomStyles);
-            DemoHeader("Custom Data and Getters", Demo_CustomDataAndGetters);
-            DemoHeader("Custom Rendering", Demo_CustomRendering);
-            DemoHeader("Custom Plotters and Tooltips", Demo_CustomPlottersAndTooltips);
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Config")) {
-            Demo_Config();
-            ImGui::EndTabItem();
-        }
-        if (ImGui::BeginTabItem("Help")) {
-            Demo_Help();
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
-    ImGui::End();
-}
+// OBSOLETED in v0.13 -> PLANNED REMOVAL in v1.0
+IMPLOT_DEPRECATED( IMPLOT_API bool BeginPlot(const char* title_id,
+                                             const char* x_label,  // = nullptr,
+                                             const char* y_label,  // = nullptr,
+                                             const ImVec2& size       = ImVec2(-1,0),
+                                             ImPlotFlags flags        = ImPlotFlags_None,
+                                             ImPlotAxisFlags x_flags  = 0,
+                                             ImPlotAxisFlags y_flags  = 0,
+                                             ImPlotAxisFlags y2_flags = ImPlotAxisFlags_AuxDefault,
+                                             ImPlotAxisFlags y3_flags = ImPlotAxisFlags_AuxDefault,
+                                             const char* y2_label     = nullptr,
+                                             const char* y3_label     = nullptr) );
 
 } // namespace ImPlot
 
-namespace MyImPlot {
-
-ImPlotPoint SineWave(int idx, void* data) {
-    WaveData* wd = (WaveData*)data;
-    double x = idx * wd->X;
-    return ImPlotPoint(x, wd->Offset + wd->Amp * sin(2 * 3.14 * wd->Freq * x));
-}
-
-ImPlotPoint SawWave(int idx, void* data) {
-    WaveData* wd = (WaveData*)data;
-    double x = idx * wd->X;
-    return ImPlotPoint(x, wd->Offset + wd->Amp * (-2 / 3.14 * atan(cos(3.14 * wd->Freq * x) / sin(3.14 * wd->Freq * x))));
-}
-
-ImPlotPoint Spiral(int idx, void*) {
-    float r = 0.9f;            // outer radius
-    float a = 0;               // inner radius
-    float b = 0.05f;           // increment per rev
-    float n = (r - a) / b;     // number  of revolutions
-    double th = 2 * n * 3.14;  // angle
-    float Th = float(th * idx / (1000 - 1));
-    return ImPlotPoint(0.5f+(a + b*Th / (2.0f * (float) 3.14))*cos(Th),
-                       0.5f + (a + b*Th / (2.0f * (float)3.14))*sin(Th));
-}
-
-void Sparkline(const char* id, const float* values, int count, float min_v, float max_v, int offset, const ImVec4& col, const ImVec2& size) {
-    ImPlot::PushStyleVar(ImPlotStyleVar_PlotPadding, ImVec2(0,0));
-    if (ImPlot::BeginPlot(id,size,ImPlotFlags_CanvasOnly)) {
-        ImPlot::SetupAxes(nullptr,nullptr,ImPlotAxisFlags_NoDecorations,ImPlotAxisFlags_NoDecorations);
-        ImPlot::SetupAxesLimits(0, count - 1, min_v, max_v, ImGuiCond_Always);
-        ImPlot::SetNextLineStyle(col);
-        ImPlot::SetNextFillStyle(col, 0.25);
-        ImPlot::PlotLine(id, values, count, 1, 0, ImPlotLineFlags_Shaded, offset);
-        ImPlot::EndPlot();
-    }
-    ImPlot::PopStyleVar();
-}
-
-void StyleSeaborn() {
-
-    ImPlotStyle& style              = ImPlot::GetStyle();
-
-    ImVec4* colors                  = style.Colors;
-    colors[ImPlotCol_Line]          = IMPLOT_AUTO_COL;
-    colors[ImPlotCol_Fill]          = IMPLOT_AUTO_COL;
-    colors[ImPlotCol_MarkerOutline] = IMPLOT_AUTO_COL;
-    colors[ImPlotCol_MarkerFill]    = IMPLOT_AUTO_COL;
-    colors[ImPlotCol_ErrorBar]      = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-    colors[ImPlotCol_FrameBg]       = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImPlotCol_PlotBg]        = ImVec4(0.92f, 0.92f, 0.95f, 1.00f);
-    colors[ImPlotCol_PlotBorder]    = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-    colors[ImPlotCol_LegendBg]      = ImVec4(0.92f, 0.92f, 0.95f, 1.00f);
-    colors[ImPlotCol_LegendBorder]  = ImVec4(0.80f, 0.81f, 0.85f, 1.00f);
-    colors[ImPlotCol_LegendText]    = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-    colors[ImPlotCol_TitleText]     = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-    colors[ImPlotCol_InlayText]     = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-    colors[ImPlotCol_AxisText]      = ImVec4(0.00f, 0.00f, 0.00f, 1.00f);
-    colors[ImPlotCol_AxisGrid]      = ImVec4(1.00f, 1.00f, 1.00f, 1.00f);
-    colors[ImPlotCol_AxisBgHovered]   = ImVec4(0.92f, 0.92f, 0.95f, 1.00f);
-    colors[ImPlotCol_AxisBgActive]    = ImVec4(0.92f, 0.92f, 0.95f, 0.75f);
-    colors[ImPlotCol_Selection]     = ImVec4(1.00f, 0.65f, 0.00f, 1.00f);
-    colors[ImPlotCol_Crosshairs]    = ImVec4(0.23f, 0.10f, 0.64f, 0.50f);
-
-    style.LineWeight       = 1.5;
-    style.Marker           = ImPlotMarker_None;
-    style.MarkerSize       = 4;
-    style.MarkerWeight     = 1;
-    style.FillAlpha        = 1.0f;
-    style.ErrorBarSize     = 5;
-    style.ErrorBarWeight   = 1.5f;
-    style.DigitalBitHeight = 8;
-    style.DigitalBitGap    = 4;
-    style.PlotBorderSize   = 0;
-    style.MinorAlpha       = 1.0f;
-    style.MajorTickLen     = ImVec2(0,0);
-    style.MinorTickLen     = ImVec2(0,0);
-    style.MajorTickSize    = ImVec2(0,0);
-    style.MinorTickSize    = ImVec2(0,0);
-    style.MajorGridSize    = ImVec2(1.2f,1.2f);
-    style.MinorGridSize    = ImVec2(1.2f,1.2f);
-    style.PlotPadding      = ImVec2(12,12);
-    style.LabelPadding     = ImVec2(5,5);
-    style.LegendPadding    = ImVec2(5,5);
-    style.MousePosPadding  = ImVec2(5,5);
-    style.PlotMinSize      = ImVec2(300,225);
-}
-
-} // namespaece MyImPlot
-
-// WARNING:
-//
-// You can use "implot_internal.h" to build custom plotting fuctions or extend ImPlot.
-// However, note that forward compatibility of this file is not guaranteed and the
-// internal API is subject to change. At some point we hope to bring more of this
-// into the public API and expose the necessary building blocks to fully support
-// custom plotters. For now, proceed at your own risk!
-
-#include "implot_internal.h"
-
-namespace MyImPlot {
-
-template <typename T>
-int BinarySearch(const T* arr, int l, int r, T x) {
-    if (r >= l) {
-        int mid = l + (r - l) / 2;
-        if (arr[mid] == x)
-            return mid;
-        if (arr[mid] > x)
-            return BinarySearch(arr, l, mid - 1, x);
-        return BinarySearch(arr, mid + 1, r, x);
-    }
-    return -1;
-}
-
-void PlotCandlestick(const char* label_id, const double* xs, const double* opens, const double* closes, const double* lows, const double* highs, int count, bool tooltip, float width_percent, ImVec4 bullCol, ImVec4 bearCol) {
-
-    // get ImGui window DrawList
-    ImDrawList* draw_list = ImPlot::GetPlotDrawList();
-    // calc real value width
-    double half_width = count > 1 ? (xs[1] - xs[0]) * width_percent : width_percent;
-
-    // custom tool
-    if (ImPlot::IsPlotHovered() && tooltip) {
-        ImPlotPoint mouse   = ImPlot::GetPlotMousePos();
-        mouse.x             = ImPlot::RoundTime(ImPlotTime::FromDouble(mouse.x), ImPlotTimeUnit_Day).ToDouble();
-        float  tool_l       = ImPlot::PlotToPixels(mouse.x - half_width * 1.5, mouse.y).x;
-        float  tool_r       = ImPlot::PlotToPixels(mouse.x + half_width * 1.5, mouse.y).x;
-        float  tool_t       = ImPlot::GetPlotPos().y;
-        float  tool_b       = tool_t + ImPlot::GetPlotSize().y;
-        ImPlot::PushPlotClipRect();
-        draw_list->AddRectFilled(ImVec2(tool_l, tool_t), ImVec2(tool_r, tool_b), IM_COL32(128,128,128,64));
-        ImPlot::PopPlotClipRect();
-        // find mouse location index
-        int idx = BinarySearch(xs, 0, count - 1, mouse.x);
-        // render tool tip (won't be affected by plot clip rect)
-        if (idx != -1) {
-            ImGui::BeginTooltip();
-            char buff[32];
-            ImPlot::FormatDate(ImPlotTime::FromDouble(xs[idx]),buff,32,ImPlotDateFmt_DayMoYr,ImPlot::GetStyle().UseISO8601);
-            ImGui::Text("Day:   %s",  buff);
-            ImGui::Text("Open:  $%.2f", opens[idx]);
-            ImGui::Text("Close: $%.2f", closes[idx]);
-            ImGui::Text("Low:   $%.2f", lows[idx]);
-            ImGui::Text("High:  $%.2f", highs[idx]);
-            ImGui::EndTooltip();
-        }
-    }
-
-    // begin plot item
-    if (ImPlot::BeginItem(label_id)) {
-        // override legend icon color
-        ImPlot::GetCurrentItem()->Color = IM_COL32(64,64,64,255);
-        // fit data if requested
-        if (ImPlot::FitThisFrame()) {
-            for (int i = 0; i < count; ++i) {
-                ImPlot::FitPoint(ImPlotPoint(xs[i], lows[i]));
-                ImPlot::FitPoint(ImPlotPoint(xs[i], highs[i]));
-            }
-        }
-        // render data
-        for (int i = 0; i < count; ++i) {
-            ImVec2 open_pos  = ImPlot::PlotToPixels(xs[i] - half_width, opens[i]);
-            ImVec2 close_pos = ImPlot::PlotToPixels(xs[i] + half_width, closes[i]);
-            ImVec2 low_pos   = ImPlot::PlotToPixels(xs[i], lows[i]);
-            ImVec2 high_pos  = ImPlot::PlotToPixels(xs[i], highs[i]);
-            ImU32 color      = ImGui::GetColorU32(opens[i] > closes[i] ? bearCol : bullCol);
-            draw_list->AddLine(low_pos, high_pos, color);
-            draw_list->AddRectFilled(open_pos, close_pos, color);
-        }
-
-        // end plot item
-        ImPlot::EndItem();
-    }
-}
-
-} // namespace MyImplot
-
-#else
-
-void ImPlot::ShowDemoWindow(bool* p_open) {}
-
-#endif
-
+#endif // #ifndef IMPLOT_DISABLE_OBSOLETE_FUNCTIONS
 #endif // #ifndef IMGUI_DISABLE

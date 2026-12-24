@@ -18,42 +18,167 @@
 
 #pragma once
 
-#include "Sample.h"
+#include "SampleInterfaces.h"
 
-/// Tool to create convex volumes for InputGeom
-class ConvexVolumeTool : public SampleTool
+#include <cstdint>
+
+class Sample;
+class InputGeom;
+class dtNavMesh;
+class dtNavMeshQuery;
+class dtCrowd;
+
+/// Tool types.
+enum class SampleToolType : uint8_t
 {
-	Sample* sample = nullptr;
+	NONE = 0,
 
-	int areaType = SAMPLE_POLYAREA_GRASS;
-	float polyOffset = 0.0f;
-	float boxHeight = 6.0f;
-	float boxDescent = 1.0f;
+	TILE_EDIT,
+	TILE_HIGHLIGHT,
+	TEMP_OBSTACLE,
+	NAVMESH_TESTER,
+	NAVMESH_PRUNE,
+	OFFMESH_CONNECTION,
+	CONVEX_VOLUME,
+	CROWD,
 
-	static constexpr int MAX_PTS = 12;
+	MAX_TOOLS
+};
 
-	int hull[MAX_PTS] {};
-	int numHull = 0;
+extern const char* toolNames[];
 
-	std::vector<float> points;
-	[[nodiscard]] int numPoints() const { return static_cast<int>(points.size()) / 3; }
+/// These are just sample areas to use consistent values across the samples.
+/// The use should specify these base on his needs.
+enum SamplePolyAreas
+{
+	SAMPLE_POLYAREA_GROUND,
+	SAMPLE_POLYAREA_WATER,
+	SAMPLE_POLYAREA_ROAD,
+	SAMPLE_POLYAREA_DOOR,
+	SAMPLE_POLYAREA_GRASS,
+	SAMPLE_POLYAREA_JUMP
+};
+enum SamplePolyFlags
+{
+	SAMPLE_POLYFLAGS_WALK = 1 << 0,      // 0x01,	// Ability to walk (ground, grass, road)
+	SAMPLE_POLYFLAGS_SWIM = 1 << 1,      // 0x02,	// Ability to swim (water).
+	SAMPLE_POLYFLAGS_DOOR = 1 << 2,      // 0x04,	// Ability to move through doors.
+	SAMPLE_POLYFLAGS_JUMP = 1 << 3,      // 0x08,	// Ability to jump.
+	SAMPLE_POLYFLAGS_DISABLED = 1 << 4,  // 0x10,	// Disabled polygon
+	SAMPLE_POLYFLAGS_ALL = ~0            // 0xff	// All abilities.
+};
 
+enum class SamplePartitionType : uint8_t
+{
+	WATERSHED,
+	MONOTONE,
+	LAYERS
+};
+
+class SampleDebugDraw : public DebugDrawGL
+{
 public:
-	SampleToolType type() override { return SampleToolType::CONVEX_VOLUME; }
-	void init(Sample* sample) override { this->sample = sample; }
-	void reset() override
-	{
-		points.clear();
-		numHull = 0;
-	}
+	unsigned int areaToCol(unsigned int area) override;
+};
 
-	void singleStep() override {}
-	void update(const float) override {}
-	void render() override;
+struct SampleTool
+{
+	virtual ~SampleTool() = default;
 
-	void onClick(const float* s, const float* p, bool shift) override;
-	void onToggle() override {}
+	virtual SampleToolType type() = 0;
+	virtual void init(Sample* sample) = 0;
+	virtual void reset() = 0;
 
-	void drawMenuUI() override;
-	void drawOverlayUI() override;
+	virtual void singleStep() = 0;
+	virtual void update(float dt) = 0;
+	virtual void render() = 0;
+
+	virtual void drawMenuUI() = 0;
+	virtual void drawOverlayUI() = 0;
+
+	virtual void onClick(const float* rayStartPos, const float* rayHitPos, bool shift) = 0;
+	virtual void onToggle() = 0;
+};
+
+struct SampleToolState
+{
+	virtual ~SampleToolState() = default;
+	virtual void init(Sample* sample) = 0;
+
+	virtual void update(float dt) = 0;
+
+	virtual void reset() = 0;
+	virtual void render() = 0;
+	virtual void renderOverlay() = 0;
+};
+
+class Sample
+{
+public:
+	InputGeom* inputGeometry = nullptr;
+	dtNavMesh* navMesh = nullptr;
+	dtNavMeshQuery* navQuery = nullptr;
+	dtCrowd* crowd = nullptr;
+	SampleDebugDraw debugDraw;
+
+	unsigned char navMeshDrawFlags;
+
+	float cellSize;
+	float cellHeight;
+	float agentHeight;
+	float agentRadius;
+	float agentMaxClimb;
+	float agentMaxSlope;
+	float regionMinSize;
+	float regionMergeSize;
+	float edgeMaxLen;
+	float edgeMaxError;
+	int vertsPerPoly;
+	float detailSampleDist;
+	float detailSampleMaxError;
+	SamplePartitionType partitionType = SamplePartitionType::WATERSHED;
+
+	bool filterLowHangingObstacles = true;
+	bool filterLedgeSpans = true;
+	bool filterWalkableLowHeightSpans = true;
+
+	SampleTool* tool = nullptr;
+	SampleToolState* toolStates[static_cast<size_t>(SampleToolType::MAX_TOOLS)] = {};
+
+	BuildContext* buildContext = nullptr;
+
+	dtNavMesh* loadAll(const char* path);
+	void saveAll(const char* path, const dtNavMesh* mesh);
+
+	Sample();
+	virtual ~Sample();
+	Sample(const Sample&) = delete;
+	Sample(const Sample&&) = delete;
+	Sample& operator=(const Sample&) = delete;
+	Sample& operator=(const Sample&&) = delete;
+
+	void setTool(SampleTool* tool);
+
+	virtual void drawSettingsUI();
+	virtual void drawToolsUI();
+	virtual void drawDebugUI();
+
+	virtual void onClick(const float* rayStartPos, const float* rayHitPos, bool shift);
+	virtual void onToggle();
+	virtual void singleStep();
+	virtual void render();
+	virtual void renderOverlay();
+	virtual void onMeshChanged(InputGeom* geom);
+	virtual bool build();
+	virtual void update(float dt);
+	virtual void collectSettings(struct BuildSettings& settings);
+
+	void updateToolStates(float dt) const;
+	void initToolStates(Sample* sample) const;
+	void resetToolStates() const;
+	void renderToolStates() const;
+	void renderOverlayToolStates() const;
+
+	void resetCommonSettings();
+	void drawCommonSettingsUI();
 };

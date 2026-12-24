@@ -1,222 +1,204 @@
-[gd_scene format=3 uid="uid://bklrp02eywxsx"]
+[gd_scene format=3 uid="uid://d2lx45noxq685"]
 
-[ext_resource type="Script" uid="uid://csjccrhj5wnx7" path="res://addons/phantom_camera/scripts/phantom_camera/phantom_camera_3d.gd" id="1_s26cy"]
-[ext_resource type="Script" uid="uid://8umksf8e80fw" path="res://addons/phantom_camera/scripts/resources/tween_resource.gd" id="2_m2d6w"]
-[ext_resource type="Script" uid="uid://b8hhnqsugykly" path="res://addons/phantom_camera/scripts/resources/camera_3d_resource.gd" id="3_l7kg8"]
-[ext_resource type="PackedScene" uid="uid://bhd1kwv2fwj1y" path="res://addons/phantom_camera/examples/example_scenes/3D/sub_scenes/playable_character_third_person_3d.tscn" id="4_qcyfd"]
-[ext_resource type="Script" uid="uid://bd046eokvcnu2" path="res://addons/phantom_camera/scripts/phantom_camera_host/phantom_camera_host.gd" id="5_8von1"]
-[ext_resource type="PackedScene" uid="uid://cixlwqycoox8h" path="res://addons/phantom_camera/examples/models/3d_cube_dark.tscn" id="6_o1fj6"]
-[ext_resource type="FontFile" uid="uid://c4mm3of2mc8o5" path="res://addons/phantom_camera/fonts/Nunito-Black.ttf" id="7_amcmx"]
-[ext_resource type="Texture2D" uid="uid://c3mskbmvnpwux" path="res://addons/phantom_camera/examples/textures/3D/target.png" id="8_rjcgw"]
+[ext_resource type="Script" uid="uid://bd046eokvcnu2" path="res://addons/phantom_camera/scripts/phantom_camera_host/phantom_camera_host.gd" id="1_7a3wq"]
+[ext_resource type="Script" uid="uid://csjccrhj5wnx7" path="res://addons/phantom_camera/scripts/phantom_camera/phantom_camera_3d.gd" id="2_158c0"]
+[ext_resource type="Script" uid="uid://8umksf8e80fw" path="res://addons/phantom_camera/scripts/resources/tween_resource.gd" id="3_ganw1"]
+[ext_resource type="Script" uid="uid://b8hhnqsugykly" path="res://addons/phantom_camera/scripts/resources/camera_3d_resource.gd" id="4_kig2n"]
+[ext_resource type="PackedScene" uid="uid://cb83in8f0tbb1" path="res://addons/phantom_camera/examples/example_scenes/3D/sub_scenes/playable_character_3d.tscn" id="5_caky3"]
+[ext_resource type="PackedScene" uid="uid://cixlwqycoox8h" path="res://addons/phantom_camera/examples/models/3d_cube_dark.tscn" id="6_kkbaa"]
+[ext_resource type="Texture2D" uid="uid://bj7h2fc5jx4ax" path="res://addons/phantom_camera/examples/textures/3D/checker_pattern_dark.png" id="7_i1dbs"]
+[ext_resource type="FontFile" uid="uid://c4mm3of2mc8o5" path="res://addons/phantom_camera/fonts/Nunito-Black.ttf" id="8_vs2gh"]
 
-[sub_resource type="Resource" id="Resource_8fhct"]
-script = ExtResource("2_m2d6w")
-duration = 0.3
-transition = 2
-ease = 1
+[sub_resource type="Resource" id="Resource_ucp3e"]
+script = ExtResource("3_ganw1")
 
-[sub_resource type="Resource" id="Resource_7m0fv"]
-script = ExtResource("3_l7kg8")
+[sub_resource type="Resource" id="Resource_ab013"]
+script = ExtResource("4_kig2n")
 
-[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_i42vj"]
-dof_blur_far_enabled = true
-dof_blur_far_distance = 5.99
-dof_blur_near_enabled = true
-dof_blur_near_distance = 0.05
-dof_blur_amount = 0.21
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_2h36r"]
 
-[sub_resource type="Resource" id="Resource_e7t18"]
-script = ExtResource("2_m2d6w")
-duration = 0.4
-transition = 2
-ease = 1
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_w3olp"]
+albedo_color = Color(0.227451, 0.337255, 0.576471, 1)
 
-[sub_resource type="Resource" id="Resource_jogxh"]
-script = ExtResource("3_l7kg8")
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_cw102"]
+albedo_color = Color(0.227451, 0.337255, 0.576471, 1)
 
-[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_fvhx5"]
-dof_blur_far_enabled = true
-dof_blur_far_distance = 31.1
-dof_blur_near_enabled = true
-dof_blur_near_distance = 1.79
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_auy8m"]
+albedo_texture = ExtResource("7_i1dbs")
+uv1_triplanar = true
+uv1_world_triplanar = true
 
-[sub_resource type="CameraAttributesPractical" id="CameraAttributesPractical_pst8q"]
-dof_blur_far_enabled = true
-dof_blur_far_distance = 5.99
-dof_blur_near_enabled = true
-dof_blur_near_distance = 0.05
-dof_blur_amount = 0.21
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_vs2gh"]
+albedo_color = Color(0.67256236, 0.67256236, 0.67256236, 1)
+albedo_texture = ExtResource("7_i1dbs")
+uv1_triplanar = true
+uv1_world_triplanar = true
 
-[sub_resource type="BoxMesh" id="BoxMesh_wsigl"]
-size = Vector3(1, 10, 20)
+[node name="Node3D" type="Node3D" unique_id=1076404251]
 
-[sub_resource type="Resource" id="Resource_afrr1"]
-script = ExtResource("2_m2d6w")
-duration = 0.6
-transition = 3
-ease = 1
-
-[sub_resource type="Resource" id="Resource_unpfd"]
-script = ExtResource("3_l7kg8")
-
-[sub_resource type="CylinderMesh" id="CylinderMesh_sm466"]
-top_radius = 1.51
-height = 0.2
-
-[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_hp48l"]
-transparency = 1
-albedo_texture = ExtResource("8_rjcgw")
-uv1_scale = Vector3(1.91, 1.91, 1.91)
-uv1_offset = Vector3(0.025, -0.927, 0)
-
-[node name="Root" type="Node3D" unique_id=823647998]
-
-[node name="PlayerPhantomCamera3D" type="Node3D" parent="." unique_id=1180239895 node_paths=PackedStringArray("follow_target")]
-unique_name_in_owner = true
-transform = Transform3D(0.9999992, 0, 0, 0, 0.89493257, 0.4461968, 0, -0.4461969, 0.8949323, 0.009676233, 2.5536485, 9.388383)
-script = ExtResource("1_s26cy")
-priority = 10
-follow_mode = 6
-follow_target = NodePath("../PlayerCharacterBody3D")
-tween_resource = SubResource("Resource_8fhct")
-tween_on_load = false
-camera_3d_resource = SubResource("Resource_7m0fv")
-attributes = SubResource("CameraAttributesPractical_i42vj")
-follow_damping = true
-follow_damping_value = Vector3(0.05, 0.05, 0.05)
-follow_distance = 4.603
-vertical_rotation_offset = 0.4625122517784973
-spring_length = 4.603
-align_transform_with_view = Callable()
-align_position_with_view = Callable()
-align_rotation_with_view = Callable()
-
-[node name="PlayerAimPhantomCamera3D" type="Node3D" parent="." unique_id=745015789 node_paths=PackedStringArray("follow_target")]
-unique_name_in_owner = true
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.019, 2.572, 9.416)
-script = ExtResource("1_s26cy")
-follow_mode = 6
-follow_target = NodePath("../PlayerCharacterBody3D")
-tween_resource = SubResource("Resource_e7t18")
-tween_on_load = false
-camera_3d_resource = SubResource("Resource_jogxh")
-attributes = SubResource("CameraAttributesPractical_fvhx5")
-follow_offset = Vector3(0, 2.072, 2.091)
-follow_damping_value = Vector3(0, 0, 0)
-follow_distance = 2.056
-spring_length = 2.056
-align_transform_with_view = Callable()
-align_position_with_view = Callable()
-align_rotation_with_view = Callable()
-
-[node name="PlayerCharacterBody3D" parent="." unique_id=1895539859 instance=ExtResource("4_qcyfd")]
-unique_name_in_owner = true
-transform = Transform3D(0.999903, 0.0139622, 0, -0.0139622, 0.999903, 0, 0, 0, 1, -0.019, 0.5, 5.269)
-
-[node name="NPCDescriptionLabelDirection" type="Label3D" parent="PlayerCharacterBody3D" unique_id=1147869405]
-transform = Transform3D(0.9999014, -0.013962187, 4.161056e-10, 0.0139621785, 0.99990207, -2.9799404e-08, 0, 2.9802322e-08, 0.9999989, -0.016287263, 0.08990651, 1.0415902)
-modulate = Color(0.105882354, 0.61960787, 0.49803922, 1)
-text = "Right Click to switch"
-font = ExtResource("7_amcmx")
-font_size = 24
-
-[node name="MainCamera3D" type="Camera3D" parent="." unique_id=615123686]
+[node name="MainCamera3D" type="Camera3D" parent="." unique_id=252983972]
 unique_name_in_owner = true
 physics_interpolation_mode = 2
-transform = Transform3D(0.9999992, 0, 0, 0, 0.89493257, 0.4461968, 0, -0.4461969, 0.8949323, 0.009676233, 2.5536485, 9.388383)
+transform = Transform3D(0.9999541, 0, 0, 0, 0.638683, 0.769345, 0, -0.769298, 0.638723, 0, 6.39, 3.9704785)
 top_level = true
-attributes = SubResource("CameraAttributesPractical_pst8q")
 
-[node name="PhantomCameraHost" type="Node" parent="MainCamera3D" unique_id=1586845704]
+[node name="PhantomCameraHost" type="Node" parent="MainCamera3D" unique_id=1417776682]
 process_priority = 300
 process_physics_priority = 300
-script = ExtResource("5_8von1")
+script = ExtResource("1_7a3wq")
 
-[node name="Environment" type="Node" parent="." unique_id=1819658983]
-
-[node name="Floor" parent="Environment" unique_id=1139434010 instance=ExtResource("6_o1fj6")]
-transform = Transform3D(1000, 0, 0, 0, 1, 0, 0, 0, 1000, 0, -1, 0)
-metadata/_edit_lock_ = true
-
-[node name="Wall" parent="Environment" unique_id=856570479 instance=ExtResource("6_o1fj6")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 4.5, 0)
-mesh = SubResource("BoxMesh_wsigl")
-metadata/_edit_lock_ = true
-
-[node name="Wall2" parent="Environment" unique_id=1273414244 instance=ExtResource("6_o1fj6")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 4.5, 0)
-mesh = SubResource("BoxMesh_wsigl")
-metadata/_edit_lock_ = true
-
-[node name="Wall3" parent="Environment" unique_id=1545339248 instance=ExtResource("6_o1fj6")]
-transform = Transform3D(-4.37114e-08, 0, -1, 0, 1, 0, 1, 0, -4.37114e-08, 0, 4.5, 10.5)
-mesh = SubResource("BoxMesh_wsigl")
-metadata/_edit_lock_ = true
-
-[node name="Wall4" parent="Environment" unique_id=362014270 instance=ExtResource("6_o1fj6")]
-transform = Transform3D(-4.37114e-08, 0, -1, 0, 1, 0, 1, 0, -4.37114e-08, 0, 4.5, -9.5)
-mesh = SubResource("BoxMesh_wsigl")
-metadata/_edit_lock_ = true
-
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="Environment" unique_id=1236326694]
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=766669551]
 transform = Transform3D(1, 0, 0, 0, 0.707107, 0.707107, 0, -0.707107, 0.707107, 0, 8, 0)
 metadata/_edit_lock_ = true
 
-[node name="NPCDescriptionLabelHeader" type="Label3D" parent="Environment" unique_id=1577696137]
-transform = Transform3D(0.9999989, 0, 0, 0, 0.9999998, -2.9802322e-08, 0, 2.9802322e-08, 0.9999989, 0, 2.5308352, 0.73720515)
+[node name="Player" type="Node" parent="." unique_id=2078614777]
+
+[node name="PlayerPhantomCamera3D" type="Node3D" parent="Player" unique_id=179044235 node_paths=PackedStringArray("follow_target")]
+unique_name_in_owner = true
+transform = Transform3D(0.9999541, 0, 0, 0, 0.638683, 0.769345, 0, -0.769298, 0.638723, 0, 6.39, 3.9704785)
+top_level = true
+script = ExtResource("2_158c0")
+priority = 5
+follow_mode = 1
+follow_target = NodePath("../PlayerCharacterBody3D")
+tween_resource = SubResource("Resource_ucp3e")
+tween_on_load = false
+camera_3d_resource = SubResource("Resource_ab013")
+follow_damping = true
+follow_damping_value = Vector3(0.05, 0.05, 0.05)
+align_transform_with_view = Callable()
+align_position_with_view = Callable()
+
+[node name="PlayerCharacterBody3D" parent="Player" unique_id=166554407 instance=ExtResource("5_caky3")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.39, 3.9704785)
+enable_gravity = false
+
+[node name="PlayerVisual" parent="Player/PlayerCharacterBody3D" index="2"]
+visible = false
+
+[node name="NPCs" type="Node" parent="." unique_id=975251538]
+
+[node name="PlayerMeshInstance3D" type="MeshInstance3D" parent="NPCs" unique_id=232281334]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0.519, 1)
+mesh = SubResource("CapsuleMesh_2h36r")
+skeleton = NodePath("")
+surface_material_override/0 = SubResource("StandardMaterial3D_w3olp")
+
+[node name="PlayerMeshInstance3D2" type="MeshInstance3D" parent="NPCs" unique_id=1857378224]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 0.519, 1)
+mesh = SubResource("CapsuleMesh_2h36r")
+skeleton = NodePath("")
+surface_material_override/0 = SubResource("StandardMaterial3D_cw102")
+
+[node name="Environment" type="Node" parent="." unique_id=15613531]
+
+[node name="Floor" parent="Environment" unique_id=353104284 instance=ExtResource("6_kkbaa")]
+transform = Transform3D(1000, 0, 0, 0, 1, 0, 0, 0, 1000, 0, -1, 0)
+metadata/_edit_lock_ = true
+
+[node name="CSGCylinder3D5" type="CSGCylinder3D" parent="Environment" unique_id=1125350585]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 3.741, 1)
+use_collision = true
+radius = 1.0
+height = 6.0
+sides = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGCylinder3D6" type="CSGCylinder3D" parent="Environment" unique_id=1752050466]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 3.741, 1)
+use_collision = true
+radius = 1.0
+height = 6.0
+sides = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D" type="CSGBox3D" parent="Environment" unique_id=1432371223]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.498, 6.539, -8)
+use_collision = true
+size = Vector3(178.429, 14.0773, 1)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGSphere3D" type="CSGSphere3D" parent="Environment" unique_id=1709908140]
+transform = Transform3D(1.4383678, 0, 0, 0, 1, 0, 0, 0, 1.4383678, -9.5, -1.698, -8.395)
+use_collision = true
+radius = 3.34732
+radial_segments = 32
+rings = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGSphere3D2" type="CSGSphere3D" parent="Environment" unique_id=1565212692]
+transform = Transform3D(1.4383678, 0, 0, 0, 1, 0, 0, 0, 1.4383678, 9.5, -1.698, -8.395)
+use_collision = true
+radius = 3.34732
+radial_segments = 32
+rings = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGSphere3D3" type="CSGSphere3D" parent="Environment" unique_id=1039546405]
+transform = Transform3D(1.4383678, 0, 0, 0, 1, 0, 0, 0, 1.4383678, -8.5, -1.698, 11.605)
+use_collision = true
+radius = 3.34732
+radial_segments = 32
+rings = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGSphere3D4" type="CSGSphere3D" parent="Environment" unique_id=128788527]
+transform = Transform3D(1.4383678, 0, 0, 0, 1, 0, 0, 0, 1.4383678, 10.5, -1.698, 11.605)
+use_collision = true
+radius = 3.34732
+radial_segments = 32
+rings = 32
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D5" type="CSGBox3D" parent="Environment" unique_id=89713092]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 0, 1)
+use_collision = true
+size = Vector3(5, 2, 3)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D10" type="CSGBox3D" parent="Environment" unique_id=1553087799]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 0, 1)
+use_collision = true
+size = Vector3(5, 2, 3)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D6" type="CSGBox3D" parent="Environment" unique_id=2128670234]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -9.5, 3, 2)
+use_collision = true
+size = Vector3(1, 7, 21)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D8" type="CSGBox3D" parent="Environment" unique_id=599383572]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9.5, 3, 2)
+use_collision = true
+size = Vector3(1, 7, 20)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D9" type="CSGBox3D" parent="Environment" unique_id=189404370]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 1, 3, 12)
+use_collision = true
+size = Vector3(1, 7, 20)
+material = SubResource("StandardMaterial3D_auy8m")
+
+[node name="CSGBox3D3" type="CSGBox3D" parent="Environment" unique_id=2077811979]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2)
+use_collision = true
+size = Vector3(1, 1, 20)
+material = SubResource("StandardMaterial3D_vs2gh")
+
+[node name="NPCDescriptionLabel" type="Label3D" parent="Environment" unique_id=1210589074]
+transform = Transform3D(0.9999989, 0, 0, 0, 0.9999999, -7.1054274e-15, 0, -3.5527137e-15, 0.9999989, 0.008592129, 1.3240263, -6.926002)
+pixel_size = 0.0075
+text = "Camera is glued to a floating CharacterBody3D"
+font = ExtResource("8_vs2gh")
+font_size = 64
+
+[node name="NPCDescriptionLabel2" type="Label3D" parent="Environment" unique_id=2005024557]
+transform = Transform3D(0.9999989, 0, 0, 0, 0.9999999, -7.1054274e-15, 0, -3.5527137e-15, 0.9999989, 0.008592129, 2.0157459, -6.926002)
 pixel_size = 0.01
 modulate = Color(0.105882354, 0.61960787, 0.49803922, 1)
-text = "Camera Attribution Example"
-font = ExtResource("7_amcmx")
+text = "Glued Follow 3D Example"
+font = ExtResource("8_vs2gh")
 font_size = 64
-outline_size = 28
 
-[node name="NPCDescriptionLabelDesc" type="Label3D" parent="Environment" unique_id=231436631]
-transform = Transform3D(0.9999989, 0, 0, 0, 0.9999998, -2.9802322e-08, 0, 2.9802322e-08, 0.9999989, 0, 1.6510384, 0.5014643)
-pixel_size = 0.0075
-text = "Supplying different Camera Attribution Resources between PCams
-can dynamically switch between effects such as depth of field"
-font = ExtResource("7_amcmx")
-font_size = 48
-vertical_alignment = 0
-
-[node name="CeilingPhantomCamera3D" type="Node3D" parent="." unique_id=324004832]
-unique_name_in_owner = true
-transform = Transform3D(-4.37114e-08, -1, 2.98023e-08, 0, 2.98023e-08, 1, -1, 4.37114e-08, -1.3027e-15, -0.200665, 13.366, -0.162648)
-script = ExtResource("1_s26cy")
-tween_resource = SubResource("Resource_afrr1")
-camera_3d_resource = SubResource("Resource_unpfd")
-
-[node name="MovementInstructionsLabel" type="Label3D" parent="." unique_id=1343818286]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, 0.0505604, -0.484909, 1.44357)
-visible = false
-modulate = Color(0.294118, 1, 0.631373, 1)
-text = "[WASD] to move"
-font = ExtResource("7_amcmx")
-font_size = 48
-
-[node name="MovementInstructionsLabel3" type="Label3D" parent="." unique_id=605432915]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, 0.0505604, -0.484909, 0.817134)
-visible = false
-modulate = Color(0.294118, 1, 0.631373, 1)
-text = "[Right Mouse Click] to \"aim\""
-font = ExtResource("7_amcmx")
-font_size = 48
-
-[node name="MovementInstructionsLabel2" type="Label3D" parent="." unique_id=1210481658]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, 1, 0, -1, -4.37114e-08, -0.0440154, -0.490478, -6.30248)
-visible = false
-modulate = Color(0.294118, 1, 0.631373, 1)
-text = "[Space] to toggle PCam"
-font = ExtResource("7_amcmx")
-font_size = 48
-
-[node name="MeshInstance3D" type="MeshInstance3D" parent="." unique_id=1873927830]
-transform = Transform3D(1, 0, 0, 0, -4.37114e-08, -1, 0, 1, -4.37114e-08, 0.260217, 6.101722, -9.0897045)
-mesh = SubResource("CylinderMesh_sm466")
-surface_material_override/0 = SubResource("StandardMaterial3D_hp48l")
-
-[node name="MeshInstance3D3" type="MeshInstance3D" parent="." unique_id=202954072]
-transform = Transform3D(-1, -8.74228e-08, 3.82137e-15, 0, -4.37114e-08, -1, 8.74228e-08, -1, 4.37114e-08, 0.0525861, 1.60477, 10.097934)
-mesh = SubResource("CylinderMesh_sm466")
-surface_material_override/0 = SubResource("StandardMaterial3D_hp48l")
+[editable path="Player/PlayerCharacterBody3D"]

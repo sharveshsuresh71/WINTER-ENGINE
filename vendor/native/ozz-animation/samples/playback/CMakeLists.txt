@@ -1,50 +1,29 @@
+# Ozz-animation sample: Animation playback
 
-add_custom_command(
-  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
-          "${CMAKE_CURRENT_LIST_DIR}/README.md"
-          "${ozz_media_directory}/bin/quaternius/skeleton.ozz"
-          "${ozz_media_directory}/bin/quaternius/Rig_Dance_Loop.ozz"
-  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
-  COMMAND ${CMAKE_COMMAND} -E make_directory media
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/skeleton.ozz" "./media/skeleton.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/Rig_Dance_Loop.ozz" "./media/animation.ozz"
-  VERBATIM)
+## Description
 
-add_executable(sample_playback
-  sample_playback.cc
-  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz")
-target_link_libraries(sample_playback
-  sample_framework)
-target_copy_shared_libraries(sample_playback)
+Loads a skeleton and an animation from ozz binary archives. Then playbacks animation and renders the corresponding animated skeleton.
 
-set_target_properties(sample_playback
-  PROPERTIES FOLDER "samples")
+## Concept
 
-if(EMSCRIPTEN)
-  # Resource files are embedded to the output file with emscripten
-  set_target_properties(sample_playback
-    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
+This sample loads ozz binary archive file (to read an animation and a skeleton). Ozz binary files can be produced with ozz command line tool fbx2ozz, or with ozz serializer (`ozz::io::OArchive`) from your own application/converter.
+At every frame the animation is sampled with `ozz::animation::SamplingJob`. Sampled local-space output is then converted to model-space matrices for rendering using `ozz::animation::LocalToModelJob`.
 
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_playback.html
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_playback.js
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_playback.wasm
-    DESTINATION bin/samples/playback)
-else()
-  install(TARGETS sample_playback DESTINATION bin/samples/playback)
-  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/playback)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/playback)
-endif(EMSCRIPTEN)
+## Sample usage
 
-add_test(NAME sample_playback COMMAND sample_playback "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_playback_path1 COMMAND sample_playback "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_playback_invalid_skeleton_path COMMAND sample_playback "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_playback_invalid_skeleton_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_playback_invalid_animation_path COMMAND sample_playback "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_playback_invalid_animation_path PROPERTIES WILL_FAIL true)
+Some parameters can be tuned from sample UI:
+- Play/pause animation.
+- Fix animation time.
+- Set playback speed, which can be negative to go backward.
 
+## Implementation
+
+1. Load animation and skeleton.
+   1. Open a `ozz::io::OArchive` object with a valid `ozz::io::Stream` as argument. The stream can be a `ozz::io::File`, or your custom io read capable object that inherits from `ozz::io::Stream`.
+   2. Check that the stream stores the expected object using `ozz::io::OArchive::TestTag()` function. Object type is specified as a template argument.
+   3. De-serialize the object with >> operator.
+2. Allocates runtime buffers (local-space transforms of type `ozz::math::SoaTransform`, model-space matrices of type `ozz::math::Float4x4`) with the number of elements required for the skeleton. Note that local-space transform are Soa objects, meaning that 1 `ozz::math::SoaTransform` can store multiple (4) joints.
+3. Allocates sampling context (`ozz::animation::SamplingJob::Context`) with the number of joints required for the animation. This context is used to store sampling local data as well as optimizing key-frame lookup while reading animation forward.
+4. Sample animation to get local-space transformations using `ozz::animation::SamplingJob`. This job takes as input the animation, the context and a time at which the animation should be sampled. Output is the local-space transformation array.
+5. Convert local-space transformations to model-space matrices using `ozz::animation::LocalToModelJob`. It takes as input the skeleton (to know about joint's hierarchy) and local-space transforms. Output is model-space matrices array.
+6. Model-space matrices array can then be used for rendering (to skin a mesh) or updating the scene graph.

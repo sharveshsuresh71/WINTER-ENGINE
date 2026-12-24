@@ -18,67 +18,39 @@
 
 #pragma once
 
-#include "Recast.h"
 #include "Sample.h"
 
-#include <cstdint>
-
-class Sample_SoloMesh : public Sample
+/// Tool to create off-mesh connections for InputGeom
+class OffMeshConnectionTool : public SampleTool
 {
-protected:
-	float totalBuildTimeMs = 0;
-
-	rcConfig config{};
-
-	unsigned char* triAreas = nullptr;
-	rcHeightfield* heightfield = nullptr;
-	rcCompactHeightfield* compactHeightfield = nullptr;
-	rcContourSet* contourSet = nullptr;
-	rcPolyMesh* polyMesh = nullptr;
-	rcPolyMeshDetail* detailMesh = nullptr;
-
-	enum class DrawMode : uint8_t
-	{
-		MESH,
-		NAVMESH,
-		NAVMESH_INVIS,
-		NAVMESH_TRANS,
-		NAVMESH_BVTREE,
-		NAVMESH_NODES,
-		VOXELS,
-		VOXELS_WALKABLE,
-		COMPACT,
-		COMPACT_DISTANCE,
-		COMPACT_REGIONS,
-		REGION_CONNECTIONS,
-		RAW_CONTOURS,
-		BOTH_CONTOURS,
-		CONTOURS,
-		POLYMESH,
-		POLYMESH_DETAIL
-	};
-	DrawMode currentDrawMode = DrawMode::NAVMESH;
-	static const char* drawModeNames[];
-
-	void cleanup();
+	Sample* sample = nullptr;
+	float hitPos[3];
+	bool hitPosSet = false;
+	bool bidirectional = true;
+	unsigned char oldFlags = 0;
 
 public:
-	Sample_SoloMesh();
-	~Sample_SoloMesh() override;
-	Sample_SoloMesh(const Sample_SoloMesh&) = delete;
-	Sample_SoloMesh& operator=(const Sample_SoloMesh&) = delete;
-	Sample_SoloMesh(const Sample_SoloMesh&&) = delete;
-	Sample_SoloMesh& operator=(const Sample_SoloMesh&&) = delete;
+	OffMeshConnectionTool() = default;
+	~OffMeshConnectionTool() override
+	{
+		if (sample)
+		{
+			sample->navMeshDrawFlags = oldFlags;
+		}
+	}
 
-	void drawSettingsUI() override;
-	void drawToolsUI() override;
-	void drawDebugUI() override;
+	SampleToolType type() override { return SampleToolType::OFFMESH_CONNECTION; }
 
+	void init(Sample* sample) override;
+	void reset() override;
+
+	void singleStep() override {}
+	void update(const float /*dt*/) override {}
 	void render() override;
-	void renderOverlay() override;
-	void onMeshChanged(InputGeom* geom) override;
-	bool build() override;
 
-private:
-	void UI_DrawModeOption(DrawMode drawMode, bool enabled);
+	void drawMenuUI() override;
+	void drawOverlayUI() override;
+
+	void onClick(const float* rayStartTime, const float* rayHitPos, bool shift) override;
+	void onToggle() override {}
 };

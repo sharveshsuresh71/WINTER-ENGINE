@@ -1,119 +1,245 @@
-# Find dependencies
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
+--
+-- http://premake.github.io/
+--
 
-find_package(OpenGL REQUIRED)
+local buildDir = "Build/" .. _ACTION or ""
 
-# SDL2 setup - platform specific
-if(WIN32)
-	if(NOT SDL2_ROOT_DIR)
-		set(SDL2_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Contrib/SDL")
-	endif()
-	find_package(SDL2 REQUIRED)
-elseif(APPLE)
-	if(NOT SDL2_ROOT_DIR)
-		set(SDL2_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Bin")
-	endif()
-	set(SDL2_FRAMEWORK_PATH "${SDL2_ROOT_DIR}/SDL2.framework")
-	# Use the framework's Headers directory for <SDL.h> style includes
-	set(SDL2_INCLUDE_DIR "${SDL2_FRAMEWORK_PATH}/Headers")
-	# Also add the parent so <SDL2/SDL.h> style includes work (used internally by SDL headers)
-	set(SDL2_INCLUDE_DIR_PARENT "${SDL2_ROOT_DIR}")
-else()
-	# Linux - use system SDL2
-	find_package(SDL2 REQUIRED)
-endif()
+workspace "recastnavigation"
+	location (buildDir)
+	startproject "RecastDemo"
 
-# Build the third-party Contrib library (must come after SDL2 setup since it uses SDL2 variables)
-add_subdirectory(Contrib)
+	configurations {
+		"Debug",
+		"Release"
+	}
 
-# RecastDemo executable
-if(WIN32)
-	add_executable(RecastDemo WIN32)
-elseif(APPLE)
-	add_executable(RecastDemo MACOSX_BUNDLE)
-else()
-	add_executable(RecastDemo)
-endif()
+	architecture "x64"
+	symbols "On"
+	exceptionhandling "Off"
+	rtti "Off"
 
-target_sources(RecastDemo PRIVATE
-	Source/AppState.cpp
-	Source/InputGeom.cpp
-	Source/main.cpp
-	Source/PartitionedMesh.cpp
-	Source/PerfTimer.cpp
-	Source/Sample.cpp
-	Source/Sample_SoloMesh.cpp
-	Source/Sample_TempObstacles.cpp
-	Source/Sample_TileMesh.cpp
-	Source/SampleInterfaces.cpp
-	Source/TestCase.cpp
-	Source/Tool_ConvexVolume.cpp
-	Source/Tool_Crowd.cpp
-	Source/Tool_NavMeshPrune.cpp
-	Source/Tool_NavMeshTester.cpp
-	Source/Tool_OffMeshConnection.cpp
-	Source/ValueHistory.cpp
-)
+	-- Use fast math operations.  This is not required, but it speeds up some calculations
+	-- at the expense of accuracy.  Because there are some functions like dtMathIsfinite
+	-- that use floating point functions that become undefined behavior when compiled with
+	-- fast-math, we need to conditionally short-circuit these functions.
+	floatingpoint "Fast"
+	defines { "RC_FAST_MATH" }
 
-target_include_directories(RecastDemo PRIVATE
-	${CMAKE_CURRENT_SOURCE_DIR}/Include
-)
+	filter "configurations:Debug"
+		defines { "DEBUG" }
+		optimize "Off"
+		targetdir ( buildDir .. "/lib/Debug" )
 
-set_target_properties(RecastDemo PROPERTIES
-	CXX_STANDARD 20
-	CXX_STANDARD_REQUIRED ON
-	CXX_EXTENSIONS OFF
-)
+	filter "configurations:Release"
+		defines { "RC_DISABLE_ASSERTS" }
+		optimize "Speed"
+		targetdir ( buildDir .. "/lib/Release" )
 
-# Platform-specific compiler options
-if(APPLE)
-	# Suppress deprecated OpenGL warnings (gluPerspective, gluProject, etc.)
-	target_compile_options(RecastDemo PRIVATE -Wno-deprecated-declarations)
-endif()
+	filter "system:windows"
+		defines {
+			"WIN32",
+			"_WINDOWS",
+			"_HAS_EXCEPTIONS=0"
+		}
 
-# Link libraries
-target_link_libraries(RecastDemo PRIVATE
-	OpenGL::GL
-	OpenGL::GLU
-	Contrib
-	RecastNavigation::DebugUtils
-	RecastNavigation::Detour
-	RecastNavigation::DetourCrowd
-	RecastNavigation::DetourTileCache
-	RecastNavigation::Recast
-)
+	filter "system:not windows"
+		warnings "Extra"
+	
+	filter {"system:linux", "toolset:gcc"}
+		buildoptions {
+			"-Wno-error=class-memaccess",
+			"-Wno-error=maybe-uninitialized"
+		}
 
-# SDL2 linking - platform specific
-if(APPLE)
-	target_link_libraries(RecastDemo PRIVATE "-F${SDL2_ROOT_DIR} -framework SDL2")
-	target_include_directories(RecastDemo PRIVATE ${SDL2_INCLUDE_DIR} ${SDL2_INCLUDE_DIR_PARENT})
-else()
-	target_link_libraries(RecastDemo PRIVATE SDL2::SDL2 SDL2::SDL2main)
-endif()
+local function libproject(name, dependencies)
+	project(name)
+		language "C++"
+		cppdialect "C++98"
+		kind "StaticLib"
 
-# Copy runtime files to build directory
-if(WIN32)
-	add_custom_command(TARGET RecastDemo POST_BUILD
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_RUNTIME_LIBRARY}" $<TARGET_FILE_DIR:RecastDemo>/
-		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/Bin/Meshes $<TARGET_FILE_DIR:RecastDemo>/Meshes
-		COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/Bin/TestCases $<TARGET_FILE_DIR:RecastDemo>/TestCases
-		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/Bin/DroidSans.ttf $<TARGET_FILE_DIR:RecastDemo>/
-	)
-else()
-	file(COPY Bin/Meshes DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-	file(COPY Bin/TestCases DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-	file(COPY Bin/DroidSans.ttf DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
-endif()
+		warnings "Extra"
+		fatalwarnings { "All" }
 
-# Installation
-install(TARGETS RecastDemo
-	RUNTIME DESTINATION bin
-	BUNDLE DESTINATION bin
-)
-install(DIRECTORY Bin/Meshes DESTINATION bin)
-install(DIRECTORY Bin/TestCases DESTINATION bin)
-install(FILES Bin/DroidSans.ttf DESTINATION bin)
+		local includes = {
+			"../" .. name .. "/Include"
+		}
+		for _,dependency in ipairs(dependencies) do
+			table.insert(includes, "../" .. dependency .. "/Include")
+		end
+		includedirs(includes)
 
-if(WIN32)
-	install(FILES "${SDL2_RUNTIME_LIBRARY}" DESTINATION bin)
-endif()
+		files {
+			"../" .. name .. "/Include/*.h",
+			"../" .. name .. "/Source/*.cpp"
+		}
+end
+
+libproject("Recast", {})
+libproject("Detour", {})
+libproject("DetourCrowd", {"Detour", "Recast"})
+libproject("DetourTileCache", {"Detour", "Recast"})
+libproject("DebugUtils", {"Detour", "DetourTileCache", "Recast"})
+
+project "Contrib"
+	language "C++"
+	cppdialect "C++20"
+	kind "StaticLib"
+
+	includedirs {
+		"../RecastDemo/Contrib/imgui",
+		"../RecastDemo/Contrib/implot",
+		"../RecastDemo/Contrib/imgui/backends",
+	}
+	files {
+		"../RecastDemo/Contrib/fastlz/*.c",
+		"../RecastDemo/Contrib/imgui/*.cpp",
+		"../RecastDemo/Contrib/implot/*.cpp",
+		"../RecastDemo/Contrib/imgui/backends/imgui_impl_sdl2.cpp",
+		"../RecastDemo/Contrib/imgui/backends/imgui_impl_opengl2.cpp",
+	}
+
+	filter "system:linux"
+		buildoptions { "`pkg-config --cflags sdl2`", }
+
+	filter "system:windows"
+		includedirs { "../RecastDemo/Contrib/SDL/include" }
+
+	filter "system:macosx"
+		includedirs { "Bin/SDL2.framework/Headers" }
+		externalincludedirs { "Bin/SDL2.framework/Headers" }
+		frameworkdirs { "Bin" }
+
+project "RecastDemo"
+	language "C++"
+	cppdialect "C++20" -- we don't care about this being compatible in the same way we do with the library code.
+	kind "WindowedApp"
+	targetdir "Bin"
+	debugdir "Bin"
+
+	includedirs {
+		"../RecastDemo/Include",
+		"../DebugUtils/Include",
+		"../Detour/Include",
+		"../DetourCrowd/Include",
+		"../DetourTileCache/Include",
+		"../Recast/Include"
+	}
+	externalincludedirs {
+		"../RecastDemo/Contrib/fastlz",
+		"../RecastDemo/Contrib/imgui",
+		"../RecastDemo/Contrib/implot",
+		"../RecastDemo/Contrib/imgui/backends",
+	}
+
+	files {
+		"../RecastDemo/Include/*.h",
+		"../RecastDemo/Source/*.cpp",
+	}
+
+	links {
+		"DebugUtils",
+		"Detour",
+		"DetourCrowd",
+		"DetourTileCache",
+		"Recast",
+		"Contrib"
+	}
+
+	filter "system:linux"
+		buildoptions {
+			"`pkg-config --cflags sdl2`",
+			"`pkg-config --cflags gl`",
+			"`pkg-config --cflags glu`"
+		}
+		linkoptions {
+			"`pkg-config --libs sdl2`",
+			"`pkg-config --libs gl`",
+			"`pkg-config --libs glu`"
+		}
+
+	filter "system:windows"
+		includedirs { "../RecastDemo/Contrib/SDL/include" }
+		libdirs { "../RecastDemo/Contrib/SDL/lib/x64" }
+		debugdir "../RecastDemo/Bin/"
+		defines {
+			"_CRT_SECURE_NO_WARNINGS",
+		}
+		links {
+			"glu32",
+			"opengl32",
+			"SDL2",
+			"SDL2main",
+		}
+		postbuildcommands {
+			-- Copy the SDL2 dll to the Bin folder.
+			'{COPY} "%{path.getabsolute("Contrib/SDL/lib/x64/SDL2.dll")}" "%{cfg.targetdir}"'
+		}
+
+	filter "system:macosx"
+		kind "ConsoleApp"
+		includedirs { "Bin/SDL2.framework/Headers" }
+		externalincludedirs { "Bin/SDL2.framework/Headers" }
+		frameworkdirs { "Bin" }
+		links {
+			"OpenGL.framework",
+			"SDL2.framework",
+			"Cocoa.framework",
+		}
+
+project "Tests"
+	language "C++"
+	cppdialect "C++20" -- Catch requires newer C++ features
+	kind "ConsoleApp"
+	targetdir "Bin"
+	debugdir "Bin"
+	warnings "Default"
+	fatalwarnings { }
+
+	-- Catch requires RTTI and exceptions
+	exceptionhandling "On"
+	rtti "On"
+
+	includedirs {
+		"../DebugUtils/Include",
+		"../Detour/Include",
+		"../DetourCrowd/Include",
+		"../DetourTileCache/Include",
+		"../Recast/Include",
+		"../Recast/Source",
+		"../Tests/Recast",
+		"../Tests",
+		"../Tests/Contrib"
+	}
+	files {
+		"../Tests/**.h",
+		"../Tests/**.hpp",
+		"../Tests/**.cpp"
+	}
+
+	links {
+		"DebugUtils",
+		"DetourCrowd",
+		"Detour",
+		"DetourTileCache",
+		"Recast",
+	}
+
+	-- enable ubsan and asan when compiling with clang
+	filter "toolset:clang"
+		-- Disable `-Wnan-infinity-disabled` because Catch uses functions like std::isnan() that
+		-- generate warnings when compiled with -ffast-math.
+		buildoptions { "-Wno-nan-infinity-disabled" }
+		buildoptions { "-fsanitize=undefined", "-fsanitize=address" } -- , "-fsanitize=memory" }
+		linkoptions { "-fsanitize=undefined", "-fsanitize=address" } --, "-fsanitize=memory" }
+
+	filter "system:linux"
+		buildoptions {
+			"-Wno-parentheses" -- Disable parentheses warning for the Tests target, as Catch's macros generate this everywhere.
+		}
+		linkoptions {
+			"-lpthread"
+		}
+
+	filter "system:macosx"
+		kind "ConsoleApp"
+		links { "Cocoa.framework" }

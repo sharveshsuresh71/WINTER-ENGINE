@@ -25,80 +25,320 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/local_to_model_job.h"
+#include "ozz/animation/runtime/animation.h"
 
 #include <cassert>
+#include <cstring>
+#include <limits>
 
+#include "ozz/base/io/archive.h"
+#include "ozz/base/log.h"
+#include "ozz/base/maths/math_archive.h"
 #include "ozz/base/maths/math_ex.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/soa_float4x4.h"
-#include "ozz/base/maths/soa_transform.h"
+#include "ozz/base/memory/allocator.h"
+
+// Internal include file
+#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
+#include "animation/runtime/animation_keyframe.h"
 
 namespace ozz {
 namespace animation {
 
-bool LocalToModelJob::Validate() const {
-  // Don't need any early out, as jobs are valid in most of the performance
-  // critical cases.
-  // Tests are written in multiple lines in order to avoid branches.
-  bool valid = true;
+Animation::Animation(Animation&& _other) { *this = std::move(_other); }
 
-  // Test for nullptr begin pointers.
-  if (!skeleton) {
-    return false;
-  }
+Animation& Animation::operator=(Animation&& _other) {
+  std::swap(allocation_, _other.allocation_);
+  std::swap(duration_, _other.duration_);
+  std::swap(num_tracks_, _other.num_tracks_);
+  std::swap(name_, _other.name_);
+  std::swap(timepoints_, _other.timepoints_);
+  std::swap(translations_ctrl_, _other.translations_ctrl_);
+  std::swap(rotations_ctrl_, _other.rotations_ctrl_);
+  std::swap(scales_ctrl_, _other.scales_ctrl_);
+  std::swap(translations_values_, _other.translations_values_);
+  std::swap(rotations_values_, _other.rotations_values_);
+  std::swap(scales_values_, _other.scales_values_);
 
-  const size_t num_joints = static_cast<size_t>(skeleton->num_joints());
-  const size_t num_soa_joints = (num_joints + 3) / 4;
-
-  // Test input and output ranges, implicitly tests for nullptr end pointers.
-  valid &= input.size() >= num_soa_joints;
-  valid &= output.size() >= num_joints;
-
-  return valid;
+  return *this;
 }
 
-bool LocalToModelJob::Run() const {
-  if (!Validate()) {
-    return false;
-  }
+Animation::~Animation() { Deallocate(); }
 
-  const span<const int16_t>& parents = skeleton->joint_parents();
+void Animation::Allocate(const AllocateParams& _params) {
+  // Distributes buffer memory while ensuring proper alignment (serves larger
+  // alignment values first).
+  static_assert(
+      alignof(float) >= alignof(uint32_t) &&
+          alignof(uint32_t) >= alignof(uint16_t) &&
+          alignof(uint16_t) >= alignof(internal::Float3Key) &&
+          alignof(internal::Float3Key) >= alignof(internal::QuaternionKey) &&
+          alignof(internal::QuaternionKey) >= alignof(char),
+      "Must serve larger alignment values first)");
 
-  // Initializes an identity matrix that will be used to compute roots model
-  // matrices without requiring a branch.
-  const math::Float4x4 identity = math::Float4x4::identity();
-  const math::Float4x4* root_matrix = (root == nullptr) ? &identity : root;
+  assert(allocation_ == nullptr && "Already allocated");
 
-  // Applies hierarchical transformation.
-  // Loop ends after "to".
-  const int end = math::Min(to + 1, skeleton->num_joints());
-  // Begins iteration from "from", or the next joint if "from" is excluded.
-  // Process next joint if end is not reach. parents[begin] >= from is true as
-  // long as "begin" is a child of "from".
-  for (int i = math::Max(from + from_excluded, 0),
-           process = i < end && (!from_excluded || parents[i] >= from);
-       process;) {
-    // Builds soa matrices from soa transforms.
-    const math::SoaTransform& transform = input[i / 4];
-    const math::SoaFloat4x4 local_soa_matrices = math::SoaFloat4x4::FromAffine(
-        transform.translation, transform.rotation, transform.scale);
+  // Compute overall size and allocate a single buffer for all the data.
+  assert(_params.timepoints <= std::numeric_limits<uint16_t>::max());
+  const size_t sizeof_ratio =
+      _params.timepoints <= std::numeric_limits<uint8_t>::max()
+          ? sizeof(uint8_t)
+          : sizeof(uint16_t);
+  const size_t sizeof_previous = sizeof(uint16_t);
+  const size_t buffer_size =
+      (_params.name_len > 0 ? _params.name_len + 1 : 0) +
+      _params.timepoints * sizeof(float) +
+      _params.translations *
+          (sizeof(internal::Float3Key) + sizeof_ratio + sizeof_previous) +
+      _params.rotations *
+          (sizeof(internal::QuaternionKey) + sizeof_ratio + sizeof_previous) +
+      _params.scales *
+          (sizeof(internal::Float3Key) + sizeof_ratio + sizeof_previous) +
+      _params.translation_iframes.entries * sizeof(byte) +
+      _params.translation_iframes.offsets * sizeof(uint32_t) +
+      _params.rotation_iframes.entries * sizeof(byte) +
+      _params.rotation_iframes.offsets * sizeof(uint32_t) +
+      _params.scale_iframes.entries * sizeof(byte) +
+      _params.scale_iframes.offsets * sizeof(uint32_t);
 
-    // Converts to aos matrices.
-    math::Float4x4 local_aos_matrices[4];
-    math::Transpose16x16(&local_soa_matrices.cols[0].x,
-                         local_aos_matrices->cols);
+  // Allocate whole buffer
+  auto* allocator = memory::default_allocator();
+  allocation_ = allocator->Allocate(buffer_size, alignof(float));
+  span<byte> buffer = {static_cast<byte*>(allocation_), buffer_size};
 
-    // parents[i] >= from is true as long as "i" is a child of "from".
-    for (const int soa_end = (i + 4) & ~3; i < soa_end && process;
-         ++i, process = i < end && parents[i] >= from) {
-      const int parent = parents[i];
-      const math::Float4x4* parent_matrix =
-          parent == Skeleton::kNoParent ? root_matrix : &output[parent];
-      output[i] = *parent_matrix * local_aos_matrices[i & 3];
+  // Fix up pointers. Serves larger alignment values first.
+
+  // 32b alignment
+  timepoints_ = fill_span<float>(buffer, _params.timepoints);
+  translations_ctrl_.iframe_desc =
+      fill_span<uint32_t>(buffer, _params.translation_iframes.offsets);
+  rotations_ctrl_.iframe_desc =
+      fill_span<uint32_t>(buffer, _params.rotation_iframes.offsets);
+  scales_ctrl_.iframe_desc =
+      fill_span<uint32_t>(buffer, _params.scale_iframes.offsets);
+
+  // 16b alignment
+  translations_ctrl_.previouses =
+      fill_span<uint16_t>(buffer, _params.translations);
+  rotations_ctrl_.previouses = fill_span<uint16_t>(buffer, _params.rotations);
+  scales_ctrl_.previouses = fill_span<uint16_t>(buffer, _params.scales);
+  translations_values_ =
+      fill_span<internal::Float3Key>(buffer, _params.translations);
+  rotations_values_ =
+      fill_span<internal::QuaternionKey>(buffer, _params.rotations);
+  scales_values_ = fill_span<internal::Float3Key>(buffer, _params.scales);
+
+  // 16b / 8b alignment
+  translations_ctrl_.ratios =
+      fill_span<byte>(buffer, _params.translations * sizeof_ratio);
+  rotations_ctrl_.ratios =
+      fill_span<byte>(buffer, _params.rotations * sizeof_ratio);
+  scales_ctrl_.ratios = fill_span<byte>(buffer, _params.scales * sizeof_ratio);
+
+  // 8b alignment
+
+  // iframe_entries are compressed with gv4, they must not be at the end of the
+  // buffer, as gv4 will access 3 bytes further than compressed entries.
+  translations_ctrl_.iframe_entries =
+      fill_span<byte>(buffer, _params.translation_iframes.entries);
+  rotations_ctrl_.iframe_entries =
+      fill_span<byte>(buffer, _params.rotation_iframes.entries);
+  scales_ctrl_.iframe_entries =
+      fill_span<byte>(buffer, _params.scale_iframes.entries);
+
+  // Let name be nullptr if animation has no name. Allows to avoid allocating
+  // this buffer in the constructor of empty animations.
+  name_ = _params.name_len > 0
+              ? fill_span<char>(buffer, _params.name_len + 1).data()
+              : nullptr;
+
+  assert(buffer.empty() && "Whole buffer should be consumed");
+}
+
+void Animation::Deallocate() {
+  memory::default_allocator()->Deallocate(allocation_);
+  allocation_ = nullptr;
+}
+
+size_t Animation::size() const {
+  const size_t size =
+      sizeof(*this) + timepoints_.size_bytes() +
+      translations_ctrl_.size_bytes() + rotations_ctrl_.size_bytes() +
+      scales_ctrl_.size_bytes() + translations_values_.size_bytes() +
+      rotations_values_.size_bytes() + scales_values_.size_bytes();
+  return size;
+}
+}  // namespace animation
+
+namespace io {
+OZZ_IO_TYPE_NOT_VERSIONABLE(animation::Animation::KeyframesCtrl)
+template <>
+struct Extern<animation::Animation::KeyframesCtrl> {
+  static void Save(OArchive& _archive,
+                   const animation::Animation::KeyframesCtrl* _components,
+                   size_t _count) {
+    for (size_t i = 0; i < _count; ++i) {
+      const animation::Animation::KeyframesCtrl& component = _components[i];
+      _archive << ozz::io::MakeArray(component.ratios);
+      _archive << ozz::io::MakeArray(component.previouses);
+      _archive << ozz::io::MakeArray(component.iframe_entries);
+      _archive << ozz::io::MakeArray(component.iframe_desc);
+      _archive << component.iframe_interval;
     }
   }
-  return true;
+  static void Load(IArchive& _archive,
+                   animation::Animation::KeyframesCtrl* _components,
+                   size_t _count, uint32_t _version) {
+    (void)_version;
+    for (size_t i = 0; i < _count; ++i) {
+      animation::Animation::KeyframesCtrl& component = _components[i];
+      _archive >> ozz::io::MakeArray(component.ratios);
+      _archive >> ozz::io::MakeArray(component.previouses);
+      _archive >> ozz::io::MakeArray(component.iframe_entries);
+      _archive >> ozz::io::MakeArray(component.iframe_desc);
+      _archive >> component.iframe_interval;
+    }
+  }
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(animation::internal::Float3Key)
+template <>
+struct Extern<animation::internal::Float3Key> {
+  static void Save(OArchive& _archive,
+                   const animation::internal::Float3Key* _keys, size_t _count) {
+    _archive << ozz::io::MakeArray(_keys->values,
+                                   OZZ_ARRAY_SIZE(_keys->values) * _count);
+  }
+  static void Load(IArchive& _archive, animation::internal::Float3Key* _keys,
+                   size_t _count, uint32_t _version) {
+    (void)_version;
+    _archive >> ozz::io::MakeArray(_keys->values,
+                                   OZZ_ARRAY_SIZE(_keys->values) * _count);
+  }
+};
+OZZ_IO_TYPE_NOT_VERSIONABLE(animation::internal::QuaternionKey)
+template <>
+struct Extern<animation::internal::QuaternionKey> {
+  static void Save(OArchive& _archive,
+                   const animation::internal::QuaternionKey* _keys,
+                   size_t _count) {
+    _archive << ozz::io::MakeArray(_keys->values,
+                                   OZZ_ARRAY_SIZE(_keys->values) * _count);
+  }
+  static void Load(IArchive& _archive,
+                   animation::internal::QuaternionKey* _keys, size_t _count,
+                   uint32_t _version) {
+    (void)_version;
+    _archive >> ozz::io::MakeArray(_keys->values,
+                                   OZZ_ARRAY_SIZE(_keys->values) * _count);
+  }
+};
+}  // namespace io
+namespace animation {
+void Animation::Save(ozz::io::OArchive& _archive) const {
+  _archive << duration_;
+  _archive << static_cast<uint32_t>(num_tracks_);
+
+  const size_t name_len = name_ ? std::strlen(name_) : 0;
+  _archive << static_cast<uint32_t>(name_len);
+
+  const size_t timepoints_count = timepoints_.size();
+  _archive << static_cast<uint32_t>(timepoints_count);
+  const size_t translation_count = translations_values_.size();
+  _archive << static_cast<uint32_t>(translation_count);
+  const size_t rotation_count = rotations_values_.size();
+  _archive << static_cast<uint32_t>(rotation_count);
+  const size_t scale_count = scales_values_.size();
+  _archive << static_cast<uint32_t>(scale_count);
+  const size_t t_iframe_entries_count =
+      translations_ctrl_.iframe_entries.size();
+  _archive << static_cast<uint32_t>(t_iframe_entries_count);
+  const size_t t_iframe_desc_count = translations_ctrl_.iframe_desc.size();
+  _archive << static_cast<uint32_t>(t_iframe_desc_count);
+  const size_t r_iframe_entries_count = rotations_ctrl_.iframe_entries.size();
+  _archive << static_cast<uint32_t>(r_iframe_entries_count);
+  const size_t r_iframe_desc_count = rotations_ctrl_.iframe_desc.size();
+  _archive << static_cast<uint32_t>(r_iframe_desc_count);
+  const size_t s_iframe_entries_count = scales_ctrl_.iframe_entries.size();
+  _archive << static_cast<uint32_t>(s_iframe_entries_count);
+  const size_t s_iframe_desc_count = scales_ctrl_.iframe_desc.size();
+  _archive << static_cast<uint32_t>(s_iframe_desc_count);
+
+  _archive << ozz::io::MakeArray(name_, name_len);
+  _archive << ozz::io::MakeArray(timepoints_);
+
+  _archive << translations_ctrl_;
+  _archive << io::MakeArray(translations_values_);
+  _archive << rotations_ctrl_;
+  _archive << io::MakeArray(rotations_values_);
+  _archive << scales_ctrl_;
+  _archive << io::MakeArray(scales_values_);
+}
+
+void Animation::Load(ozz::io::IArchive& _archive, uint32_t _version) {
+  // Destroy animation in case it was already used before.
+  Deallocate();
+  duration_ = 0.f;
+  num_tracks_ = 0;
+
+  // No retro-compatibility with anterior versions.
+  if (_version != 7) {
+    log::Err() << "Unsupported animation version " << _version << "."
+               << std::endl;
+    return;
+  }
+
+  _archive >> duration_;
+
+  uint32_t num_tracks;
+  _archive >> num_tracks;
+  num_tracks_ = num_tracks;
+
+  uint32_t name_len;
+  _archive >> name_len;
+  uint32_t timepoints_count;
+  _archive >> timepoints_count;
+  uint32_t translation_count;
+  _archive >> translation_count;
+  uint32_t rotation_count;
+  _archive >> rotation_count;
+  uint32_t scale_count;
+  _archive >> scale_count;
+  uint32_t t_iframe_entries_count;
+  _archive >> t_iframe_entries_count;
+  uint32_t t_iframe_desc_count;
+  _archive >> t_iframe_desc_count;
+  uint32_t r_iframe_entries_count;
+  _archive >> r_iframe_entries_count;
+  uint32_t r_iframe_desc_count;
+  _archive >> r_iframe_desc_count;
+  uint32_t s_iframe_entries_count;
+  _archive >> s_iframe_entries_count;
+  uint32_t s_iframe_desc_count;
+  _archive >> s_iframe_desc_count;
+
+  const AllocateParams params{name_len,
+                              timepoints_count,
+                              translation_count,
+                              rotation_count,
+                              scale_count,
+                              {t_iframe_entries_count, t_iframe_desc_count},
+                              {r_iframe_entries_count, r_iframe_desc_count},
+                              {s_iframe_entries_count, s_iframe_desc_count}};
+  Allocate(params);
+
+  if (name_) {  // nullptr name_ is supported.
+    _archive >> ozz::io::MakeArray(name_, name_len);
+    name_[name_len] = 0;
+  }
+
+  _archive >> ozz::io::MakeArray(timepoints_);
+
+  _archive >> translations_ctrl_;
+  _archive >> io::MakeArray(translations_values_);
+  _archive >> rotations_ctrl_;
+  _archive >> io::MakeArray(rotations_values_);
+  _archive >> scales_ctrl_;
+  _archive >> io::MakeArray(scales_values_);
 }
 }  // namespace animation
 }  // namespace ozz

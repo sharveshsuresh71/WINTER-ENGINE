@@ -1,61 +1,26 @@
+# Ozz-animation sample: Additive animation blending
 
-add_custom_command(
-  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
-          $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA_SAMPLE>
-          "${CMAKE_CURRENT_LIST_DIR}/README.md"
-          "${ozz_media_directory}/bin/pab/skeleton.ozz"
-          "${ozz_media_directory}/bin/pab/walk.ozz"
-          "${ozz_media_directory}/bin/pab/curl_additive.ozz"
-          "${ozz_media_directory}/bin/pab/splay_additive.ozz"
-  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation_base.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation_curl_additive.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation_splay_additive.ozz"
-  COMMAND ${CMAKE_COMMAND} -E make_directory media
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/skeleton.ozz" "./media/skeleton.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/walk.ozz" "./media/animation_base.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/curl_additive.ozz" "./media/animation_curl_additive.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/splay_additive.ozz" "./media/animation_splay_additive.ozz"
-  VERBATIM)
+## Description
 
-add_executable(sample_additive
-  sample_additive.cc
-  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation_base.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation_curl_additive.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation_splay_additive.ozz")
-target_link_libraries(sample_additive
-  sample_framework)
-target_copy_shared_libraries(sample_additive)
-set_target_properties(sample_additive
-  PROPERTIES FOLDER "samples")
+Additive blending is a key concept in run-time animation. Superimposing a movement on top of a playing animation allows to add variety while lessening animation count and management complexity. In this sample, 2 *splay* and *curl* hand animations are a added to a *walk* cycle. A weight is associated to each additive layers independently, allowing to control fingers.
 
-if(EMSCRIPTEN)
-  # Resource files are embedded to the output file with emscripten
-  set_target_properties(sample_additive
-    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
+## Concept
 
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_additive.html
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_additive.js
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_additive.wasm
-    DESTINATION bin/samples/additive)
-else()
-  install(TARGETS sample_additive DESTINATION bin/samples/additive)
-  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/additive)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/additive)
-endif(EMSCRIPTEN)
+Additive blending is different from normal blending because it does not interpolate from a pose to an other. Instead it combines poses, meaning the two animations can be seen at the same time. In this example the walk cycle is never altered. Fingers curl and splay poses coming from the additive animation are simply added (visually speaking) to the base animation. For the purpose of this sample, only the first frames of the 2 additive animations are used, aka a fixed pose for each (curl and splay poses).
 
-add_test(NAME sample_additive COMMAND sample_additive "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_additive_path COMMAND sample_additive "--skeleton=media/skeleton.ozz" "--animation=media/animation_base.ozz" "--splay_animation=media/animation_splay_additive.ozz" "--curl_animation=media/animation_curl_additive.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_additive_invalid_skeleton_path COMMAND sample_additive "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_additive_invalid_skeleton_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_additive_invalid_animation_path1 COMMAND sample_additive "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_additive_invalid_animation_path1 PROPERTIES WILL_FAIL true)
-add_test(NAME sample_additive_invalid_animation_path2 COMMAND sample_additive "--curl_animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_additive_invalid_animation_path2 PROPERTIES WILL_FAIL true)
-add_test(NAME sample_additive_invalid_animation_path3 COMMAND sample_additive "--splay_animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_additive_invalid_animation_path3 PROPERTIES WILL_FAIL true)
+Additive blending is performed by `ozz::animation::BlendingJob`. BlendingJob exposes additive layers with the same input as normal blending layers: per joint local transforms, a global layer weight and optional per-joint weights. The main differences are that additive blending is done at the end of the normal blending pass, with a different equation.
+
+The additive (or delta) animation is created by subtracting a reference pose from a source animation. ozz proposes a `ozz::animation::offline::AdditiveAnimationBuilder` utility to build additive animations. It uses the first frame of the animation as the reference pose. fbx2ozz and gltf2ozz support additive configuration option to export delta animations from a source file.
+
+## Sample usage
+
+The sample proposes to tune base and additive (curl & splay) layers weights. Additive layers weight are exposed via 2d slider to make it easier to control together.
+
+## Implementation
+
+1. Loads base, additive (curl and splay) animations, and their skeleton. See "playback" sample for more details.
+2. At initialization time, the first frame of curl and splay animations are sampled in order to extract their respective local-space transformations. Sampling an additive animation is not different from a standard one. The 2 animations are deleted as only the extracted pose will be used further. 
+3. At runtime, base animation is sampled to get skeleton base local-space transformations.
+3. Setups `ozz::animation::BlendingJob` object. BlendingJob takes as input two arrays of `BlendingJob::Layer`, one for standard blending (base animation sampling output), the other for additive blending (the 2 curl and splay poses). Each layer is setup with its weights and the local-space transforms.
+4. Convert local-space transformations to model-space matrices using `ozz::animation::LocalToModelJob`. It takes as input the skeleton (to know about joint's hierarchy) and local-space transforms outputted from the blending pass. Output is model-space matrices array.
+5. Model-space matrices array is then used for rendering the animated skeleton pose (or the skinned mesh in a real world example).

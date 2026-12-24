@@ -25,79 +25,212 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/base/endianness.h"
+#include <stdint.h>
 
 #include "gtest/gtest.h"
+#include "ozz/base/gtest_helper.h"
+#include "ozz/base/span.h"
 
-TEST(NativeEndianness, Endianness) {
-// Uses pre-defined macro to check know endianness.
-// Endianness detection does not rely on this as this is not standard, but it
-// helps with testing.
+TEST(Span, Platform) {
+  int i = 20;
+  int ai[] = {46, 26, 63, 20, 14, 93};
+  const size_t kSize = OZZ_ARRAY_SIZE(ai);
 
-// x86 and x86-64 Little endian processors.
-#if defined(i386) || defined(__i386__) || /*GNU C*/         \
-    defined(__X86__) ||                   /*MinGW32*/       \
-    defined(__x86_64__) ||                /*Intel C/C++*/   \
-    defined(_M_IX86) ||                   /*Visual Studio*/ \
-    defined(_M_X64)                       /*Visual Studio*/
-  EXPECT_EQ(ozz::GetNativeEndianness(), ozz::kLittleEndian);
-#endif
+  ozz::span<int> empty;
+  EXPECT_TRUE(empty.begin() == nullptr);
+  EXPECT_TRUE(empty.end() == nullptr);
+  EXPECT_EQ(empty.size(), 0u);
+  EXPECT_EQ(empty.size_bytes(), 0u);
+  EXPECT_ASSERTION(empty.front(), "Empty span.");
+  EXPECT_ASSERTION(empty.back(), "Empty span.");
 
-// PowerPc Big endian processors.
-#if defined(__POWERPC__) || defined(__ppc__) || \
-    defined(__powerpc__) || /*GNU C*/           \
-    defined(__IA64__) || defined(__ia64__) ||   \
-    defined(_M_PPC) /*Visual Studio*/
-  EXPECT_EQ(ozz::GetNativeEndianness(), ozz::kBigEndian);
-#endif
+  EXPECT_ASSERTION(empty[46], "Index out of range.");
 
-// Itanium Big endian processors.
-#if defined(_IA64) ||   /*GNU C*/         \
-    defined(_M_IA64) || /*Visual Studio*/ \
-    defined(_M_IA64)    /*Intel C/C++*/
-  EXPECT_EQ(ozz::GetNativeEndianness(), ozz::kBigEndian);
-#endif
+  ozz::span<int> single(i);
+  EXPECT_TRUE(single.begin() == &i);
+  EXPECT_TRUE(single.end() == &i + 1);
+  EXPECT_EQ(single.size(), 1u);
+  EXPECT_EQ(single.size_bytes(), sizeof(i));
+
+  EXPECT_ASSERTION(single[46], "Index out of range.");
+
+  ozz::span<int> cs1(ai, ai + kSize);
+  EXPECT_EQ(cs1.begin(), ai);
+  EXPECT_TRUE(cs1.end() == ai + kSize);
+  EXPECT_EQ(cs1.size(), kSize);
+  EXPECT_EQ(cs1.size_bytes(), sizeof(ai));
+
+  // Front and back
+  EXPECT_EQ(cs1.front(), 46);
+  EXPECT_EQ(cs1.back(), 93);
+
+  // Re-inint
+  ozz::span<int> reinit;
+  reinit = ai;
+  EXPECT_EQ(reinit.begin(), ai);
+  EXPECT_TRUE(cs1.end() == ai + kSize);
+  EXPECT_EQ(reinit.size(), kSize);
+  EXPECT_EQ(reinit.size_bytes(), sizeof(ai));
+
+  // Clear
+  reinit = {};
+  EXPECT_EQ(reinit.size(), 0u);
+  EXPECT_EQ(reinit.size_bytes(), 0u);
+
+  cs1[3] = 46;
+  EXPECT_EQ(cs1[3], 46);
+  EXPECT_ASSERTION(cs1[46], "Index out of range.");
+
+  ozz::span<int> cs2(ai, kSize);
+  EXPECT_EQ(cs2.begin(), ai);
+  EXPECT_EQ(cs2.size(), kSize);
+  EXPECT_EQ(cs2.size_bytes(), sizeof(ai));
+
+  ozz::span<int> carray(ai);
+  EXPECT_EQ(carray.begin(), ai);
+  EXPECT_EQ(carray.size(), kSize);
+  EXPECT_EQ(carray.size_bytes(), sizeof(ai));
+
+  ozz::span<int> copy(cs2);
+  EXPECT_EQ(cs2.begin(), copy.begin());
+  EXPECT_EQ(cs2.size_bytes(), copy.size_bytes());
+
+  ozz::span<const int> const_copy(cs2);
+  EXPECT_EQ(cs2.begin(), const_copy.begin());
+  EXPECT_EQ(cs2.size_bytes(), const_copy.size_bytes());
+
+  EXPECT_EQ(cs2[3], 46);
+  EXPECT_ASSERTION(cs2[46], "Index out of range.");
+
+  // Invalid range
+  EXPECT_ASSERTION(ozz::span<int>(ai, ai - kSize), "Invalid range.");
 }
 
-TEST(Swap, Endianness) {
-  {  // 1 byte swapping.
-    uint8_t uo = 0x46;
-    EXPECT_EQ(ozz::EndianSwap(uo), 0x46);
+TEST(SpanAsBytes, Platform) {
+  const size_t kSize = 46;
+  int ai[kSize];
+  {
+    ozz::span<int> si(ai);
+    EXPECT_EQ(si.size(), kSize);
+
+    ozz::span<const ozz::byte> ab = as_bytes(si);
+    EXPECT_EQ(ab.size(), kSize * sizeof(int));
+
+    ozz::span<ozz::byte> awb = as_writable_bytes(si);
+    EXPECT_EQ(awb.size(), kSize * sizeof(int));
   }
-  {  // 1 byte array swapping.
-    uint8_t uo[] = {0x46, 0x58};
-    ozz::EndianSwap(uo, OZZ_ARRAY_SIZE(uo));
-    EXPECT_EQ(uo[0], 0x46);
-    EXPECT_EQ(uo[1], 0x58);
+
+  {  // mutable char
+    char ac[kSize];
+    ozz::span<char> sc(ac);
+    EXPECT_EQ(sc.size(), kSize);
+
+    ozz::span<const ozz::byte> ab = as_bytes(sc);
+    EXPECT_EQ(ab.size(), sc.size());
+
+    ozz::span<ozz::byte> awbc = as_writable_bytes(sc);
+    EXPECT_EQ(awbc.size(), sc.size());
   }
-  {  // 2 bytes swapping.
-    uint16_t uo = 0x4699;
-    EXPECT_EQ(ozz::EndianSwap(uo), 0x9946);
+  {  // const
+    ozz::span<const int> si(ai);
+    EXPECT_EQ(si.size(), kSize);
+
+    ozz::span<const ozz::byte> ab = as_bytes(si);
+    EXPECT_EQ(ab.size(), kSize * sizeof(int));
   }
-  {  // 2 bytes array swapping.
-    uint16_t uo[] = {0x4699, 0x5814};
-    ozz::EndianSwap(uo, OZZ_ARRAY_SIZE(uo));
-    EXPECT_EQ(uo[0], 0x9946);
-    EXPECT_EQ(uo[1], 0x1458);
+
+  // const char
+  {
+    const char ac[kSize] = {};
+    ozz::span<const char> sc(ac);
+    EXPECT_EQ(sc.size(), kSize);
+
+    ozz::span<const ozz::byte> ab = as_bytes(sc);
+    EXPECT_EQ(ab.size(), sc.size());
   }
-  {  // 4 bytes swapping.
-    uint32_t uo = 0x46992715;
-    EXPECT_EQ(ozz::EndianSwap(uo), 0x15279946u);
+}
+
+TEST(SpanFill, Platform) {
+  alignas(alignof(int)) ozz::byte abuffer[16];
+  ozz::span<ozz::byte> src(abuffer);
+
+  ozz::span<int> ispan1 = ozz::fill_span<int>(src, 3);
+  EXPECT_EQ(ispan1.size(), 3u);
+  ozz::span<int> ispan2 = ozz::fill_span<int>(src, 1);
+  EXPECT_EQ(ispan2.size(), 1u);
+  EXPECT_TRUE(src.empty());
+  EXPECT_ASSERTION(ozz::fill_span<int>(src, 1), "Invalid range.");
+
+  // Bad alignment
+  src = ozz::make_span(abuffer);
+
+  ozz::span<char> cspan = ozz::fill_span<char>(src, 1);
+  EXPECT_EQ(cspan.size(), 1u);
+  EXPECT_ASSERTION(ozz::fill_span<int>(src, 1), "Invalid alignment.");
+}
+
+TEST(SpanRangeLoop, Platform) {
+  const size_t kSize = 46;
+  size_t ai[kSize];
+
+  // non const
+  ozz::span<size_t> si = ozz::make_span(ai);
+  size_t i = 0;
+  for (size_t& li : si) {
+    li = i++;
   }
-  {  // 2 bytes array swapping.
-    uint32_t uo[] = {0x46992715, 0x58142611};
-    ozz::EndianSwap(uo, OZZ_ARRAY_SIZE(uo));
-    EXPECT_EQ(uo[0], 0x15279946u);
-    EXPECT_EQ(uo[1], 0x11261458u);
+
+  EXPECT_EQ(i, kSize);
+
+  // const
+  ozz::span<const size_t> sci = si;
+  i = 0;
+  for (const size_t& li : sci) {
+    EXPECT_EQ(i, li);
+    i++;
   }
-  {  // 8 bytes swapping.
-    uint64_t uo = 0x4699271511190417ull;
-    EXPECT_EQ(ozz::EndianSwap(uo), 0x1704191115279946ull);
+}
+
+TEST(SpanSubSpan, Platform) {
+  const size_t kSize = 46;
+  size_t ai[kSize];
+  for (size_t i = 0; i < kSize; ++i) {
+    ai[i] = i;
   }
-  {  // 8 bytes array swapping.
-    uint64_t uo[] = {0x4699271511190417ull, 0x5814264669080735ull};
-    ozz::EndianSwap(uo, OZZ_ARRAY_SIZE(uo));
-    EXPECT_EQ(uo[0], 0x1704191115279946ull);
-    EXPECT_EQ(uo[1], 0x3507086946261458ull);
+
+  {  // empty
+    ozz::span<size_t> eai;
+    ozz::span<size_t> seai = eai.subspan(0, 0);
+    EXPECT_EQ(seai.size(), 0u);
+  }
+
+  {  // subspan
+    ozz::span<size_t> ncai(ai);
+
+    EXPECT_ASSERTION(ncai.subspan(kSize, 1), " count out of range");
+    EXPECT_ASSERTION(ncai.subspan(1, kSize), " count out of range");
+    EXPECT_ASSERTION(ncai.subspan(kSize + 1, 0), "Offset out of range");
+    EXPECT_ASSERTION(ncai.subspan(0, kSize + 1), "Count out of range");
+
+    EXPECT_EQ(ncai.subspan(0, 0).size(), 0u);
+    EXPECT_EQ(ncai.subspan(0, kSize).size(), kSize);
+    EXPECT_EQ(ncai.subspan(0, kSize - 10)[0], 0u);
+    EXPECT_EQ(ncai.subspan(10, kSize - 10).size(), kSize - 10);
+    EXPECT_EQ(ncai.subspan(10, kSize - 10)[0], 10u);
+    EXPECT_EQ(ncai.subspan(0, kSize - 10).size(), kSize - 10);
+  }
+
+  {  // first - last
+    ozz::span<size_t> ncai(ai);
+
+    EXPECT_ASSERTION(ncai.first(kSize + 1), "Count out of range");
+    EXPECT_EQ(ncai.first(0).size(), 0u);
+    EXPECT_EQ(ncai.first(10).size(), 10u);
+    EXPECT_EQ(ncai.first(10)[0], 0u);
+
+    EXPECT_ASSERTION(ncai.last(kSize + 1), "Count out of range");
+    EXPECT_EQ(ncai.last(0).size(), 0u);
+    EXPECT_EQ(ncai.last(10).size(), 10u);
+    EXPECT_EQ(ncai.last(10)[0], kSize - 10);
   }
 }

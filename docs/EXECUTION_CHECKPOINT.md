@@ -1,46 +1,40 @@
-# Execution checkpoint
+# Integration matrix (Phase 0)
 
-Updated 2026-12-24.
+Rows are subsystems. Columns show whether each subsystem is connected to another, verified by an import from runtime code, not a test. "Test-only" means the connection exists only in `test/`.
 
-## Completed
-- Milestone 0 (audit): baseline re-run (build 0, unit 181/181, render 9/9). Audit docs updated in place: `docs/MASTER_ENGINE_AUDIT.md`, `docs/MASTER_INTEGRATION_MATRIX.md`. Created `docs/WINDOWS_DESKTOP_ROADMAP.md`, `docs/KNOWN_LIMITATIONS.md`.
-- Framework decision: Tauri, chosen on evidence. Linux prerequisites installed in this environment only (webkit2gtk-4.1 2.52.6, gtk+-3.0 3.24.41, libsoup-3.0 3.4.4, xvfb).
-- Tauri shell: `desktop/src-tauri` builds with `cargo build` (dev, exit 0). Launched under Xvfb: process alive after 12 s, window titled "WINTER ENGINE" found, screenshot shows the frontend rendered.
-- Project format (Rust, `desktop/src-tauri/src/project.rs`): versioned manifest and scene files, validation (duplicate ids, missing parents, cycles, non-finite transforms, invalid names), safe relative paths, symlink rejection, atomic saves, invalid files not overwritten. `cargo test`: 10 passed, 0 failed.
-- Tauri commands wired (`src/main.rs`): project_create, project_open, scene_load, scene_save, scene_missing_assets. Not yet called from any UI.
+Legend: Y = runtime connection exists; T = test-only connection; N = none found.
 
-## Current milestone
-Milestone 1 (desktop shell). Partially done: window and backend commands exist; no UI yet.
+| From \ To | Physics | Character controller | Renderer | Animation (Ozz) | Terrain | Navigation | Audio | Effects | Editor | CLI |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Third-person example | Y | Y (public API, via engine) | Y | N | Y | N | N | N | N | N |
+| Engine (`createEngine`) | Y (owns physics) | Y (owns controllers) | Y (scheduled) | N | N | N | N | N | N | N |
+| Character example | N | N | Y | Y (`game/ozz/index`) | N | N | N | N | N | N |
+| Model viewer, large-mesh, draco-viewer | N | N | Y | N | N | N | N | N | N | N |
+| Render demo | N | N | Y | N | N | N | N | N | N | N |
+| Physics (`world3d`) | — | Y | N | N | Y (heightfield) | N | N | N | N | N |
+| Character controller | — | — | N | N (Phase 5 not started) | N | N | N | N | N | N |
+| Animation runtime (`game/runtime/animation`) | N | N | N | T | N | N | N | N | N | N |
+| Skinning (`game/runtime/skinning`) | N | N | T | T | N | N | N | N | N | N |
+| Navigation (`game/recast-navigation`) | N | N | N | N | N | T | N | N | N | Y (plugin list reference only) |
+| Audio (`game/runtime/audio`) | N | N | N | N | N | N | — | N | N | N |
+| Effects / particles | N | N | N | N | N | N | N | — | N | N |
+| Editor (`game/runtime/editor`) | N | N | N | N | N | N | N | N | — | N |
+| ECS / scene / loop (`core/*`) | N | N | N | N | N | N | N | N | N | N |
+| CLI | N | N | N | N | N | N | N | N | N | — |
 
-## Changed files
-- `docs/MASTER_ENGINE_AUDIT.md` (appended Milestone 0 section)
-- `docs/MASTER_INTEGRATION_MATRIX.md` (appended note)
-- `docs/WINDOWS_DESKTOP_ROADMAP.md`, `docs/KNOWN_LIMITATIONS.md`, `docs/EXECUTION_CHECKPOINT.md` (new)
-- `desktop/` (new): `src-tauri/Cargo.toml`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/main.rs`, `src/project.rs`, `icons/icon.png` (generated), `ui/index.html` (placeholder)
+## Findings
 
-No TypeScript source under `src/` was changed. The Node suite was not re-run after this work; it does not cover `desktop/`.
+1. The third-person example connects physics, the character controller, terrain and the renderer through `createEngine`, using the public controller API. Before Phase 1 it used the legacy wrappers and its own loop.
+2. Animation is not connected to the character controller in any runtime. Phase 5 of Milestone 3 is the first planned connection.
+3. The character example uses Ozz but not physics. The third-person example uses physics but not Ozz. No example combines them.
+4. Audio, particles, effects, navigation and the editor have no runtime callers. They are unit-tested only.
+5. The core ECS, scene and loop exist and are tested, but no example uses them as the application lifecycle. Examples manage their own `requestAnimationFrame` loop.
+6. The CLI is connected to plugins and providers only through configuration. It does not launch or run a game.
 
-## Exact commands and results
-- `npm run build` → exit 0
-- `npm test` → exit 0, 181/181
-- `npm run test:render` → exit 0, 9/9
-- `cargo build --manifest-path desktop/src-tauri/Cargo.toml` → exit 0
-- `cargo test --manifest-path desktop/src-tauri/Cargo.toml` → exit 0, 10/10
-- Launch: `Xvfb :99`, then the debug binary under DISPLAY=:99 → alive after 12 s, window found by title, screenshot at /tmp/shell.png
+## What this means for the master prompt
 
-## Known gaps
-- Frontend is a placeholder; the existing engine is not loaded in the shell.
-- `tauri.conf.json` bundle targets `nsis` with no icon list yet; no Windows build has been attempted.
-- Windows runtime verification: BLOCKED (no Windows machine).
-- Project paths come from a text field planned for the UI; no native folder dialog yet.
-- Renderer, asset import, animation, Play mode, input, scripting, audio, navigation, particles, terrain, AI, debugger, export and sample game: not started.
+The prompt asks for one integrated engine. The matrix shows several complete subsystems that do not yet meet in a runtime. The highest-value integration is the one that already exists in two examples: physics + character controller + animation + renderer, in one playable scene. That is the target of Phase 1 and Phase 5 of Milestone 3, and it is the first step of the master roadmap.
 
-## Remaining work, in order
-1. Replace `desktop/ui/index.html` with the editor layout (menu, project manager, hierarchy, inspector, console, status bar) and call the five Tauri commands from it.
-2. Build the existing TypeScript engine into `desktop/ui/engine/` via a script, and render a viewport with `createEngine` in the editor.
-3. GLB import: validate, reference by project-relative path, load into the viewport. Verify with a real asset from `assets/`.
-4. Play/Stop using the engine lifecycle; character controller in Play mode.
-5. Windows PowerShell build, package and smoke-test scripts. Mark Windows runtime as BLOCKED.
+## Milestone 0 update (2026-12-24)
 
-## Exact next task
-Create `desktop/ui/index.html` plus a `desktop/ui/app.js` that calls `window.__TAURI__.core.invoke('project_create'|'project_open'|'scene_load'|'scene_save')` (set `"withGlobalTauri": true` in `tauri.conf.json`), and check it with a Xvfb screenshot and an `xdotool` click on "New project".
+No new runtime connections were added in this milestone. The matrix above remains the source of truth for runtime callers. Desktop shell and editor rows are still MISSING; see `docs/WINDOWS_DESKTOP_ROADMAP.md`.
