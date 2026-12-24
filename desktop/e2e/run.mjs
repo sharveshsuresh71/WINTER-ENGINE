@@ -16,6 +16,7 @@ const fail = (msg) => { throw new Error(msg); };
 const check = (cond, msg) => { if (!cond) fail(`FAILED: ${msg}`); console.log(`ok  ${msg}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+<<<<<<< HEAD
 // A real 1-second 440 Hz mono WAV (8 kHz, 16-bit), written so the import path sees a valid file.
 function makeWav() {
   const rate = 8000, n = rate, data = Buffer.alloc(n * 2);
@@ -28,6 +29,8 @@ function makeWav() {
   return Buffer.concat([h, data]);
 }
 
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 async function call(method, path, body) {
   const res = await fetch(BASE + path, { method, headers: { "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const json = await res.json().catch(() => ({}));
@@ -61,11 +64,14 @@ class Page {
       { type: "keyDown", value: key }, { type: "pause", duration: ms }, { type: "keyUp", value: key }] }] });
   }
   async tapKey(key) { await this.keyHold(key, 10); }
+<<<<<<< HEAD
   async chord(modifier, key) {
     await call("POST", `${this.s}/actions`, { actions: [{ type: "key", id: "kb", actions: [
       { type: "keyDown", value: modifier }, { type: "keyDown", value: key },
       { type: "keyUp", value: key }, { type: "keyUp", value: modifier }] }] });
   }
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
   async js(script, args = []) { return call("POST", `${this.s}/execute/sync`, { script, args }); }
   async waitFor(script, args = [], ms = 60000) {
     const start = Date.now();
@@ -158,6 +164,7 @@ async function main() {
     await p.type("#px", "-3"); await p.type("#py", "2");
     await p.click("#cOn");
     await p.waitFor("return document.getElementById('cR').value === '0.4'");
+<<<<<<< HEAD
 
     // Audio: import a real WAV through the import field; it becomes an entity with an audio component.
     const wavPath = join(work, "tone.wav");
@@ -167,13 +174,18 @@ async function main() {
     await p.waitFor("return document.querySelectorAll('#tree li').length === 5");
     check(existsSync(join(projectDir, "assets", "tone.wav")), "WAV copied into project assets");
     check((await p.js("return document.getElementById('aAsset').value")) === "assets/tone.wav", "imported sound is set on its entity");
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     await p.click("#btnSave");
     await p.waitFor("return document.getElementById('sDirty').textContent === 'Saved'");
 
     await p.click("#btnPlay");
     await p.waitFor("return document.body.dataset.mode === 'play'", [], 60000);
+<<<<<<< HEAD
     const audioNow = await p.js("return window.winterEditor.audio()");
     check(audioNow.voices.length === 1 && audioNow.voices[0].asset === "assets/tone.wav", `Play starts the sound (voices: ${audioNow.voices.length}, context: ${audioNow.contextState})`);
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     await sleep(3500);
     let st = await p.js("return window.winterEditor.playState()");
     const crateY = st.bodies.Crate[1];
@@ -199,14 +211,19 @@ async function main() {
     await p.tapKey("\uE00C"); // Escape
     await p.waitFor("return document.body.dataset.mode === 'edit'");
     const restored = await p.js("return document.querySelectorAll('#tree li').length");
+<<<<<<< HEAD
     check(restored === 5, "Stop restores all five entities");
     check((await p.js("return window.winterEditor.audio().voices.length")) === 0, "Stop releases the sound");
+=======
+    check(restored === 4, "Stop restores all four entities");
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     await pick("Crate");
     check((await p.js("return document.getElementById('py').value")) === "4", "Stop restores the crate to its saved y=4");
     const onDisk = JSON.parse(await readFile(join(projectDir, "scenes", "main.scene.json"), "utf8"));
     check(onDisk.entities.some((e) => e.name === "Hero" && e.character), "scene on disk keeps the character component");
     await p.shot("after-stop.png");
 
+<<<<<<< HEAD
     // Repeated Play/Stop cycles: each Play must start with exactly the scene's physics bodies (floor,
     // crate and hero's controller = 3), each Stop must release all of them, and the scene must come back.
     const heapSamples = [];
@@ -244,6 +261,8 @@ async function main() {
     await p.chord("\uE009", "z");
     await sleep(300);
 
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     const errors = await p.js("return document.getElementById('console').textContent");
     check(!/Unexpected error|Could not load/.test(errors), "console has no errors");
     await p.close(sid);

@@ -1,8 +1,16 @@
+<<<<<<< HEAD
 //! Asset import and read for WINTER ENGINE projects: GLB models and audio (WAV, OGG, MP3).
 //!
 //! Imported files are copied into `<root>/assets/`. The source file is never modified, is read
 //! once, and must be a real file (not a symlink) whose header matches its extension. An existing
 //! asset is never overwritten.
+=======
+//! GLB asset import and read for WINTER ENGINE projects.
+//!
+//! Imported files are copied into `<root>/assets/`. The source file is never modified, is read
+//! once, and must be a real file (not a symlink) with a valid GLB 2.0 header whose declared length
+//! matches the file size. An existing asset is never overwritten.
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 
 use crate::project::{resolve_in_project, ProjectError, PROJECT_FILE};
 use std::fs;
@@ -38,6 +46,7 @@ pub fn check_glb_header(bytes: &[u8]) -> Result<(), ProjectError> {
     Ok(())
 }
 
+<<<<<<< HEAD
 /// Supported asset extensions (lowercase).
 pub const MODEL_EXT: &str = "glb";
 pub const AUDIO_EXTS: [&str; 3] = ["wav", "ogg", "mp3"];
@@ -62,17 +71,28 @@ pub fn check_audio_header(ext: &str, bytes: &[u8]) -> Result<(), ProjectError> {
 
 /// Returns a safe file name for the asset: a base name with a supported extension, with only
 /// ASCII letters, digits, '-', '_' and '.' kept from the stem. The extension is lowercased.
+=======
+/// Returns a safe file name for the asset: a base name ending in .glb, with only
+/// ASCII letters, digits, '-', '_' and '.' kept from the stem.
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 pub fn sanitize_file_name(source: &Path) -> Result<String, ProjectError> {
     let base = source
         .file_name()
         .and_then(|s| s.to_str())
         .ok_or_else(|| ProjectError::UnsafePath("source has no file name".into()))?;
+<<<<<<< HEAD
     let dot = base.rfind('.').ok_or_else(|| ProjectError::Invalid("file has no extension".into()))?;
     let ext = base[dot + 1..].to_ascii_lowercase();
     if ext != MODEL_EXT && !AUDIO_EXTS.contains(&ext.as_str()) {
         return Err(ProjectError::Invalid("only .glb, .wav, .ogg and .mp3 files can be imported".into()));
     }
     let stem = &base[..dot];
+=======
+    if base.len() < 4 || !base[base.len() - 4..].eq_ignore_ascii_case(".glb") {
+        return Err(ProjectError::Invalid("only .glb files can be imported".into()));
+    }
+    let stem = &base[..base.len() - 4];
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     let clean: String = stem
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
@@ -80,7 +100,11 @@ pub fn sanitize_file_name(source: &Path) -> Result<String, ProjectError> {
     if clean.is_empty() || clean.starts_with('.') {
         return Err(ProjectError::Invalid("asset name is empty after cleanup".into()));
     }
+<<<<<<< HEAD
     Ok(format!("{clean}.{ext}"))
+=======
+    Ok(format!("{clean}.glb"))
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 }
 
 fn require_project(root: &Path) -> Result<(), ProjectError> {
@@ -102,8 +126,13 @@ fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
     fs::rename(&tmp, path).map_err(io)
 }
 
+<<<<<<< HEAD
 /// Copies a validated asset into the project's assets folder and returns its project-relative path.
 pub fn import_asset(root: &Path, source: &Path) -> Result<String, ProjectError> {
+=======
+/// Copies a validated GLB into the project's assets folder and returns its project-relative path.
+pub fn import_glb(root: &Path, source: &Path) -> Result<String, ProjectError> {
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     require_project(root)?;
     let file_name = sanitize_file_name(source)?;
     let meta = fs::symlink_metadata(source).map_err(io)?;
@@ -122,12 +151,16 @@ pub fn import_asset(root: &Path, source: &Path) -> Result<String, ProjectError> 
         .take(MAX_GLB_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(io)?;
+<<<<<<< HEAD
     let ext = file_name.rsplit('.').next().unwrap_or_default().to_string();
     if ext == MODEL_EXT {
         check_glb_header(&bytes)?;
     } else {
         check_audio_header(&ext, &bytes)?;
     }
+=======
+    check_glb_header(&bytes)?;
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 
     let assets = resolve_in_project(root, ASSETS_DIR)?;
     if !assets.is_dir() {
@@ -142,7 +175,11 @@ pub fn import_asset(root: &Path, source: &Path) -> Result<String, ProjectError> 
     Ok(rel)
 }
 
+<<<<<<< HEAD
 /// Lists the model and audio assets in the project, sorted. Symlinks are skipped.
+=======
+/// Lists the .glb assets in the project, sorted. Symlinks are skipped.
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 pub fn list_assets(root: &Path) -> Result<Vec<String>, ProjectError> {
     require_project(root)?;
     let dir = resolve_in_project(root, ASSETS_DIR)?;
@@ -154,8 +191,12 @@ pub fn list_assets(root: &Path) -> Result<Vec<String>, ProjectError> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
+<<<<<<< HEAD
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".glb") || is_audio_path(&lower) {
+=======
+        if name.to_ascii_lowercase().ends_with(".glb") {
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
             out.push(format!("{ASSETS_DIR}/{name}"));
         }
     }
@@ -210,13 +251,18 @@ mod tests {
         create_project(&root, "Demo").unwrap();
         let bytes = fixture();
         let src = write_src(&base, "two tris!.glb", &bytes);
+<<<<<<< HEAD
         let rel = import_asset(&root, &src).unwrap();
+=======
+        let rel = import_glb(&root, &src).unwrap();
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
         assert_eq!(rel, "assets/two_tris_.glb");
         assert_eq!(read_asset(&root, &rel).unwrap(), bytes);
         assert_eq!(list_assets(&root).unwrap(), vec![rel]);
     }
 
     #[test]
+<<<<<<< HEAD
     fn imports_audio_and_rejects_fake_audio() {
         let base = temp("audio");
         let root = base.join("proj");
@@ -236,12 +282,18 @@ mod tests {
     }
 
     #[test]
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     fn rejects_non_glb_extension() {
         let base = temp("ext");
         let root = base.join("proj");
         create_project(&root, "Demo").unwrap();
         let src = write_src(&base, "model.obj", &fixture());
+<<<<<<< HEAD
         assert!(matches!(import_asset(&root, &src), Err(ProjectError::Invalid(_))));
+=======
+        assert!(matches!(import_glb(&root, &src), Err(ProjectError::Invalid(_))));
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 
     #[test]
@@ -252,11 +304,19 @@ mod tests {
         let mut bad_magic = fixture();
         bad_magic[0] = b'X';
         let src = write_src(&base, "bad.glb", &bad_magic);
+<<<<<<< HEAD
         assert!(matches!(import_asset(&root, &src), Err(ProjectError::Invalid(m)) if m.contains("magic")));
         let mut truncated = fixture();
         truncated.truncate(truncated.len() - 4);
         let src2 = write_src(&base, "short.glb", &truncated);
         assert!(matches!(import_asset(&root, &src2), Err(ProjectError::Invalid(m)) if m.contains("declares")));
+=======
+        assert!(matches!(import_glb(&root, &src), Err(ProjectError::Invalid(m)) if m.contains("magic")));
+        let mut truncated = fixture();
+        truncated.truncate(truncated.len() - 4);
+        let src2 = write_src(&base, "short.glb", &truncated);
+        assert!(matches!(import_glb(&root, &src2), Err(ProjectError::Invalid(m)) if m.contains("declares")));
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 
     #[test]
@@ -265,8 +325,13 @@ mod tests {
         let root = base.join("proj");
         create_project(&root, "Demo").unwrap();
         let src = write_src(&base, "a.glb", &fixture());
+<<<<<<< HEAD
         import_asset(&root, &src).unwrap();
         assert!(matches!(import_asset(&root, &src), Err(ProjectError::Invalid(m)) if m.contains("already exists")));
+=======
+        import_glb(&root, &src).unwrap();
+        assert!(matches!(import_glb(&root, &src), Err(ProjectError::Invalid(m)) if m.contains("already exists")));
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 
     #[test]
@@ -277,7 +342,11 @@ mod tests {
         assert!(matches!(read_asset(&root, "scenes/main.scene.json"), Err(ProjectError::UnsafePath(_))));
         assert!(matches!(read_asset(&root, "assets/../winter.project.json"), Err(ProjectError::UnsafePath(_))));
         let src = write_src(&base, "x.glb", &fixture());
+<<<<<<< HEAD
         assert!(matches!(import_asset(&base, &src), Err(ProjectError::Invalid(_))));
+=======
+        assert!(matches!(import_glb(&base, &src), Err(ProjectError::Invalid(_))));
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 
     #[cfg(unix)]
@@ -289,6 +358,10 @@ mod tests {
         let real = write_src(&base, "real.glb", &fixture());
         let link = base.join("link.glb");
         std::os::unix::fs::symlink(&real, &link).unwrap();
+<<<<<<< HEAD
         assert!(matches!(import_asset(&root, &link), Err(ProjectError::UnsafePath(_))));
+=======
+        assert!(matches!(import_glb(&root, &link), Err(ProjectError::UnsafePath(_))));
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 }

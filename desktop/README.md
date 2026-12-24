@@ -4,6 +4,7 @@ Tauri 2 shell with a plain-JavaScript editor (`ui/`) and a Rust project backend 
 
 ## Status
 
+<<<<<<< HEAD
 Labels: IMPLEMENTED (code exists), TESTED (automated test passes), RUNTIME_VERIFIED (the real desktop
 binary ran it on Linux under Xvfb, driven by WebDriver), BLOCKED (cannot be verified here).
 
@@ -19,6 +20,16 @@ binary ran it on Linux under Xvfb, driven by WebDriver), BLOCKED (cannot be veri
 | Windows app launch | BLOCKED | Not verified on Windows. |
 | Particles, navigation, terrain, AI in editor | not started | Cores exist in `src/game/`. |
 | Debugger, sample game, export | not started | |
+=======
+| Area | Status |
+| --- | --- |
+| Project create, open, save (Rust) | Tested: `cargo test` |
+| GLB import, list, read (Rust) | Tested: `cargo test` |
+| Editor: hierarchy, inspector, viewport | Tested end to end on Linux (WebKitGTK, Xvfb) |
+| Play and Stop with Jolt physics | Tested end to end on Linux |
+| Character controller (WASD, Space) | Tested end to end on Linux |
+| Windows build and NSIS installer | **UNVERIFIED.** No Windows machine was available. The icon and bundle config are set, but no installer has been built or run. |
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 
 ## Build and test
 
@@ -30,8 +41,12 @@ binary ran it on Linux under Xvfb, driven by WebDriver), BLOCKED (cannot be veri
 
 ## Scene format
 
+<<<<<<< HEAD
 Entities may carry a `body` (static, dynamic or kinematic; box, sphere or capsule) or a `character`, not both. Any entity may also carry an `audio` component (an `assets/` WAV, OGG or MP3 with volume 0 to 1 and a loop flag). Physics entities must sit at the root of the hierarchy. Shape sizes are in metres and are multiplied by the entity's scale. Existing scenes without these keys load unchanged.
 
 ## Windows CI
 
 `.github/workflows/desktop-windows.yml` runs on `windows-latest`: it builds the engine into the UI, runs the Rust backend tests, builds the NSIS installer with `@tauri-apps/cli@2`, and uploads it as the `winter-engine-installer` artifact. This job has not yet run; the first run will show whether the installer build works. The end-to-end suite is Linux-only for now (it uses WebKitWebDriver).
+=======
+Entities may carry a `body` (static, dynamic or kinematic; box, sphere or capsule) or a `character`, not both. Physics entities must sit at the root of the hierarchy. Shape sizes are in metres and are multiplied by the entity's scale. Existing scenes without these keys load unchanged.
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6

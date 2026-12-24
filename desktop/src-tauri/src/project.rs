@@ -88,6 +88,7 @@ pub struct Entity {
     pub body: Option<BodyDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character: Option<CharacterDef>,
+<<<<<<< HEAD
     /// Audio source played on Play start. The asset is a project-relative audio path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioDef>,
@@ -101,6 +102,8 @@ pub struct AudioDef {
     pub volume: f64,
     #[serde(default)]
     pub looped: bool,
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
 }
 
 /// Checks the physics components of one entity. Called from validate_scene.
@@ -109,6 +112,7 @@ pub fn validate_physics(e: &Entity) -> Result<(), ProjectError> {
     if e.body.is_some() && e.character.is_some() {
         return bad("an entity cannot have both a body and a character".into());
     }
+<<<<<<< HEAD
     if let Some(a) = &e.audio {
         if !crate::assets::is_audio_path(&a.asset) || !a.asset.starts_with("assets/") {
             return bad(format!("audio asset {} must be an assets/ .wav, .ogg or .mp3 file", a.asset));
@@ -117,6 +121,8 @@ pub fn validate_physics(e: &Entity) -> Result<(), ProjectError> {
             return bad("audio volume must be between 0 and 1".into());
         }
     }
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     if (e.body.is_some() || e.character.is_some()) && e.parent.is_some() {
         return bad("physics entities must be at the root of the hierarchy".into());
     }
@@ -396,7 +402,11 @@ mod tests {
     }
 
     fn ent(id: u64, parent: Option<u64>) -> Entity {
+<<<<<<< HEAD
         Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None, audio: None }
+=======
+        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None }
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     }
 
     fn scene(entities: Vec<Entity>) -> Scene {
@@ -425,6 +435,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn audio_component_round_trips_and_validates() {
         let mut e = ent(1, None);
         e.audio = Some(AudioDef { asset: "assets/bell.ogg".into(), volume: 0.5, looped: true });
@@ -442,6 +453,8 @@ mod tests {
     }
 
     #[test]
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
     fn physics_components_round_trip() {
         let mut crate_e = ent(1, None);
         crate_e.body = Some(body("dynamic", "box"));

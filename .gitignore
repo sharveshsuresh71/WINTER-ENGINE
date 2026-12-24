@@ -2,6 +2,9 @@ node_modules/
 dist/
 test-output/
 desktop/ui/engine/
+<<<<<<< HEAD
 
 # Rust build output
 desktop/src-tauri/target/
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6
