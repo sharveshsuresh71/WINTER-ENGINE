@@ -34,4 +34,6 @@ mkdirSync(gameRuntime, { recursive: true });
 cpSync(join(root, "dist", "game", "runtime", "editor.js"), join(gameRuntime, "editor.js"));
 // Audio playback: the engine's AudioEngine (Web Audio). It has no imports.
 cpSync(join(root, "dist", "game", "runtime", "audio.js"), join(gameRuntime, "audio.js"));
+// Play mode: the engine's PlaySession. Its only import is type-level, so the file copies as-is.
+cpSync(join(root, "dist", "game", "runtime", "play-session.js"), join(gameRuntime, "play-session.js"));
 console.log("editor history copied");

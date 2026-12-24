@@ -1,0 +1,1308 @@
+diff --git a/desktop/ui/app.js b/desktop/ui/app.js
+index 4750f97..4cd94d1 100644
+--- a/desktop/ui/app.js
++++ b/desktop/ui/app.js
+@@ -7,11 +7,12 @@ import { parseGltf } from "./engine/render/gltf.js";
+ import { uploadModel } from "./engine/render/model.js";
+ import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
+ import { createWorld3D } from "./engine/physics/world3d.js";
++import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
+ import { CommandHistory } from "./engine/game/runtime/editor.js";
+ import { AudioEngine } from "./engine/game/runtime/audio.js";
+ 
+ const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+-const $$ = (id) => document.getElementById(id);
++const $ = (id) => document.getElementById(id);
+ const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
+ 
+ // ---- Tauri file dialog helpers -------------------------------------------------------------------
+@@ -43,12 +44,14 @@ const state = {
+ 
+ // Play-mode state. The scene snapshot is the copy restored on Stop.
+ const play = {
+-  active: false, world: null, bodies: new Map(), scales: new Map(), overrides: new Map(),
+-  controller: null, charId: null, moveSpeed: 4, jumpSpeed: 6, snapshot: null,
+-  keys: new Set(), last: 0, grounded: false,
++  session: null,    // engine PlaySession while playing; owns the Jolt world and simulated poses
++  snapshot: null,   // scene copy restored on Stop
++  keys: new Set(),
++  last: 0,          // timestamp of the previous frame
+   audio: null,      // AudioEngine while playing
+   voices: [],       // one entry per sound started by Play
+ };
++const isPlaying = () => play.session !== null;
+ 
+ // Undo and redo. Each committed edit stores a snapshot of the scene before and after it.
+ const history = new CommandHistory(200);
+@@ -75,7 +78,7 @@ function refreshStatus() {
+   $("sScene").textContent = state.scene ? `Scene: ${state.scene.name}` : "";
+   $("sCount").textContent = state.scene ? `Entities: ${state.scene.entities.length}` : "";
+   $("sDrawn").textContent = state.scene ? `Drawn: ${state.stats.drawn}  Culled: ${state.stats.culled}` : "";
+-  $("sDirty").textContent = play.active ? "PLAYING" : state.dirty ? "Unsaved changes" : (state.scene ? "Saved" : "");
++  $("sDirty").textContent = isPlaying() ? "PLAYING" : state.dirty ? "Unsaved changes" : (state.scene ? "Saved" : "");
+ }
+ 
+ function markDirty(label = "Edit") {
+@@ -101,7 +104,7 @@ function resetHistory() {
+ 
+ // Undo or redo one edit. Keeps the selection only if the entity still exists.
+ function stepHistory(direction) {
+-  if (play.active) return;
++  if (isPlaying()) return;
+   const moved = direction === "undo" ? history.undo() : history.redo();
+   if (!moved) { log(direction === "undo" ? "Nothing to undo" : "Nothing to redo"); return; }
+   lastCommitted = structuredClone(state.scene);
+@@ -149,13 +152,13 @@ function matrixFrom(pos, rot, scale) {
+ }
+ 
+ // World matrices from the hierarchy. During Play, entities with physics use the simulated pose
+-// instead of their stored transform (play.overrides), so children follow their parents.
++// instead of their stored transform (the play session's overrides), so children follow their parents.
+ function computeWorlds() {
+   const byId = new Map(state.scene.entities.map((e) => [e.id, e]));
+   const out = new Map();
+   const world = (e) => {
+     if (out.has(e.id)) return out.get(e.id);
+-    const ov = play.active ? play.overrides.get(e.id) : null;
++    const ov = isPlaying() ? play.session.overrides.get(e.id) : null;
+     let m = ov ? matrixFrom(ov.position, ov.rotation, ov.scale)
+                : matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
+     const parent = e.parent == null ? null : byId.get(e.parent);
+@@ -242,60 +245,44 @@ function frameScene() {
+ }
+ 
+ // ---- Play mode ---------------------------------------------------------------------------------
+-function physicsEntities() {
+-  return state.scene.entities.filter((e) => e.body || e.character);
++// The simulation lives in the engine (PlaySession, src/game/runtime/play-session.ts). This section
++// resolves scene entities to world-space poses, turns keys into input, and plays scene sounds.
++function resolvePlayEntities() {
++  const rest = computeWorlds();
++  return state.scene.entities.filter((e) => e.body || e.character).map((e) => {
++    const m = rest.get(e.id);
++    return {
++      id: e.id,
++      name: e.name,
++      hasParent: e.parent != null,
++      body: e.body,
++      character: e.character,
++      position: [...mat4.getTranslation(vec3.create(), m)],
++      rotation: [...mat4.getRotation(quat.create(), m)],
++      scale: [...mat4.getScaling(vec3.create(), m)],
++    };
++  });
+ }
+ 
+-function maxAbs(v) { return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])); }
+-
+ async function startPlay() {
+   requireProject();
+-  if (play.active) return;
+-  const phys = physicsEntities();
+-  for (const e of phys) {
+-    if (e.parent != null) throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
+-  }
+-  const characters = phys.filter((e) => e.character);
+-  if (characters.length > 1) throw new Error("a scene can have only one player character");
+-  if (phys.length === 0) log("No body or character in this scene: Play runs with nothing to simulate", "warn");
++  if (isPlaying()) return;
++  const entities = resolvePlayEntities();
++  if (entities.length === 0) log("No body or character in this scene: Play runs with nothing to simulate", "warn");
+ 
+   const snapshot = structuredClone(state.scene);
+-  const world = await createWorld3D({ gravity: [0, -9.81, 0] });
+-  const rest = computeWorlds();
+-  const bodies = new Map(), scales = new Map();
+-  let controller = null, charId = null, moveSpeed = 4, jumpSpeed = 6;
++  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0] });
++  let audioEngine = null;
+   try {
+-    for (const e of phys) {
+-      const m = rest.get(e.id);
+-      const position = [...mat4.getTranslation(vec3.create(), m)];
+-      const rotation = [...mat4.getRotation(quat.create(), m)];
+-      const s = [...mat4.getScaling(vec3.create(), m)];
+-      scales.set(e.id, s);
+-      if (e.body) {
+-        const b = e.body;
+-        const desc = { motion: b.motion, position, rotation };
+-        if (b.shape === "box") desc.shape = "box", desc.halfExtents = [b.halfExtents[0] * s[0], b.halfExtents[1] * s[1], b.halfExtents[2] * s[2]];
+-        else if (b.shape === "sphere") desc.shape = "sphere", desc.radius = b.radius * maxAbs(s);
+-        else desc.shape = "capsule", desc.radius = b.radius * Math.max(s[0], s[2]), desc.halfHeight = b.halfHeight * s[1];
+-        if (b.mass != null) desc.mass = b.mass;
+-        bodies.set(e.id, world.addBody(desc));
+-      } else {
+-        const c = e.character;
+-        controller = world.createCharacterController({
+-          position, radius: c.radius * Math.max(s[0], s[2]), halfHeight: c.halfHeight * s[1], jumpSpeed: c.jumpSpeed,
+-        });
+-        charId = e.id; moveSpeed = c.moveSpeed; jumpSpeed = c.jumpSpeed;
+-      }
+-    }
++    audioEngine = await startAudio();
+   } catch (err) {
+-    world.destroy();
++    session.stop();
+     throw err;
+   }
+-  const audioEngine = await startAudio();
+-  Object.assign(play, { active: true, world, bodies, scales, overrides: new Map(), controller, charId, moveSpeed, jumpSpeed, snapshot, keys: new Set(), last: performance.now(), grounded: false, audio: audioEngine });
++  Object.assign(play, { session, snapshot, keys: new Set(), last: performance.now(), audio: audioEngine });
+   document.body.dataset.mode = "play";
+   document.activeElement?.blur(); // keep Space from activating the focused toolbar button
+-  log(`Play started: ${phys.length} physics entit${phys.length === 1 ? "y" : "ies"}. Esc stops.`);
++  log(`Play started: ${entities.length} physics entit${entities.length === 1 ? "y" : "ies"}. Esc stops.`);
+   refreshAll();
+   requestAnimationFrame(playTick);
+ }
+@@ -338,12 +325,11 @@ function stopAudio() {
+ }
+ 
+ function stopPlay() {
+-  if (!play.active) return;
+-  play.active = false;
++  if (!isPlaying()) return;
+   stopAudio();
+-  play.world.destroy();
++  play.session.stop();
+   state.scene = play.snapshot;
+-  play.snapshot = null; play.world = null; play.controller = null; play.bodies = new Map(); play.overrides = new Map(); play.keys = new Set();
++  play.session = null; play.snapshot = null; play.keys = new Set();
+   state.worldDirty = true;
+   if (!state.scene.entities.some((e) => e.id === state.selected)) state.selected = null;
+   document.body.dataset.mode = "edit";
+@@ -352,30 +338,15 @@ function stopPlay() {
+ }
+ 
+ function playTick(now) {
+-  if (!play.active) return;
+-  const dt = Math.min(0.05, Math.max(0, (now - play.last) / 1000));
++  if (!isPlaying()) return;
++  const dt = (now - play.last) / 1000;
+   play.last = now;
+-  const ctrl = play.controller;
+-  if (ctrl) {
+-    // Movement is relative to the camera: forward is away from the camera, right is to its right.
+-    const fwd = [-Math.sin(yaw), -Math.cos(yaw)], right = [Math.cos(yaw), -Math.sin(yaw)];
+-    const f = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
+-    const r = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
+-    ctrl.move([fwd[0] * f + right[0] * r, fwd[1] * f + right[1] * r], play.moveSpeed);
+-  }
+-  play.world.step(dt);
+-  for (const [id, h] of play.bodies) {
+-    const e = state.scene.entities.find((x) => x.id === id);
+-    if (!e || e.body.motion === "static") continue;
+-    const pose = play.world.getPose(h);
+-    play.overrides.set(id, { position: pose.position, rotation: pose.rotation, scale: play.scales.get(id) });
+-  }
+-  if (ctrl) {
+-    const pos = ctrl.getPosition();
+-    play.grounded = ctrl.isGrounded();
+-    play.overrides.set(play.charId, { position: pos, rotation: [0, 0, 0, 1], scale: play.scales.get(play.charId) });
+-    centre = [...pos];
+-  }
++  // Movement is relative to the camera. Keys give the axes; the engine turns them into a world direction.
++  const forward = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
++  const right = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
++  play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw) });
++  const hero = play.session.characterEntityId;
++  if (hero != null) centre = [...play.session.overrides.get(hero).position];
+   state.worldDirty = true;
+   requestRender();
+   requestAnimationFrame(playTick);
+@@ -383,25 +354,28 @@ function playTick(now) {
+ 
+ // Read-only hook for the end-to-end test: current simulated positions, not the stored scene.
+ window.winterEditor = {
+-  mode: () => (play.active ? "play" : "edit"),
+-  bodies: () => (play.world ? play.world.bodyCount() : 0),
+-  wasmHeapBytes: () => (play.world ? play.world.memoryStats().wasmHeapBytes : 0),
++  mode: () => (isPlaying() ? "play" : "edit"),
++  bodies: () => (isPlaying() ? play.session.world.bodyCount() : 0),
++  wasmHeapBytes: () => (isPlaying() ? play.session.world.memoryStats().wasmHeapBytes : 0),
+   audio: () => ({ voices: play.voices.map((v) => ({ entity: v.entity, asset: v.asset })), contextState: play.audio?.context?.state ?? null }),
+   scene: () => structuredClone(state.scene),
+   playState: () => {
++    const overrides = isPlaying() ? play.session.overrides : new Map();
+     const named = {};
+-    for (const [id] of play.bodies) {
+-      const e = state.scene.entities.find((x) => x.id === id);
+-      named[e.name] = play.overrides.get(id)?.position ?? null;
++    if (isPlaying()) {
++      for (const e of state.scene.entities) {
++        if (e.body) named[e.name] = overrides.get(e.id)?.position ?? null;
++      }
+     }
+-    const c = play.charId != null ? state.scene.entities.find((x) => x.id === play.charId) : null;
+-    return { bodies: named, character: c ? play.overrides.get(c.id)?.position ?? null : null, grounded: play.grounded };
++    const charId = isPlaying() ? play.session.characterEntityId : null;
++    const c = charId != null ? state.scene.entities.find((x) => x.id === charId) : null;
++    return { bodies: named, character: c ? overrides.get(c.id)?.position ?? null : null, grounded: isPlaying() && play.session.grounded };
+   },
+ };
+ 
+ // ---- project lifecycle -------------------------------------------------------------------------
+ function closeProject() {
+-  if (play.active) stopPlay();
++  if (isPlaying()) stopPlay();
+   for (const gpu of state.gpu.values()) gpu.dispose();
+   state.gpu.clear();
+   state.failed.clear();
+@@ -482,7 +456,7 @@ async function createProject() {
+ 
+ async function saveScene() {
+   requireProject();
+-  if (play.active) throw new Error("stop Play before saving");
++  if (isPlaying()) throw new Error("stop Play before saving");
+   await invoke("scene_save", { path: state.root, scene: state.scenePath, data: state.scene });
+   state.dirty = false;
+   log(`Saved ${state.scenePath}`);
+@@ -561,7 +535,7 @@ function refreshTree() {
+       li.textContent = "\u00a0\u00a0".repeat(depth) + e.name;
+       if (e.id === state.selected) li.classList.add("sel");
+       if (e.mesh && state.failed.has(e.mesh)) li.classList.add("missing");
+-      li.addEventListener("click", () => { if (!play.active) { state.selected = e.id; refreshAll(); } });
++      li.addEventListener("click", () => { if (!isPlaying()) { state.selected = e.id; refreshAll(); } });
+       tree.appendChild(li);
+       visit(e.id, depth + 1);
+     }
+@@ -606,16 +580,16 @@ function bodyValues(b) {
+ 
+ function refreshInspector() {
+   const e = selectedEntity();
+-  const on = !!e && !play.active;
++  const on = !!e && !isPlaying();
+   const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop"];
+   for (const id of editable) $(id).disabled = !on;
+   $("btnAddChild").disabled = !on;
+   $("btnDelete").disabled = !on;
+-  $("btnAdd").disabled = !state.scene || play.active;
+-  $("btnSave").disabled = !state.scene || play.active;
+-  $("btnImport").disabled = !state.scene || play.active;
+-  $("btnPlay").disabled = !state.scene || play.active;
+-  $("btnStop").disabled = !play.active;
++  $("btnAdd").disabled = !state.scene || isPlaying();
++  $("btnSave").disabled = !state.scene || isPlaying();
++  $("btnImport").disabled = !state.scene || isPlaying();
++  $("btnPlay").disabled = !state.scene || isPlaying();
++  $("btnStop").disabled = !isPlaying();
+   if (!on) {
+     for (const id of ["fName", "px", "py", "pz", "sx", "sy", "sz", "b1", "b2", "b3", "cR", "cH", "cS", "cJ"]) $(id).value = "";
+     $("bMotion").value = ""; $("bShape").value = "box"; $("cOn").checked = false;
+@@ -623,7 +597,7 @@ function refreshInspector() {
+     $("fParent").textContent = "none";
+     $("fRot").textContent = "";
+     $("fMesh").textContent = "";
+-    $("fNote").textContent = play.active ? "Playing. Stop to edit the scene." : state.scene ? "Select an entity in the hierarchy." : "";
++    $("fNote").textContent = isPlaying() ? "Playing. Stop to edit the scene." : state.scene ? "Select an entity in the hierarchy." : "";
+     $("bLabel").textContent = "Half size";
+     return;
+   }
+@@ -850,12 +824,12 @@ const typing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeEle
+ 
+ window.addEventListener("keydown", (ev) => {
+   const k = ev.key.toLowerCase();
+-  if (play.active) {
++  if (isPlaying()) {
+     if (k === "escape") { ev.preventDefault(); run(async () => stopPlay())(); return; }
+     if (typing()) return;
+     if (k === " ") {
+       ev.preventDefault();
+-      if (!ev.repeat && play.controller) play.controller.jump();
++      if (!ev.repeat && isPlaying()) play.session.jump();
+     }
+     play.keys.add(k);
+     return;
+diff --git a/desktop/ui/index.html b/desktop/ui/index.html
+index 6135fff..fad2d87 100644
+--- a/desktop/ui/index.html
++++ b/desktop/ui/index.html
+@@ -2,323 +2,130 @@
+ <html lang="en">
+ <head>
+   <meta charset="utf-8">
+-  <title>WINTER ENGINE — 3D Game Development Editor</title>
++  <title>WINTER ENGINE</title>
+   <link rel="icon" href="favicon.png">
+   <style>
+-    /* ========== CSS Variables ========== */
+-    :root {
+-      --bg: #0d1117;
+-      --bg-subtle: #161b22;
+-      --panel: #21262d;
+-      --line: #30363d;
+-      --text: #c0c5cc;
+-      --muted: #8b949e;
+-      --accent: #ff5555;
+-      --accent-hover: #ff7878;
+-      --success: #43b581;
+-      --warn: #e8c062;
+-      --bad: #ff5555;
+-      --info: #7aa2f7;
+-    }
+-
+-    /* ========== Reset ========== */
+-    * { box-sizing: border-box; margin: 0; padding: 0; }
+-    html { font-size: 16px; }
+-    body {
+-      font: 13px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+-      background: var(--bg);
+-      color: var(--text);
+-      overflow: hidden;
+-      -webkit-font-smoothing: antialiased;
+-    }
+-
+-    a { color: var(--accent); text-decoration: none; }
+-    a:hover { color: var(--accent-hover); }
+-
+-    /* ========== App Layout ========== */
+-    #app {
+-      display: grid;
+-      min-height: 100vh;
+-      grid-template-rows: auto 1fr auto;
+-      grid-template-columns: 280px 1fr 260px;
+-      grid-template-areas:
+-        "toolbar toolbar toolbar"
+-        "hierarchy viewport properties"
+-        "hierarchy viewport properties";
+-      font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+-      background: var(--bg);
+-      color: var(--text);
+-      overflow: hidden;
+-    }
+-
+-    /* ========== Toolbar ========== */
+-    #toolbar {
+-      grid-area: toolbar;
+-      display: flex;
+-      align-items: center;
+-      justify-content: space-between;
+-      padding: 10px 16px;
+-      background: var(--bg-subtle);
+-      border-bottom: 1px solid var(--line);
+-      backdrop-filter: blur(12px);
+-      z-index: 100;
+-    }
+-
+-    .logo {
+-      display: flex;
+-      align-items: center;
+-      gap: 8px;
+-      font-size: 13px;
+-      font-weight: 600;
+-      letter-spacing: -0.5px;
+-    }
+-
+-    .logo svg { width: 26px; height: 26px; }
+-
+-    #toolbar-left, #toolbar-right {
+-      display: flex;
+-      align-items: center;
+-      gap: 8px;
+-    }
+-
+-    /* ========== Toolbar Inputs ========== */
+-    #toolbar-left > *,
+-    #toolbar-right > * {
+-      font: inherit;
+-    }
+-
+-    #projPath {
+-      padding: 6px 10px;
+-      border: 1px solid var(--line);
+-      border-radius: 6px;
+-      background: var(--bg);
+-      color: var(--text);
+-      font: inherit;
+-      min-width: 220px;
+-    }
+-
+-    .btn {
+-      padding: 6px 12px;
+-      border: 1px solid var(--line);
+-      border-radius: 6px;
+-      background: var(--panel);
+-      color: var(--text);
+-      font: inherit;
+-      cursor: pointer;
+-      transition: background 0.15s, border-color 0.15s;
+-    }
+-
+-    .btn:hover { border-color: var(--accent); background: var(--accent-hover); color: var(--bg); }
+-    .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+-    .btn:disabled { opacity: .45; cursor: default; }
+-
+-    /* ========== Hierarchy ========== */
+-    #hierarchy {
+-      grid-area: hierarchy;
+-      width: 100%;
+-      display: flex;
+-      flex-direction: column;
+-    }
+-
+-    #h2 {
+-      padding: 6px 10px;
+-      margin: 0;
+-      font-size: 11px;
+-      text-transform: uppercase;
+-      letter-spacing: .1em;
+-      color: var(--muted);
+-      border-bottom: 1px solid var(--line);
+-    }
+-
+-    #tree {
+-      width: 100%;
+-      list-style: none;
+-      margin: 0;
+-      padding: 4px 6px;
+-      flex: 1;
+-      overflow: auto;
+-      font-size: 12px;
+-    }
+-
+-    #tree li {
+-      padding: 6px 8px;
+-      cursor: pointer;
+-      white-space: nowrap;
+-      overflow: hidden;
+-      text-overflow: ellipsis;
+-      color: var(--text);
+-      transition: background 0.12s;
+-    }
+-
+-    #tree li:hover { background: var(--bg-subtle); }
+-    #tree li.sel { background: rgba(255, 85, 85, 0.18); }
+-    #tree li.missing::after { content: " (missing)"; color: var(--warn); font-size: 10px; margin-left: 4px; }
+-
+-    #tree li:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+-
+-    /* ========== Viewport ========== */
+-    #viewportWrap {
+-      grid-area: viewport;
+-      position: relative;
+-      background: #1a1d24;
+-      overflow: hidden;
+-    }
+-
+-    #view { width: 100%; height: 100%; display: block; }
+-
+-    #hint {
+-      position: absolute;
+-      left: 20px;
+-      top: 20px;
+-      color: var(--muted);
+-      pointer-events: none;
+-      font-style: italic;
+-      font-size: 12px;
+-    }
+-
+-    /* ========== Inspector ========== */
+-    #inspector {
+-      grid-area: properties;
+-      width: 100%;
+-      display: flex;
+-      flex-direction: column;
+-      background: var(--panel);
+-      border-left: 1px solid var(--line);
+-    }
+-
+-    #inspector h2 { padding: 6px 10px; margin: 0; font-size: 11px; color: var(--muted); border-bottom: 1px solid var(--line); }
+-
+-    #inspector .form { padding: 8px 10px; overflow: auto; }
+-
+-    /* ========== Status ========== */
+-    #status {
+-      grid-area: status;
+-      display: flex;
+-      justify-content: space-between;
+-      align-items: center;
+-      padding: 6px 10px;
+-      background: var(--bg-subtle);
+-      border-top: 1px solid var(--line);
+-      font-size: 12px;
+-      color: var(--muted);
+-    }
+-
+-    #status .msg { flex: 1; }
+-
+-    /* ========== Responsive ========== */
+-    @media (max-width: 1600px) {
+-      #app { grid-template-columns: 240px 1fr 240px; }
+-    }
+-
+-    @media (max-width: 1400px) {
+-      #app { grid-template-columns: 220px 1fr 220px; }
+-    }
+-
+-    @media (max-width: 1024px) {
+-      #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr auto; }
+-      #toolbar { grid-area: auto; justify-content: flex-start; padding: 6px; }
+-      #hierarchy, #inspector { display: none; }
+-      #viewportWrap { height: 350px; }
+-    }
++    :root { color-scheme: dark; --bg:#1b1f27; --panel:#232a35; --line:#384355; --text:#dfe6f0; --muted:#8c99ab; --accent:#4f8cd9; --warn:#e7b35a; --bad:#e0686b; }
++    * { box-sizing: border-box; }
++    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; }
++    #app { display: grid; height: 100vh; grid-template-columns: 230px 1fr 290px; grid-template-rows: auto 1fr 170px 24px; grid-template-areas: "toolbar viewport viewport" "hierarchy inspector ai" "hierarchy inspector ai" "status status ai"; }
++    .panel { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
++    .panel h2 { margin: 0; padding: 6px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
++    button, input, select { font: inherit; color: var(--text); background: #2c3443; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }
++    button { cursor: pointer; white-space: nowrap; }
++    button:hover:not(:disabled) { border-color: var(--accent); }
++    button:disabled { opacity: .45; cursor: default; }
++    input:focus, select:focus { outline: 1px solid var(--accent); }
++    #toolbar { grid-area: toolbar; display: flex; gap: 6px; align-items: center; padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
++    #toolbar input { min-width: 0; }
++    #toolbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
++    #hierarchy { grid-area: hierarchy; }
++    #viewportWrap { grid-area: viewport; position: relative; min-width: 0; min-height: 0; }
++    #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
++    #hint { position: absolute; left: 12px; top: 10px; color: var(--muted); pointer-events: none; text-shadow: 0 1px 2px #000; }
++    #inspector { grid-area: inspector; overflow: auto; }
++    #tree { list-style: none; margin: 0; padding: 4px 0; overflow: auto; flex: 1; }
++    #tree li { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
++    #tree li:hover { background: #2c3443; }
++    #tree li.sel { background: var(--accent); }
++    #tree li.missing::after { content: " (missing asset)"; color: var(--warn); }
++    .form { padding: 8px 10px; display: grid; grid-template-columns: 78px 1fr; gap: 6px 8px; align-items: center; }
++    .form label { color: var(--muted); }
++    .form .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
++    .form input, .form select { width: 100%; }
++    .form .ro { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
++    .form .full { grid-column: 1 / 3; }
++    .form .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
++    .form .chk { display: flex; gap: 6px; align-items: center; color: var(--text); }
++    .form .chk input { width: auto; }
++    body[data-mode="play"] #toolbar { border-bottom: 2px solid var(--warn); }
++    #console { grid-column: 1 / 4; grid-row: 3; background: #181c23; border-top: 1px solid var(--line); overflow: auto; padding: 4px 10px; font: 12px ui-monospace, monospace; }
++    #console div { white-space: pre-wrap; }
++    #console .warn { color: var(--warn); } #console .error { color: var(--bad); } #console .info { color: var(--muted); }
++    #status { grid-column: 1 / 4; grid-row: 4; display: flex; gap: 16px; align-items: center; padding: 0 10px; background: var(--accent); color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; }
++    #status .msg { flex: 1; overflow: hidden; text-overflow: ellipsis; }
++    /* AI Assistant panel */
++    #aiAssistant { background: var(--panel); border: 1px solid var(--line); }
++    #aiAssistant h2 { padding: 4px 8px; }
++    #aiMessages { padding: 4px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; }
++    #aiInput { flex: 1; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: #2c3443; color: var(--text); }
++    #aiSend { padding: 6px 12px; background: var(--accent); border: none; border-radius: 4px; color: #fff; font-size: 12px; }
++    #aiNewChat { padding: 6px 12px; background: var(--muted); border: none; border-radius: 4px; color: var(--text); font-size: 12px; }
+   </style>
+ </head>
+ <body>
+-  <div id="app">
+-    <div id="toolbar">
+-      <div class="logo">
+-        <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5">
+-          <circle cx="32" cy="32" r="28" stroke-opacity="0.3"/>
+-          <path d="M32 2C14.9 2 2 14.9 2 32s12.9 30 30 30" stroke-opacity="0.6"/>
+-          <circle cx="32" cy="32" r="9" fill="currentColor"/>
+-        </path>
+-        </svg>
+-        WINTER ENGINE
+-      </div>
+-
+-      <div id="toolbar-left">
+-        <input id="projPath" placeholder="Project folder or path" style="padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; min-width: 220px;">
+-        <button id="btnOpen" class="btn">Open project</button>
+-        <button id="btnNew" class="btn">New project</button>
+-      </div>
++<div id="app">
++  <div id="toolbar">
++    <img src="favicon.png" alt="WINTER" style="width:24px;height:24px;flex:none">
++    <input id="projPath" placeholder="Project folder, e.g. /home/you/Games/MyGame" style="width:300px">
++    <input id="projName" placeholder="Project name" style="width:150px">
++    <button id="btnNew">New project</button>
++    <button id="btnOpen">Open project</button>
++    <span class="sep"></span>
++    <input id="importPath" placeholder="GLB file to import, e.g. /home/you/robot.glb" style="width:260px">
++    <button id="btnImport">Import GLB</button>
++    <span class="sep"></span>
++    <button id="btnSave" title="Save scene (Ctrl+S)">Save</button>
++    <button id="btnPlay" disabled title="Run the scene with physics (Esc to stop)">Play</button>
++    <button id="btnStop" disabled title="Stop and restore the scene as it was before Play">Stop</button>
++    <button id="btnAI" style="padding: 6px 12px; background: var(--accent); border: none; border-radius: 4px; color: #fff; font-size: 12px;">AI</button>
++  </div>
+ 
+-      <div id="toolbar-right">
+-        <button id="btnImport" class="btn">Import GLB</button>
+-        <button id="btnSave" class="btn" title="Save scene (Ctrl+S)">Save</button>
+-        <button id="btnAI" class="btn">AI</button>
+-      </div>
++  <section id="hierarchy" class="panel">
++    <h2>Hierarchy <span><button id="btnAdd" title="Add an entity at the root" disabled>+ Entity</button> <button id="btnAddChild" title="Add a child of the selected entity" disabled>+ Child</button> <button id="btnDelete" title="Delete selected (and its children)" disabled>Delete</button></span></h2>
++    <ul id="tree"></ul>
++  </section>
++
++  <section id="viewportWrap">
++    <canvas id="view"></canvas>
++    <div id="hint">Open or create a project to begin. Drag to orbit, wheel to zoom.</div>
++  </section>
++
++  <section id="inspector" class="panel">
++    <h2>Inspector</h2>
++    <div class="form" id="form">
++      <label>Name</label><input id="fName" disabled>
++      <label>Parent</label><div class="ro" id="fParent">none</div>
++      <label>Position</label><div class="row3"><input id="px" type="number" step="0.1" disabled><input id="py" type="number" step="0.1" disabled><input id="pz" type="number" step="0.1" disabled></div>
++      <label>Rotation</label><div class="ro" id="fRot">identity</div>
++      <label></label><div><button id="btnResetRot" disabled>Reset rotation</button></div>
++      <label>Scale</label><div class="row3"><input id="sx" type="number" step="0.1" disabled><input id="sy" type="number" step="0.1" disabled><input id="sz" type="number" step="0.1" disabled></div>
++      <label>Mesh</label><select id="fMesh" disabled></select>
++      <label>Audio</label><select id="aAsset" disabled></select>
++      <label>Volume, loop</label><div class="row2"><input id="aVol" type="number" step="0.05" disabled><label class="chk"><input id="aLoop" type="checkbox" disabled> loop</label></div>
++      <label>Body</label><select id="bMotion" disabled><option value="">none</option><option value="static">static</option><option value="dynamic">dynamic</option><option value="kinematic">kinematic</option></select>
++      <label>Shape</label><select id="bShape" disabled><option value="box">box</option><option value="sphere">sphere</option><option value="capsule">capsule</option></select>
++      <label id="bLabel">Half size</label><div class="row3"><input id="b1" type="number" step="0.1" disabled><input id="b2" type="number" step="0.1" disabled><input id="b3" type="number" step="0.1" disabled></div>
++      <label>Character</label><label class="chk"><input id="cOn" type="checkbox" disabled> player controlled</label>
++      <label>Radius, height</label><div class="row2"><input id="cR" type="number" step="0.1" disabled><input id="cH" type="number" step="0.1" disabled></div>
++      <label>Move, jump</label><div class="row2"><input id="cS" type="number" step="0.1" disabled><input id="cJ" type="number" step="0.1" disabled></div>
++      <div class="full ro" id="fNote"></div>
+     </div>
++  </section>
+ 
+-    <section id="hierarchy">
+-      <h2>Hierarchy <span><button id="btnAdd" disabled>+ Entity</button> <button id="btnAddChild" disabled>+ Child</button> <button id="btnDelete" disabled>Delete</button></span></h2>
+-      <ul id="tree"></ul>
+-    </section>
+-
+-    <section id="viewportWrap">
+-      <canvas id="view"></canvas>
+-      <div id="hint">Open or create a project to begin. Drag to orbit, wheel to zoom.</div>
+-    </section>
+-
+-    <section id="inspector">
+-      <h2>Inspector</h2>
+-      <div class="form" id="form">
+-        <label>Name</label><input id="fName" disabled>
+-        <label>Parent</label><div id="fParent" class="ro">none</div>
+-        <label>Position</label>
+-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+-          <input id="px" type="number" step="0.1" disabled style="width:44px;">
+-          <input id="py" type="number" step="0.1" disabled style="width:44px;">
+-          <input id="pz" type="number" step="0.1" disabled style="width:44px;">
+-        </div>
+-        <label>Rotation</label><div id="fRot" class="ro">identity</label>
+-        <label>Scale</label>
+-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+-          <input id="sx" type="number" step="0.1" disabled style="width:38px;">
+-          <input id="sy" type="number" step="0.1" disabled style="width:38px;">
+-          <input id="sz" type="number" step="0.1" disabled style="width:38px;">
+-        </div>
+-        <label>Mesh</label><select id="fMesh" disabled></select>
+-        <label>Audio</label><select id="aAsset" disabled></select>
+-        <label>Volume, loop</label>
+-        <div style="display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;">
+-          <input id="aVol" type="number" step="0.05" disabled style="width:36px;">
+-          <label class="chk"><input id="aLoop" type="checkbox" disabled> loop</label>
+-        </div>
+-        <label>Body</label>
+-        <select id="bMotion" disabled>
+-          <option value="">none</option><option value="static">static</option><option value="dynamic">dynamic</option><option value="kinematic">kinematic</option>
+-        </select>
+-        <label>Shape</label>
+-        <select id="bShape" disabled>
+-          <option value="box">box</option><option value="sphere">sphere</option><option value="capsule">capsule</option>
+-        </select>
+-        <label id="bLabel">Half size</label>
+-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+-          <input id="b1" type="number" step="0.1" disabled><input id="b2" type="number" step="0.1" disabled><input id="b3" type="number" step="0.1" disabled>
+-        </div>
+-        <label>Character</label>
+-        <label class="chk"><input id="cOn" type="checkbox" disabled> player controlled</label>
+-        <label>Radius, height</label>
+-        <div style="display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;">
+-          <input id="cR" type="number" step="0.1" disabled><input id="cH" type="number" step="0.1" disabled>
+-        </div>
+-        <label>Move, jump</label>
+-        <div style="display:grid;grid-template-columns:1fr auto;gap:6px 8px;align-items:center;">
+-          <input id="cS" type="number" step="0.1" disabled><input id="cJ" type="number" step="0.1" disabled>
+-        </div>
+-        <div class="ro" id="fNote"></div>
+-      </div>
+-    </section>
+-
+-    <section id="status">
+-      <span id="sProject">No project</span>
+-      <span id="sScene"></span>
+-      <span id="sCount"></span>
+-      <span id="sDrawn"></span>
+-      <span id="sDirty"></span>
+-      <span class="msg" id="sMsg">Ready</span>
+-    </section>
+-  </div>
+-
+-  <script type="module" src="app.js"></script>
++  <section id="aiAssistant" class="panel" style="display: none; grid-area: ai;">
++    <h2>AI Assistant <span><button id="btnCloseAI" style="align-self: flex end;">×</button></span></h2>
++    <div id="aiChat" style="overflow: auto; border: 1px solid var(--line); background: var(--panel); padding: 8px;">
++      <div id="aiMessages" style="height: calc(100% - 100px); overflow-y: auto; font-size: 13px; line-height: 1.5;"></div>
++    </div>
++    <div style="padding: 8px; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center;">
++      <input id="aiInput" style="flex: 1; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: #2c3443; color: var(--text);" placeholder="Ask the AI assistant..." />
++      <button id="aiSend" style="padding: 6px 12px; background: var(--accent); border: none; border-radius: 4px; color: #fff; font-size: 12px;">Send</button>
++      <button id="aiNewChat" style="padding: 6px 12px; background: var(--muted); border: none; border-radius: 4px; color: var(--text); font-size: 12px;">New Chat</button>
++    </div>
++  </section>
++
++  <section id="console"></section>
++
++  <section id="status">
++    <span id="sProject">No project</span>
++    <span id="sScene"></span>
++    <span id="sCount"></span>
++    <span id="sDrawn"></span>
++    <span id="sDirty"></span>
++    <span class="msg" id="sMsg">Ready</span>
++  </section>
++</div>
++<script type="module" src="app.js"></script>
+ </body>
+ </html>
+\ No newline at end of file
+diff --git a/package.json b/package.json
+index 6435058..6f7836b 100644
+--- a/package.json
++++ b/package.json
+@@ -8,9 +8,10 @@
+   },
+   "scripts": {
+     "build": "tsc -p tsconfig.json",
+-    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js test/tangents.test.js test/runtime-systems.test.js test/dsm.test.js test/ozz.test.js test/engine-defaults.test.js test/draco.test.js test/math.test.js test/large-mesh.test.js test/skinning.test.js test/character.test.js test/character-controller.test.js test/character-api.test.js test/engine.test.js test/phase1-foundation.test.js test/phase2-systems.test.js test/phase5-assistant.test.js test/phase345-agent.test.js test/phase3-lod.test.js test/phase4-gameplay.test.js",
++    "test": "npm run build && node --test test/winter.test.js test/physics.test.js test/physics3d.test.js test/core.test.js test/render.test.js test/game.test.js test/gltf.test.js test/tangents.test.js test/runtime-systems.test.js test/dsm.test.js test/ozz.test.js test/engine-defaults.test.js test/draco.test.js test/math.test.js test/large-mesh.test.js test/skinning.test.js test/character.test.js test/character-controller.test.js test/character-api.test.js test/engine.test.js test/phase1-foundation.test.js test/phase2-systems.test.js test/phase5-assistant.test.js test/phase345-agent.test.js test/phase3-lod.test.js test/phase4-gameplay.test.js test/export-source-zip.test.js test/play-session.test.js",
+     "test:render": "npm run build && node --test test/render.browser.test.mjs test/water-sky.browser.test.mjs test/third-person.browser.test.mjs test/model-viewer.browser.test.mjs test/draco.browser.test.mjs test/large-mesh.browser.test.mjs test/character.browser.test.mjs test/character-api.browser.test.mjs test/engine.browser.test.mjs test/phase3-quality.browser.test.mjs test/phase3-demo.browser.test.mjs test/phase3-demo.browser.test.mjs test/phase3-demo.browser.test.mjs",
+-    "desktop:ui": "node scripts/build-desktop-ui.mjs"
++    "desktop:ui": "node scripts/build-desktop-ui.mjs",
++    "test:play": "npm run build && node --test test/play-mode.browser.test.mjs"
+   },
+   "license": "MIT",
+   "engines": {
+diff --git a/scripts/build-desktop-ui.mjs b/scripts/build-desktop-ui.mjs
+index 6d3bde9..24c8570 100644
+--- a/scripts/build-desktop-ui.mjs
++++ b/scripts/build-desktop-ui.mjs
+@@ -34,4 +34,6 @@ mkdirSync(gameRuntime, { recursive: true });
+ cpSync(join(root, "dist", "game", "runtime", "editor.js"), join(gameRuntime, "editor.js"));
+ // Audio playback: the engine's AudioEngine (Web Audio). It has no imports.
+ cpSync(join(root, "dist", "game", "runtime", "audio.js"), join(gameRuntime, "audio.js"));
++// Play mode: the engine's PlaySession. Its only import is type-level, so the file copies as-is.
++cpSync(join(root, "dist", "game", "runtime", "play-session.js"), join(gameRuntime, "play-session.js"));
+ console.log("editor history copied");
+diff --git a/src/game/runtime/play-session.ts b/src/game/runtime/play-session.ts
+new file mode 100644
+index 0000000..c51a466
+--- /dev/null
++++ b/src/game/runtime/play-session.ts
+@@ -0,0 +1,206 @@
++import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc } from '../../physics/world3d.js';
++
++/**
++ * Play mode, shared by the engine and the desktop editor.
++ *
++ * A PlaySession takes resolved scene entities (world-space pose plus physics components), builds
++ * the Jolt world through an injected factory, and each step() advances physics and reports the
++ * simulated pose of every moving entity. The editor reads `overrides` to draw the simulation and
++ * calls stop() to tear the world down. The session holds no scene data of its own, so restoring
++ * the pre-Play scene stays the caller's job.
++ */
++
++export interface PlayBodySpec {
++  motion: 'dynamic' | 'kinematic' | 'static';
++  shape: 'box' | 'sphere' | 'capsule';
++  halfExtents?: Vec3;   // box, local to the entity, before scale
++  radius?: number;      // sphere / capsule, before scale
++  halfHeight?: number;  // capsule cylinder half height, before scale
++  mass?: number;
++}
++
++export interface PlayCharacterSpec {
++  radius: number;
++  halfHeight: number;
++  moveSpeed: number;  // m/s
++  jumpSpeed: number;  // m/s
++}
++
++export interface PlayEntity {
++  id: string;
++  name: string;
++  hasParent: boolean;
++  body?: PlayBodySpec;
++  character?: PlayCharacterSpec;
++  position: Vec3;   // world space, at rest
++  rotation: Quat;
++  scale: Vec3;
++}
++
++export interface PlayPose {
++  position: Vec3;
++  rotation: Quat;
++  scale: Vec3;
++}
++
++export interface PlayInput {
++  /** World-space horizontal direction [x, z]. Normalised by the controller; zero means stand still. */
++  direction?: [number, number];
++  /** Request a jump this step. Ignored unless the character is grounded. */
++  jump?: boolean;
++}
++
++export type WorldFactory = (options: { gravity: Vec3 }) => Promise<World3D>;
++
++export interface PlayStartOptions {
++  createWorld: WorldFactory;
++  gravity?: Vec3;
++}
++
++export const MAX_STEP_SECONDS = 0.05;
++
++function maxAbs(v: Vec3): number {
++  return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
++}
++
++/**
++ * Converts keyboard axes into a world-space direction for a camera at `yaw`. `forward` and
++ * `right` are -1, 0 or 1. Forward points away from the camera and right is to its right.
++ */
++export function cameraRelativeDirection(forward: number, right: number, yaw: number): [number, number] {
++  const fwd: [number, number] = [-Math.sin(yaw), -Math.cos(yaw)];
++  const rgt: [number, number] = [Math.cos(yaw), -Math.sin(yaw)];
++  return [fwd[0] * forward + rgt[0] * right, fwd[1] * forward + rgt[1] * right];
++}
++
++export class PlaySession {
++  private worldRef: World3D | null;
++  private bodies = new Map<string, Handle>();
++  private scales = new Map<string, Vec3>();
++  private motions = new Map<string, Motion>();
++  private controller: CharacterController | null = null;
++  private characterId: string | null = null;
++  private moveSpeed = 4;
++  private _grounded = false;
++  private _overrides = new Map<string, PlayPose>();
++  private heading = 0;   // character yaw, radians; 0 faces +z
++
++  private constructor(world: World3D) {
++    this.worldRef = world;
++  }
++
++  /** Builds the world and every entity's physics components. On failure the world is destroyed. */
++  static async start(entities: PlayEntity[], options: PlayStartOptions): Promise<PlaySession> {
++    const physics = entities.filter((e) => e.body || e.character);
++    for (const e of physics) {
++      if (e.hasParent) throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
++    }
++    const characters = physics.filter((e) => e.character);
++    if (characters.length > 1) throw new Error('a scene can have only one player character');
++
++    const world = await options.createWorld({ gravity: options.gravity ?? [0, -9.81, 0] });
++    const session = new PlaySession(world);
++    try {
++      for (const e of physics) session.addEntity(world, e);
++    } catch (err) {
++      session.stop();
++      throw err;
++    }
++    return session;
++  }
++
++  private addEntity(world: World3D, e: PlayEntity): void {
++    const s = e.scale;
++    this.scales.set(e.id, [...s] as Vec3);
++    if (e.body) {
++      const b = e.body;
++      this.motions.set(e.id, b.motion);
++      const desc: Partial<BodyDesc> & Record<string, unknown> = { motion: b.motion, position: e.position, rotation: e.rotation };
++      if (b.shape === 'box') {
++        const h = b.halfExtents ?? [0.5, 0.5, 0.5];
++        desc.shape = 'box';
++        desc.halfExtents = [h[0] * s[0], h[1] * s[1], h[2] * s[2]];
++      } else if (b.shape === 'sphere') {
++        desc.shape = 'sphere';
++        desc.radius = (b.radius ?? 0.5) * maxAbs(s);
++      } else {
++        desc.shape = 'capsule';
++        desc.radius = (b.radius ?? 0.5) * Math.max(s[0], s[2]);
++        desc.halfHeight = (b.halfHeight ?? 0.5) * s[1];
++      }
++      if (b.mass != null) desc.mass = b.mass;
++      this.bodies.set(e.id, world.addBody(desc as BodyDesc));
++    } else if (e.character) {
++      const c = e.character;
++      this.controller = world.createCharacterController({
++        position: e.position,
++        radius: c.radius * Math.max(s[0], s[2]),
++        halfHeight: c.halfHeight * s[1],
++        jumpSpeed: c.jumpSpeed,
++      });
++      this.characterId = e.id;
++      this.moveSpeed = c.moveSpeed;
++      // Start facing where the entity was authored (yaw about the Y axis).
++      this.heading = 2 * Math.atan2(e.rotation[1], e.rotation[3]);
++    }
++  }
++
++  get active(): boolean { return this.worldRef !== null; }
++  get grounded(): boolean { return this._grounded; }
++  get world(): World3D | null { return this.worldRef; }
++  get characterEntityId(): string | null { return this.characterId; }
++  /** Simulated poses for this frame, keyed by entity id. Static bodies are not included. */
++  get overrides(): ReadonlyMap<string, PlayPose> { return this._overrides; }
++  get bodyCount(): number { return this.bodies.size; }
++
++  /** Advances the simulation by `dt` seconds (clamped to MAX_STEP_SECONDS). */
++  step(dt: number, input: PlayInput = {}): void {
++    const world = this.worldRef;
++    if (!world) throw new Error('Play session is not active');
++    const step = Math.min(MAX_STEP_SECONDS, Math.max(0, Number.isFinite(dt) ? dt : 0));
++    const ctrl = this.controller;
++    if (ctrl) {
++      const dir = input.direction ?? [0, 0];
++      ctrl.move(dir, this.moveSpeed);
++      if (input.jump) ctrl.jump();
++      // Turn to face the direction of travel; standing still keeps the last heading.
++      if (Math.hypot(dir[0], dir[1]) > 1e-6) this.heading = Math.atan2(dir[0], dir[1]);
++    }
++    world.step(step);
++    for (const [id, handle] of this.bodies) {
++      if (this.motions.get(id) === 'static') continue;
++      const pose = world.getPose(handle);
++      this._overrides.set(id, { position: pose.position, rotation: pose.rotation, scale: this.scales.get(id) ?? [1, 1, 1] });
++    }
++    if (ctrl && this.characterId) {
++      this._grounded = ctrl.isGrounded();
++      this._overrides.set(this.characterId, {
++        position: ctrl.getPosition(),
++        rotation: [0, Math.sin(this.heading / 2), 0, Math.cos(this.heading / 2)],
++        scale: this.scales.get(this.characterId) ?? [1, 1, 1],
++      });
++    }
++  }
++
++  /** Requests a jump outside step(), for input that arrives between frames. */
++  jump(): boolean {
++    if (!this.controller) return false;
++    return this.controller.jump();
++  }
++
++  /** Destroys the world and clears all state. Safe to call more than once. */
++  stop(): void {
++    if (this.worldRef) this.worldRef.destroy();
++    this.worldRef = null;
++    this.bodies = new Map();
++    this.scales = new Map();
++    this.controller = null;
++    this.characterId = null;
++    this._grounded = false;
++    this._overrides = new Map();
++    this.motions = new Map();
++    this.heading = 0;
++  }
++}
++
++type Motion = 'dynamic' | 'kinematic' | 'static';
+diff --git a/test/play-session.test.js b/test/play-session.test.js
+new file mode 100644
+index 0000000..e6f2b87
+--- /dev/null
++++ b/test/play-session.test.js
+@@ -0,0 +1,161 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++
++const { PlaySession, cameraRelativeDirection, MAX_STEP_SECONDS } = await import("../dist/game/runtime/play-session.js");
++const { createWorld3D } = await import("../dist/physics/world3d.js");
++
++const floor = (id = "floor") => ({
++  id, name: id, hasParent: false,
++  body: { motion: "static", shape: "box", halfExtents: [20, 0.5, 20] },
++  position: [0, -0.5, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],
++});
++const crate = () => ({
++  id: "crate", name: "crate", hasParent: false,
++  body: { motion: "dynamic", shape: "box", halfExtents: [0.5, 0.5, 0.5], mass: 1 },
++  position: [3, 4, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],
++});
++const hero = (position = [0, 2, 0]) => ({
++  id: "hero", name: "hero", hasParent: false,
++  character: { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 },
++  position, rotation: [0, 0, 0, 1], scale: [1, 1, 1],
++});
++
++function run(session, seconds, input = {}) {
++  const steps = Math.round(seconds / 0.016);
++  for (let i = 0; i < steps; i++) session.step(0.016, input);
++}
++
++test("cameraRelativeDirection maps keys to world axes for a camera at yaw", () => {
++  const [fx, fz] = cameraRelativeDirection(1, 0, 0);
++  assert.ok(Math.abs(fx) < 1e-9 && Math.abs(fz + 1) < 1e-9, "forward at yaw 0 is -z");
++  const [rx, rz] = cameraRelativeDirection(0, 1, 0);
++  assert.ok(Math.abs(rx - 1) < 1e-9 && Math.abs(rz) < 1e-9, "right at yaw 0 is +x");
++  const [sx, sz] = cameraRelativeDirection(0, 0, 1.2);
++  assert.ok(Math.abs(sx) < 1e-9 && Math.abs(sz) < 1e-9, "no input means no movement");
++});
++
++test("a dynamic box falls onto a static floor and the floor is never overridden", async () => {
++  const session = await PlaySession.start([floor(), crate()], { createWorld: createWorld3D });
++  try {
++    assert.equal(session.bodyCount, 2);
++    run(session, 2);
++    const pose = session.overrides.get("crate");
++    assert.ok(pose, "dynamic body reports a pose");
++    assert.ok(pose.position[1] > 0.3 && pose.position[1] < 1.2, `box rests on the floor, got y=${pose.position[1]}`);
++    assert.equal(session.overrides.has("floor"), false, "static bodies are not reported");
++  } finally {
++    session.stop();
++  }
++});
++
++test("character walks in the commanded direction and reports grounded", async () => {
++  const session = await PlaySession.start([floor(), hero()], { createWorld: createWorld3D });
++  try {
++    run(session, 1);
++    assert.equal(session.grounded, true, "character settles on the floor");
++    const start = session.overrides.get("hero").position;
++    run(session, 1, { direction: [0, -1] });
++    const end = session.overrides.get("hero").position;
++    assert.ok(end[2] < start[2] - 2.5, `moved toward -z at about 4 m/s (dz=${end[2] - start[2]})`);
++    assert.ok(Math.abs(end[0] - start[0]) < 0.2, "no sideways drift");
++    assert.equal(session.characterEntityId, "hero");
++  } finally {
++    session.stop();
++  }
++});
++
++test("character jumps only from the ground and lands again", async () => {
++  const session = await PlaySession.start([floor(), hero()], { createWorld: createWorld3D });
++  try {
++    run(session, 1);
++    const grounded = session.overrides.get("hero").position[1];
++    assert.equal(session.jump(), true, "jump starts when grounded");
++    let peak = grounded;
++    for (let i = 0; i < 60; i++) {
++      session.step(0.016);
++      peak = Math.max(peak, session.overrides.get("hero").position[1]);
++    }
++    assert.ok(peak > grounded + 0.5, `rose above ground (peak ${peak}, ground ${grounded})`);
++    run(session, 2);
++    assert.equal(session.grounded, true, "landed");
++    assert.ok(Math.abs(session.overrides.get("hero").position[1] - grounded) < 0.1);
++  } finally {
++    session.stop();
++  }
++});
++
++test("step clamps oversized time steps to MAX_STEP_SECONDS", async () => {
++  const session = await PlaySession.start([floor(), crate()], { createWorld: createWorld3D });
++  try {
++    assert.equal(session.overrides.get("crate"), undefined);
++    session.step(10);
++    const after = session.overrides.get("crate").position[1];
++    assert.equal(MAX_STEP_SECONDS, 0.05);
++    assert.ok(after > 3.9 && after < 4.0, `one clamped step barely moves the box (y=${after})`);
++  } finally {
++    session.stop();
++  }
++});
++
++test("stop destroys the world, is idempotent, and later steps throw", async () => {
++  const session = await PlaySession.start([floor(), hero()], { createWorld: createWorld3D });
++  session.stop();
++  session.stop();
++  assert.equal(session.active, false);
++  assert.equal(session.world, null);
++  assert.equal(session.overrides.size, 0);
++  assert.throws(() => session.step(0.016), /not active/);
++});
++
++test("start rejects two characters and any entity that has a parent", async () => {
++  await assert.rejects(
++    PlaySession.start([hero(), { ...hero(), id: "hero2", name: "hero2" }], { createWorld: createWorld3D }),
++    /only one player character/,
++  );
++  await assert.rejects(
++    PlaySession.start([{ ...crate(), hasParent: true }], { createWorld: createWorld3D }),
++    /has a parent/,
++  );
++});
++
++test("a failing entity destroys the world it created and rethrows", async () => {
++  let created = null;
++  const factory = async (opts) => {
++    const world = await createWorld3D(opts);
++    created = world;
++    return world;
++  };
++  const bad = { ...hero(), character: { radius: 0, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 } };
++  await assert.rejects(PlaySession.start([floor(), bad], { createWorld: factory }));
++  assert.ok(created, "the world was created");
++  assert.throws(() => created.createCharacterController(), /destroy|disposed|dead|alive|closed/i);
++});
++
++test("character turns to face its direction of travel and keeps heading when still", async () => {
++  const session = await PlaySession.start([floor(), hero()], { createWorld: createWorld3D });
++  try {
++    run(session, 1);
++    run(session, 0.5, { direction: [0, -1] });
++    const q = session.overrides.get("hero").rotation;
++    // Facing -z is a 180 degree yaw: y component near 1.
++    assert.ok(Math.abs(q[1] - 1) < 0.05, `faces -z (quat ${q.map((v) => v.toFixed(2))})`);
++    run(session, 0.5);
++    const still = session.overrides.get("hero").rotation;
++    assert.ok(Math.abs(still[1] - q[1]) < 1e-6, "standing still keeps the heading");
++  } finally {
++    session.stop();
++  }
++});
++
++test("character starts with the yaw it was authored with", async () => {
++  // A 90 degree yaw authored on the entity: quaternion (0, sin 45deg, 0, cos 45deg).
++  const h = Math.SQRT1_2;
++  const session = await PlaySession.start([floor(), { ...hero(), rotation: [0, h, 0, h] }], { createWorld: createWorld3D });
++  try {
++    run(session, 0.2);
++    const q = session.overrides.get("hero").rotation;
++    assert.ok(Math.abs(q[1] - h) < 0.05 && Math.abs(q[3] - h) < 0.05, `starts at 90 degrees (${q.map((v) => v.toFixed(2))})`);
++  } finally {
++    session.stop();
++  }
++});
+diff --git a/test/play-mode.browser.test.mjs b/test/play-mode.browser.test.mjs
+new file mode 100644
+index 0000000..1c4a711
+--- /dev/null
++++ b/test/play-mode.browser.test.mjs
+@@ -0,0 +1,134 @@
++// End-to-end Play mode in the desktop editor, run in headless Chromium. The Tauri backend is
++// mocked in the page, so this exercises the real app.js and the engine's PlaySession without the
++// desktop shell. Run with: npm run test:play
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { createServer } from "node:http";
++import { readFile } from "node:fs/promises";
++import { join, extname, dirname, resolve } from "node:path";
++import { fileURLToPath } from "node:url";
++import puppeteer from "puppeteer-core";
++
++const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
++const uiRoot = join(root, "desktop", "ui");
++const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".png": "image/png", ".css": "text/css" };
++
++// Scene in the editor's own format: a static floor, a dynamic crate and a player character.
++const SCENE = {
++  nextId: 4,
++  entities: [
++    { id: 1, name: "floor", parent: null, transform: { position: [0, -0.5, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, mesh: null,
++      body: { motion: "static", shape: "box", halfExtents: [20, 0.5, 20] } },
++    { id: 2, name: "crate", parent: null, transform: { position: [3, 4, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, mesh: null,
++      body: { motion: "dynamic", shape: "box", halfExtents: [0.5, 0.5, 0.5], mass: 1 } },
++    { id: 3, name: "hero", parent: null, transform: { position: [0, 2, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, mesh: null,
++      character: { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 } },
++  ],
++};
++
++// Installed before the page scripts run. Only the commands Play mode touches are answered.
++const TAURI_MOCK = `
++  window.__TAURI__ = {
++    core: { invoke: async (cmd) => {
++      switch (cmd) {
++        case "project_open": return { name: "Play test", defaultScene: "main.json" };
++        case "scene_load": return structuredClone(${JSON.stringify(SCENE)});
++        case "asset_list": return [];
++        case "scene_missing_assets": return [];
++        case "ai_load_settings": return {};
++        default: throw new Error("unmocked command " + cmd);
++      }
++    } },
++    dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ["/proj"] }) },
++    shell: { openExternal: async () => {} },
++  };
++`;
++
++function serve() {
++  return new Promise((resolveServer) => {
++    const server = createServer(async (req, res) => {
++      const path = new URL(req.url, "http://x").pathname;
++      const file = join(uiRoot, path === "/" ? "index.html" : path);
++      try {
++        const body = await readFile(file);
++        res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
++        res.end(body);
++      } catch {
++        res.writeHead(404).end();
++      }
++    });
++    server.listen(0, "127.0.0.1", () => resolveServer(server));
++  });
++}
++
++async function launchBrowser() {
++  const chromium = (await import("@sparticuz/chromium")).default;
++  return puppeteer.launch({
++    executablePath: await chromium.executablePath(),
++    headless: true,
++    args: [...chromium.args, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
++  });
++}
++
++test("desktop Play mode runs the engine session: physics, walking, jumping, clean stop", { timeout: 300000 }, async (t) => {
++  const server = await serve();
++  const { port } = server.address();
++  const browser = await launchBrowser();
++  t.after(async () => { await browser.close(); server.close(); });
++
++  const page = await browser.newPage();
++  const errors = [];
++  page.on("pageerror", (err) => errors.push(err.message));
++  await page.evaluateOnNewDocument(TAURI_MOCK);
++  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
++  await page.waitForFunction(() => window.winterEditor !== undefined, { timeout: 60000 });
++
++  await page.click("#btnOpen");
++  await page.waitForFunction(() => window.winterEditor.scene().entities.length === 3, { timeout: 60000 });
++  assert.equal(await page.evaluate(() => window.winterEditor.mode()), "edit");
++
++  await page.click("#btnPlay");
++  await page.waitForFunction(() => window.winterEditor.mode() === "play", { timeout: 60000 });
++  assert.equal(await page.evaluate(() => window.winterEditor.bodies()), 3, "floor, crate and the character collider are in the world");
++
++  // The crate starts at y=4 and falls onto the floor (top at y=0, half height 0.5).
++  await page.waitForFunction(() => {
++    const p = window.winterEditor.playState().bodies.crate;
++    return p && p[1] < 1.0;
++  }, { timeout: 120000, polling: 100 });
++  await new Promise((r) => setTimeout(r, 2000));
++  const settled = await page.evaluate(() => window.winterEditor.playState());
++  assert.ok(Math.abs(settled.bodies.crate[1] - 0.5) < 0.15, `crate rests on the floor, y=${settled.bodies.crate[1]}`);
++  assert.equal(settled.grounded, true, "character is grounded");
++
++  // Walk: hold W for about a second and expect the character to move.
++  const before = (await page.evaluate(() => window.winterEditor.playState())).character;
++  await page.keyboard.down("w");
++  await new Promise((r) => setTimeout(r, 1500));
++  await page.keyboard.up("w");
++  const afterWalk = (await page.evaluate(() => window.winterEditor.playState())).character;
++  const moved = Math.hypot(afterWalk[0] - before[0], afterWalk[2] - before[2]);
++  assert.ok(moved > 0.5, `character walked (moved ${moved.toFixed(2)} m)`);
++
++  // Jump: Space should lift the character above its grounded height, then it lands again.
++  await page.waitForFunction(() => window.winterEditor.playState().grounded === true, { timeout: 30000 });
++  const groundY = (await page.evaluate(() => window.winterEditor.playState())).character[1];
++  await page.keyboard.press("Space");
++  let peak = groundY;
++  for (let i = 0; i < 80; i++) {
++    const y = (await page.evaluate(() => window.winterEditor.playState())).character[1];
++    peak = Math.max(peak, y);
++    await new Promise((r) => setTimeout(r, 25));
++  }
++  assert.ok(peak > groundY + 0.3, `character jumped (peak ${peak.toFixed(2)}, ground ${groundY.toFixed(2)})`);
++
++  // Stop: the simulation is torn down and the scene returns to its pre-Play state.
++  await page.keyboard.press("Escape");
++  await page.waitForFunction(() => window.winterEditor.mode() === "edit", { timeout: 30000 });
++  assert.equal(await page.evaluate(() => window.winterEditor.bodies()), 0, "Stop leaves no physics world");
++  const restored = await page.evaluate(() => window.winterEditor.scene());
++  assert.deepEqual(restored.entities[1].transform.position, [3, 4, 0], "crate is back at its authored position");
++  assert.deepEqual(restored.entities[2].transform.position, [0, 2, 0], "hero is back at its authored position");
++
++  assert.deepEqual(errors, [], "no uncaught page errors");
++});

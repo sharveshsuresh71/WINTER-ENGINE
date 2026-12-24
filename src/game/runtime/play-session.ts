@@ -1,0 +1,206 @@
+import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc } from '../../physics/world3d.js';
+
+/**
+ * Play mode, shared by the engine and the desktop editor.
+ *
+ * A PlaySession takes resolved scene entities (world-space pose plus physics components), builds
+ * the Jolt world through an injected factory, and each step() advances physics and reports the
+ * simulated pose of every moving entity. The editor reads `overrides` to draw the simulation and
+ * calls stop() to tear the world down. The session holds no scene data of its own, so restoring
+ * the pre-Play scene stays the caller's job.
+ */
+
+export interface PlayBodySpec {
+  motion: 'dynamic' | 'kinematic' | 'static';
+  shape: 'box' | 'sphere' | 'capsule';
+  halfExtents?: Vec3;   // box, local to the entity, before scale
+  radius?: number;      // sphere / capsule, before scale
+  halfHeight?: number;  // capsule cylinder half height, before scale
+  mass?: number;
+}
+
+export interface PlayCharacterSpec {
+  radius: number;
+  halfHeight: number;
+  moveSpeed: number;  // m/s
+  jumpSpeed: number;  // m/s
+}
+
+export interface PlayEntity {
+  id: string;
+  name: string;
+  hasParent: boolean;
+  body?: PlayBodySpec;
+  character?: PlayCharacterSpec;
+  position: Vec3;   // world space, at rest
+  rotation: Quat;
+  scale: Vec3;
+}
+
+export interface PlayPose {
+  position: Vec3;
+  rotation: Quat;
+  scale: Vec3;
+}
+
+export interface PlayInput {
+  /** World-space horizontal direction [x, z]. Normalised by the controller; zero means stand still. */
+  direction?: [number, number];
+  /** Request a jump this step. Ignored unless the character is grounded. */
+  jump?: boolean;
+}
+
+export type WorldFactory = (options: { gravity: Vec3 }) => Promise<World3D>;
+
+export interface PlayStartOptions {
+  createWorld: WorldFactory;
+  gravity?: Vec3;
+}
+
+export const MAX_STEP_SECONDS = 0.05;
+
+function maxAbs(v: Vec3): number {
+  return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
+}
+
+/**
+ * Converts keyboard axes into a world-space direction for a camera at `yaw`. `forward` and
+ * `right` are -1, 0 or 1. Forward points away from the camera and right is to its right.
+ */
+export function cameraRelativeDirection(forward: number, right: number, yaw: number): [number, number] {
+  const fwd: [number, number] = [-Math.sin(yaw), -Math.cos(yaw)];
+  const rgt: [number, number] = [Math.cos(yaw), -Math.sin(yaw)];
+  return [fwd[0] * forward + rgt[0] * right, fwd[1] * forward + rgt[1] * right];
+}
+
+export class PlaySession {
+  private worldRef: World3D | null;
+  private bodies = new Map<string, Handle>();
+  private scales = new Map<string, Vec3>();
+  private motions = new Map<string, Motion>();
+  private controller: CharacterController | null = null;
+  private characterId: string | null = null;
+  private moveSpeed = 4;
+  private _grounded = false;
+  private _overrides = new Map<string, PlayPose>();
+  private heading = 0;   // character yaw, radians; 0 faces +z
+
+  private constructor(world: World3D) {
+    this.worldRef = world;
+  }
+
+  /** Builds the world and every entity's physics components. On failure the world is destroyed. */
+  static async start(entities: PlayEntity[], options: PlayStartOptions): Promise<PlaySession> {
+    const physics = entities.filter((e) => e.body || e.character);
+    for (const e of physics) {
+      if (e.hasParent) throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
+    }
+    const characters = physics.filter((e) => e.character);
+    if (characters.length > 1) throw new Error('a scene can have only one player character');
+
+    const world = await options.createWorld({ gravity: options.gravity ?? [0, -9.81, 0] });
+    const session = new PlaySession(world);
+    try {
+      for (const e of physics) session.addEntity(world, e);
+    } catch (err) {
+      session.stop();
+      throw err;
+    }
+    return session;
+  }
+
+  private addEntity(world: World3D, e: PlayEntity): void {
+    const s = e.scale;
+    this.scales.set(e.id, [...s] as Vec3);
+    if (e.body) {
+      const b = e.body;
+      this.motions.set(e.id, b.motion);
+      const desc: Partial<BodyDesc> & Record<string, unknown> = { motion: b.motion, position: e.position, rotation: e.rotation };
+      if (b.shape === 'box') {
+        const h = b.halfExtents ?? [0.5, 0.5, 0.5];
+        desc.shape = 'box';
+        desc.halfExtents = [h[0] * s[0], h[1] * s[1], h[2] * s[2]];
+      } else if (b.shape === 'sphere') {
+        desc.shape = 'sphere';
+        desc.radius = (b.radius ?? 0.5) * maxAbs(s);
+      } else {
+        desc.shape = 'capsule';
+        desc.radius = (b.radius ?? 0.5) * Math.max(s[0], s[2]);
+        desc.halfHeight = (b.halfHeight ?? 0.5) * s[1];
+      }
+      if (b.mass != null) desc.mass = b.mass;
+      this.bodies.set(e.id, world.addBody(desc as BodyDesc));
+    } else if (e.character) {
+      const c = e.character;
+      this.controller = world.createCharacterController({
+        position: e.position,
+        radius: c.radius * Math.max(s[0], s[2]),
+        halfHeight: c.halfHeight * s[1],
+        jumpSpeed: c.jumpSpeed,
+      });
+      this.characterId = e.id;
+      this.moveSpeed = c.moveSpeed;
+      // Start facing where the entity was authored (yaw about the Y axis).
+      this.heading = 2 * Math.atan2(e.rotation[1], e.rotation[3]);
+    }
+  }
+
+  get active(): boolean { return this.worldRef !== null; }
+  get grounded(): boolean { return this._grounded; }
+  get world(): World3D | null { return this.worldRef; }
+  get characterEntityId(): string | null { return this.characterId; }
+  /** Simulated poses for this frame, keyed by entity id. Static bodies are not included. */
+  get overrides(): ReadonlyMap<string, PlayPose> { return this._overrides; }
+  get bodyCount(): number { return this.bodies.size; }
+
+  /** Advances the simulation by `dt` seconds (clamped to MAX_STEP_SECONDS). */
+  step(dt: number, input: PlayInput = {}): void {
+    const world = this.worldRef;
+    if (!world) throw new Error('Play session is not active');
+    const step = Math.min(MAX_STEP_SECONDS, Math.max(0, Number.isFinite(dt) ? dt : 0));
+    const ctrl = this.controller;
+    if (ctrl) {
+      const dir = input.direction ?? [0, 0];
+      ctrl.move(dir, this.moveSpeed);
+      if (input.jump) ctrl.jump();
+      // Turn to face the direction of travel; standing still keeps the last heading.
+      if (Math.hypot(dir[0], dir[1]) > 1e-6) this.heading = Math.atan2(dir[0], dir[1]);
+    }
+    world.step(step);
+    for (const [id, handle] of this.bodies) {
+      if (this.motions.get(id) === 'static') continue;
+      const pose = world.getPose(handle);
+      this._overrides.set(id, { position: pose.position, rotation: pose.rotation, scale: this.scales.get(id) ?? [1, 1, 1] });
+    }
+    if (ctrl && this.characterId) {
+      this._grounded = ctrl.isGrounded();
+      this._overrides.set(this.characterId, {
+        position: ctrl.getPosition(),
+        rotation: [0, Math.sin(this.heading / 2), 0, Math.cos(this.heading / 2)],
+        scale: this.scales.get(this.characterId) ?? [1, 1, 1],
+      });
+    }
+  }
+
+  /** Requests a jump outside step(), for input that arrives between frames. */
+  jump(): boolean {
+    if (!this.controller) return false;
+    return this.controller.jump();
+  }
+
+  /** Destroys the world and clears all state. Safe to call more than once. */
+  stop(): void {
+    if (this.worldRef) this.worldRef.destroy();
+    this.worldRef = null;
+    this.bodies = new Map();
+    this.scales = new Map();
+    this.controller = null;
+    this.characterId = null;
+    this._grounded = false;
+    this._overrides = new Map();
+    this.motions = new Map();
+    this.heading = 0;
+  }
+}
+
+type Motion = 'dynamic' | 'kinematic' | 'static';

@@ -7,11 +7,12 @@ import { parseGltf } from "./engine/render/gltf.js";
 import { uploadModel } from "./engine/render/model.js";
 import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
+import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
 import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
-const $$ = (id) => document.getElementById(id);
+const $ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
 
 // ---- Tauri file dialog helpers -------------------------------------------------------------------
@@ -43,12 +44,14 @@ const state = {
 
 // Play-mode state. The scene snapshot is the copy restored on Stop.
 const play = {
-  active: false, world: null, bodies: new Map(), scales: new Map(), overrides: new Map(),
-  controller: null, charId: null, moveSpeed: 4, jumpSpeed: 6, snapshot: null,
-  keys: new Set(), last: 0, grounded: false,
+  session: null,    // engine PlaySession while playing; owns the Jolt world and simulated poses
+  snapshot: null,   // scene copy restored on Stop
+  keys: new Set(),
+  last: 0,          // timestamp of the previous frame
   audio: null,      // AudioEngine while playing
   voices: [],       // one entry per sound started by Play
 };
+const isPlaying = () => play.session !== null;
 
 // Undo and redo. Each committed edit stores a snapshot of the scene before and after it.
 const history = new CommandHistory(200);
@@ -75,7 +78,7 @@ function refreshStatus() {
   $("sScene").textContent = state.scene ? `Scene: ${state.scene.name}` : "";
   $("sCount").textContent = state.scene ? `Entities: ${state.scene.entities.length}` : "";
   $("sDrawn").textContent = state.scene ? `Drawn: ${state.stats.drawn}  Culled: ${state.stats.culled}` : "";
-  $("sDirty").textContent = play.active ? "PLAYING" : state.dirty ? "Unsaved changes" : (state.scene ? "Saved" : "");
+  $("sDirty").textContent = isPlaying() ? "PLAYING" : state.dirty ? "Unsaved changes" : (state.scene ? "Saved" : "");
 }
 
 function markDirty(label = "Edit") {
@@ -101,7 +104,7 @@ function resetHistory() {
 
 // Undo or redo one edit. Keeps the selection only if the entity still exists.
 function stepHistory(direction) {
-  if (play.active) return;
+  if (isPlaying()) return;
   const moved = direction === "undo" ? history.undo() : history.redo();
   if (!moved) { log(direction === "undo" ? "Nothing to undo" : "Nothing to redo"); return; }
   lastCommitted = structuredClone(state.scene);
@@ -149,13 +152,13 @@ function matrixFrom(pos, rot, scale) {
 }
 
 // World matrices from the hierarchy. During Play, entities with physics use the simulated pose
-// instead of their stored transform (play.overrides), so children follow their parents.
+// instead of their stored transform (the play session's overrides), so children follow their parents.
 function computeWorlds() {
   const byId = new Map(state.scene.entities.map((e) => [e.id, e]));
   const out = new Map();
   const world = (e) => {
     if (out.has(e.id)) return out.get(e.id);
-    const ov = play.active ? play.overrides.get(e.id) : null;
+    const ov = isPlaying() ? play.session.overrides.get(e.id) : null;
     let m = ov ? matrixFrom(ov.position, ov.rotation, ov.scale)
                : matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
     const parent = e.parent == null ? null : byId.get(e.parent);
@@ -242,60 +245,44 @@ function frameScene() {
 }
 
 // ---- Play mode ---------------------------------------------------------------------------------
-function physicsEntities() {
-  return state.scene.entities.filter((e) => e.body || e.character);
+// The simulation lives in the engine (PlaySession, src/game/runtime/play-session.ts). This section
+// resolves scene entities to world-space poses, turns keys into input, and plays scene sounds.
+function resolvePlayEntities() {
+  const rest = computeWorlds();
+  return state.scene.entities.filter((e) => e.body || e.character).map((e) => {
+    const m = rest.get(e.id);
+    return {
+      id: e.id,
+      name: e.name,
+      hasParent: e.parent != null,
+      body: e.body,
+      character: e.character,
+      position: [...mat4.getTranslation(vec3.create(), m)],
+      rotation: [...mat4.getRotation(quat.create(), m)],
+      scale: [...mat4.getScaling(vec3.create(), m)],
+    };
+  });
 }
-
-function maxAbs(v) { return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])); }
 
 async function startPlay() {
   requireProject();
-  if (play.active) return;
-  const phys = physicsEntities();
-  for (const e of phys) {
-    if (e.parent != null) throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
-  }
-  const characters = phys.filter((e) => e.character);
-  if (characters.length > 1) throw new Error("a scene can have only one player character");
-  if (phys.length === 0) log("No body or character in this scene: Play runs with nothing to simulate", "warn");
+  if (isPlaying()) return;
+  const entities = resolvePlayEntities();
+  if (entities.length === 0) log("No body or character in this scene: Play runs with nothing to simulate", "warn");
 
   const snapshot = structuredClone(state.scene);
-  const world = await createWorld3D({ gravity: [0, -9.81, 0] });
-  const rest = computeWorlds();
-  const bodies = new Map(), scales = new Map();
-  let controller = null, charId = null, moveSpeed = 4, jumpSpeed = 6;
+  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0] });
+  let audioEngine = null;
   try {
-    for (const e of phys) {
-      const m = rest.get(e.id);
-      const position = [...mat4.getTranslation(vec3.create(), m)];
-      const rotation = [...mat4.getRotation(quat.create(), m)];
-      const s = [...mat4.getScaling(vec3.create(), m)];
-      scales.set(e.id, s);
-      if (e.body) {
-        const b = e.body;
-        const desc = { motion: b.motion, position, rotation };
-        if (b.shape === "box") desc.shape = "box", desc.halfExtents = [b.halfExtents[0] * s[0], b.halfExtents[1] * s[1], b.halfExtents[2] * s[2]];
-        else if (b.shape === "sphere") desc.shape = "sphere", desc.radius = b.radius * maxAbs(s);
-        else desc.shape = "capsule", desc.radius = b.radius * Math.max(s[0], s[2]), desc.halfHeight = b.halfHeight * s[1];
-        if (b.mass != null) desc.mass = b.mass;
-        bodies.set(e.id, world.addBody(desc));
-      } else {
-        const c = e.character;
-        controller = world.createCharacterController({
-          position, radius: c.radius * Math.max(s[0], s[2]), halfHeight: c.halfHeight * s[1], jumpSpeed: c.jumpSpeed,
-        });
-        charId = e.id; moveSpeed = c.moveSpeed; jumpSpeed = c.jumpSpeed;
-      }
-    }
+    audioEngine = await startAudio();
   } catch (err) {
-    world.destroy();
+    session.stop();
     throw err;
   }
-  const audioEngine = await startAudio();
-  Object.assign(play, { active: true, world, bodies, scales, overrides: new Map(), controller, charId, moveSpeed, jumpSpeed, snapshot, keys: new Set(), last: performance.now(), grounded: false, audio: audioEngine });
+  Object.assign(play, { session, snapshot, keys: new Set(), last: performance.now(), audio: audioEngine });
   document.body.dataset.mode = "play";
   document.activeElement?.blur(); // keep Space from activating the focused toolbar button
-  log(`Play started: ${phys.length} physics entit${phys.length === 1 ? "y" : "ies"}. Esc stops.`);
+  log(`Play started: ${entities.length} physics entit${entities.length === 1 ? "y" : "ies"}. Esc stops.`);
   refreshAll();
   requestAnimationFrame(playTick);
 }
@@ -338,12 +325,11 @@ function stopAudio() {
 }
 
 function stopPlay() {
-  if (!play.active) return;
-  play.active = false;
+  if (!isPlaying()) return;
   stopAudio();
-  play.world.destroy();
+  play.session.stop();
   state.scene = play.snapshot;
-  play.snapshot = null; play.world = null; play.controller = null; play.bodies = new Map(); play.overrides = new Map(); play.keys = new Set();
+  play.session = null; play.snapshot = null; play.keys = new Set();
   state.worldDirty = true;
   if (!state.scene.entities.some((e) => e.id === state.selected)) state.selected = null;
   document.body.dataset.mode = "edit";
@@ -352,30 +338,15 @@ function stopPlay() {
 }
 
 function playTick(now) {
-  if (!play.active) return;
-  const dt = Math.min(0.05, Math.max(0, (now - play.last) / 1000));
+  if (!isPlaying()) return;
+  const dt = (now - play.last) / 1000;
   play.last = now;
-  const ctrl = play.controller;
-  if (ctrl) {
-    // Movement is relative to the camera: forward is away from the camera, right is to its right.
-    const fwd = [-Math.sin(yaw), -Math.cos(yaw)], right = [Math.cos(yaw), -Math.sin(yaw)];
-    const f = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
-    const r = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
-    ctrl.move([fwd[0] * f + right[0] * r, fwd[1] * f + right[1] * r], play.moveSpeed);
-  }
-  play.world.step(dt);
-  for (const [id, h] of play.bodies) {
-    const e = state.scene.entities.find((x) => x.id === id);
-    if (!e || e.body.motion === "static") continue;
-    const pose = play.world.getPose(h);
-    play.overrides.set(id, { position: pose.position, rotation: pose.rotation, scale: play.scales.get(id) });
-  }
-  if (ctrl) {
-    const pos = ctrl.getPosition();
-    play.grounded = ctrl.isGrounded();
-    play.overrides.set(play.charId, { position: pos, rotation: [0, 0, 0, 1], scale: play.scales.get(play.charId) });
-    centre = [...pos];
-  }
+  // Movement is relative to the camera. Keys give the axes; the engine turns them into a world direction.
+  const forward = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
+  const right = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
+  play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw) });
+  const hero = play.session.characterEntityId;
+  if (hero != null) centre = [...play.session.overrides.get(hero).position];
   state.worldDirty = true;
   requestRender();
   requestAnimationFrame(playTick);
@@ -383,25 +354,28 @@ function playTick(now) {
 
 // Read-only hook for the end-to-end test: current simulated positions, not the stored scene.
 window.winterEditor = {
-  mode: () => (play.active ? "play" : "edit"),
-  bodies: () => (play.world ? play.world.bodyCount() : 0),
-  wasmHeapBytes: () => (play.world ? play.world.memoryStats().wasmHeapBytes : 0),
+  mode: () => (isPlaying() ? "play" : "edit"),
+  bodies: () => (isPlaying() ? play.session.world.bodyCount() : 0),
+  wasmHeapBytes: () => (isPlaying() ? play.session.world.memoryStats().wasmHeapBytes : 0),
   audio: () => ({ voices: play.voices.map((v) => ({ entity: v.entity, asset: v.asset })), contextState: play.audio?.context?.state ?? null }),
   scene: () => structuredClone(state.scene),
   playState: () => {
+    const overrides = isPlaying() ? play.session.overrides : new Map();
     const named = {};
-    for (const [id] of play.bodies) {
-      const e = state.scene.entities.find((x) => x.id === id);
-      named[e.name] = play.overrides.get(id)?.position ?? null;
+    if (isPlaying()) {
+      for (const e of state.scene.entities) {
+        if (e.body) named[e.name] = overrides.get(e.id)?.position ?? null;
+      }
     }
-    const c = play.charId != null ? state.scene.entities.find((x) => x.id === play.charId) : null;
-    return { bodies: named, character: c ? play.overrides.get(c.id)?.position ?? null : null, grounded: play.grounded };
+    const charId = isPlaying() ? play.session.characterEntityId : null;
+    const c = charId != null ? state.scene.entities.find((x) => x.id === charId) : null;
+    return { bodies: named, character: c ? overrides.get(c.id)?.position ?? null : null, grounded: isPlaying() && play.session.grounded };
   },
 };
 
 // ---- project lifecycle -------------------------------------------------------------------------
 function closeProject() {
-  if (play.active) stopPlay();
+  if (isPlaying()) stopPlay();
   for (const gpu of state.gpu.values()) gpu.dispose();
   state.gpu.clear();
   state.failed.clear();
@@ -482,7 +456,7 @@ async function createProject() {
 
 async function saveScene() {
   requireProject();
-  if (play.active) throw new Error("stop Play before saving");
+  if (isPlaying()) throw new Error("stop Play before saving");
   await invoke("scene_save", { path: state.root, scene: state.scenePath, data: state.scene });
   state.dirty = false;
   log(`Saved ${state.scenePath}`);
@@ -561,7 +535,7 @@ function refreshTree() {
       li.textContent = "\u00a0\u00a0".repeat(depth) + e.name;
       if (e.id === state.selected) li.classList.add("sel");
       if (e.mesh && state.failed.has(e.mesh)) li.classList.add("missing");
-      li.addEventListener("click", () => { if (!play.active) { state.selected = e.id; refreshAll(); } });
+      li.addEventListener("click", () => { if (!isPlaying()) { state.selected = e.id; refreshAll(); } });
       tree.appendChild(li);
       visit(e.id, depth + 1);
     }
@@ -606,16 +580,16 @@ function bodyValues(b) {
 
 function refreshInspector() {
   const e = selectedEntity();
-  const on = !!e && !play.active;
+  const on = !!e && !isPlaying();
   const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop"];
   for (const id of editable) $(id).disabled = !on;
   $("btnAddChild").disabled = !on;
   $("btnDelete").disabled = !on;
-  $("btnAdd").disabled = !state.scene || play.active;
-  $("btnSave").disabled = !state.scene || play.active;
-  $("btnImport").disabled = !state.scene || play.active;
-  $("btnPlay").disabled = !state.scene || play.active;
-  $("btnStop").disabled = !play.active;
+  $("btnAdd").disabled = !state.scene || isPlaying();
+  $("btnSave").disabled = !state.scene || isPlaying();
+  $("btnImport").disabled = !state.scene || isPlaying();
+  $("btnPlay").disabled = !state.scene || isPlaying();
+  $("btnStop").disabled = !isPlaying();
   if (!on) {
     for (const id of ["fName", "px", "py", "pz", "sx", "sy", "sz", "b1", "b2", "b3", "cR", "cH", "cS", "cJ"]) $(id).value = "";
     $("bMotion").value = ""; $("bShape").value = "box"; $("cOn").checked = false;
@@ -623,7 +597,7 @@ function refreshInspector() {
     $("fParent").textContent = "none";
     $("fRot").textContent = "";
     $("fMesh").textContent = "";
-    $("fNote").textContent = play.active ? "Playing. Stop to edit the scene." : state.scene ? "Select an entity in the hierarchy." : "";
+    $("fNote").textContent = isPlaying() ? "Playing. Stop to edit the scene." : state.scene ? "Select an entity in the hierarchy." : "";
     $("bLabel").textContent = "Half size";
     return;
   }
@@ -850,12 +824,12 @@ const typing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeEle
 
 window.addEventListener("keydown", (ev) => {
   const k = ev.key.toLowerCase();
-  if (play.active) {
+  if (isPlaying()) {
     if (k === "escape") { ev.preventDefault(); run(async () => stopPlay())(); return; }
     if (typing()) return;
     if (k === " ") {
       ev.preventDefault();
-      if (!ev.repeat && play.controller) play.controller.jump();
+      if (!ev.repeat && isPlaying()) play.session.jump();
     }
     play.keys.add(k);
     return;
