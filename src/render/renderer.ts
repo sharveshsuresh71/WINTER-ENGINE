@@ -104,6 +104,7 @@ export class Renderer {
   private shadowMap?: DirectionalShadowMap;
   private lightViewProjection = new Float32Array(16);
   private clearColor: [number, number, number, number] = [0.52, 0.72, 0.9, 1];
+  private disposed = false;
 
   constructor(canvas: HTMLCanvasElement, options: { antialias?: boolean } = {}) {
     const gl = canvas.getContext("webgl2", { antialias: options.antialias ?? true, depth: true });
@@ -125,6 +126,25 @@ export class Renderer {
     this.resize();
   }
 
+  /**
+   * Frees the shader program and the renderer's default texture. The shadow map is borrowed
+   * through setShadowMap, so the caller owns and disposes it. Idempotent. Drawing after this throws.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.gl.deleteProgram(this.program);
+    this.gl.deleteTexture(this.defaultTexture);
+  }
+
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  private assertAlive(): void {
+    if (this.disposed) throw new Error("Renderer is disposed");
+  }
+
   // Matches the backing store to the CSS size and device pixel ratio. Returns true if it changed.
   resize(): boolean {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -143,6 +163,7 @@ export class Renderer {
 
   // Clears and sets per-frame state. Call before any drawMesh for a frame.
   beginFrame(camera: PerspectiveCamera, light: DirectionalLight): void {
+    this.assertAlive();
     const gl = this.gl;
     camera.aspect = this.canvas.width / Math.max(1, this.canvas.height);
     camera.update();
@@ -177,6 +198,7 @@ export class Renderer {
 
   // Draws a mesh unless its transformed bounds lie fully outside the frustum.
   drawMesh(mesh: Mesh, model: Mat4, material: Material): boolean {
+    this.assertAlive();
     const visible = aabbInFrustum(this.frustumPlanes, ...transformedBounds(model, mesh.min, mesh.max));
     if (!visible) {
       this.stats.culled++;
@@ -210,6 +232,7 @@ export class Renderer {
   }
 
   endFrame(): FrameStats {
+    this.assertAlive();
     return { ...this.stats };
   }
 }

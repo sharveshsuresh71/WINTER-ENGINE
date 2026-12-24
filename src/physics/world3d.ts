@@ -1,12 +1,18 @@
 // 3D physics for Winter, built on Jolt (MIT) through the `jolt-physics` WASM build.
-// Entities are linked by id; the rest of the engine never touches Jolt objects.
+// `world3d.ts` is the single physics authority: it owns the Jolt interface, the rigid
+// bodies, the character controllers and the fixed-timestep loop. The rest of the engine
+// talks to this module through handles and plain arrays, never through Jolt objects
+// (the `jolt`, `system` and `bi` fields are legacy escape hatches kept for existing callers).
 // Jolt's embind classes are typed loosely here (`any`); the public API below is typed.
 import Jolt from "jolt-physics";
 
-export const LAYER_STATIC = 0;
-export const LAYER_MOVING = 1;
-const OBJECT_LAYERS = 2;
-const BP_LAYERS = 2;
+// Object layers. Static and dynamic bodies keep their original values (0 and 1).
+export const LAYER_STATIC = 0;      // level geometry, heightfields, kinematic bodies
+export const LAYER_MOVING = 1;      // dynamic rigid bodies
+export const LAYER_CHARACTER = 2;   // CharacterVirtual controllers (not rigid bodies)
+export const LAYER_GHOST = 3;       // bodies that rigid bodies hit but characters pass through
+const OBJECT_LAYERS = 4;
+const BP_LAYERS = 2;                // broadphase 0 = non-moving, 1 = moving
 
 export type Vec3 = [number, number, number];
 export type Quat = [number, number, number, number];
@@ -26,6 +32,8 @@ export type BodyDesc = ShapeDesc & {
   friction?: number;
   restitution?: number;
   mass?: number;
+  /** Characters walk through this body; other rigid bodies still collide with it. */
+  passThroughCharacters?: boolean;
 };
 
 export interface HeightFieldDesc {
@@ -41,26 +49,54 @@ export interface RayHit {
   point: Vec3;
 }
 
+/** A rigid-body contact. `a` and `b` are body handles; undefined for a body this world does not own. */
 export interface ContactEvent {
   type: "contactAdded";
-  a: unknown;
-  b: unknown;
+  a: Handle | undefined;
+  b: Handle | undefined;
 }
 
-export interface CharacterOptions {
+export interface CharacterControllerOptions {
   position?: Vec3;
-  radius?: number;
-  halfHeight?: number;
-  jumpSpeed?: number;
-  mass?: number;
+  rotation?: Quat;
+  radius?: number;          // capsule radius, metres (> 0)
+  halfHeight?: number;      // capsule half height of the cylinder part, metres (>= 0)
+  mass?: number;            // kg (> 0); used when the controller pushes dynamic bodies
+  maxSlopeDegrees?: number; // walkable slope limit, (0, 90)
+  stepHeight?: number;      // tallest step the controller climbs, metres (>= 0)
+  snapDistance?: number;    // how far it sticks to the floor going down, metres (>= 0)
+  jumpSpeed?: number;       // upward speed when jumping, m/s (> 0)
+  gravity?: Vec3;           // per-controller gravity; defaults to the world gravity
 }
 
+export interface CharacterController {
+  readonly handle: Handle;
+  /** Horizontal move direction [x, z] (normalised internally) at `speed` m/s. Vertical velocity is kept. */
+  move(direction: [number, number], speed: number): void;
+  /** Jump if grounded. Returns true when a jump started. */
+  jump(): boolean;
+  setVelocity(v: Vec3): void;
+  getVelocity(): Vec3;
+  setGravity(g: Vec3): void;
+  setGroundSnap(distance: number): void;
+  isGrounded(): boolean;
+  getPosition(): Vec3;
+  setPosition(p: Vec3): void;
+  getRotation(): Quat;
+  setRotation(q: Quat): void;
+  setEnabled(enabled: boolean): void;
+  isEnabled(): boolean;
+  isDisposed(): boolean;
+  dispose(): void;
+}
+
+// Legacy names kept for existing callers (third-person demo, game tests).
+export type CharacterOptions = CharacterControllerOptions;
 export interface MoveOptions {
   direction?: [number, number];
   speed?: number;
   jump?: boolean;
 }
-
 export interface CharacterState {
   position: Vec3;
   velocity: Vec3;
@@ -68,43 +104,87 @@ export interface CharacterState {
   grounded: boolean;
 }
 
-interface CharacterInfo {
-  halfHeight: number;
-  radius: number;
-  jumpSpeed: number;
+export interface WorldMemoryStats {
+  /** Size of the WASM heap in bytes. It only grows; use it to watch for leaks over many cycles. */
+  wasmHeapBytes: number;
+  bodies: number;
+  controllers: number;
 }
 
 export interface World3D {
-  jolt: any;
-  system: any;
-  bi: any;
+  readonly fixedTimestep: number;
   addBody(desc: BodyDesc): Handle;
   removeBody(handle: Handle): void;
   getPose(handle: Handle): { position: Vec3; rotation: Quat };
   setPose(handle: Handle, position: Vec3, rotation?: Quat): void;
   setLinearVelocity(handle: Handle, v: Vec3): void;
   raycast(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null;
-  step(dt: number, substeps?: number): void;
+  /** Advances by `dt` seconds in fixed steps. Returns the number of fixed steps run. */
+  step(dt: number, substeps?: number): number;
   drainEvents(): ContactEvent[];
   destroy(): void;
+  /** Rigid bodies plus character controllers. */
   bodyCount(): number;
-  addCharacter(opts?: CharacterOptions): Handle;
+  memoryStats(): WorldMemoryStats;
+  createCharacterController(opts?: CharacterControllerOptions): CharacterController;
+  addCharacter(opts?: CharacterControllerOptions): Handle;
   moveCharacter(handle: Handle, opts?: MoveOptions): void;
   characterState(handle: Handle): CharacterState;
   addHeightField(desc: HeightFieldDesc): Handle;
 }
 
-export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies = 4096 } = {}): Promise<World3D> {
+const DEFAULT_FIXED_TIMESTEP = 1 / 60;
+const MAX_FIXED_STEPS_PER_CALL = 120;  // 2 s of simulation at 60 Hz; a longer frame drops the backlog
+const STEP_EPSILON = 1e-9;
+const DEG = Math.PI / 180;
+
+function isFiniteVec(v: unknown, n: number): v is number[] {
+  return Array.isArray(v) && v.length === n && v.every(x => typeof x === "number" && Number.isFinite(x));
+}
+function requireVec(name: string, v: unknown, n: number): void {
+  if (!isFiniteVec(v, n)) throw new RangeError(`${name} must be an array of ${n} finite numbers`);
+}
+function requirePositive(name: string, v: unknown): void {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) throw new RangeError(`${name} must be a finite number > 0, got ${String(v)}`);
+}
+function requireNonNegative(name: string, v: unknown): void {
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0) throw new RangeError(`${name} must be a finite number >= 0, got ${String(v)}`);
+}
+
+export async function createWorld3D({
+  gravity = [0, -9.81, 0] as Vec3,
+  maxBodies = 4096,
+  fixedTimestep = DEFAULT_FIXED_TIMESTEP,
+} = {}): Promise<World3D> {
+  requireVec("gravity", gravity, 3);
+  requirePositive("fixedTimestep", fixedTimestep);
+  const FIXED = fixedTimestep;
   const jolt: any = await (Jolt as any)();
 
+  // Collision matrix. Everything is set explicitly so no pair depends on a library default.
+  //   static   : collides with moving and characters
+  //   moving   : collides with static, moving, characters and ghosts
+  //   character: collides with static, moving and other characters, not ghosts
+  //   ghost    : collides with moving bodies only
+  const enabledPairs: [number, number][] = [
+    [LAYER_STATIC, LAYER_MOVING],
+    [LAYER_STATIC, LAYER_CHARACTER],
+    [LAYER_MOVING, LAYER_MOVING],
+    [LAYER_MOVING, LAYER_CHARACTER],
+    [LAYER_MOVING, LAYER_GHOST],
+    [LAYER_CHARACTER, LAYER_CHARACTER],
+  ];
   const pairFilter = new jolt.ObjectLayerPairFilterTable(OBJECT_LAYERS);
-  pairFilter.EnableCollision(LAYER_STATIC, LAYER_MOVING);
-  pairFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING);
-  pairFilter.DisableCollision(LAYER_STATIC, LAYER_STATIC);
+  for (let a = 0; a < OBJECT_LAYERS; a++) {
+    for (let b = 0; b < OBJECT_LAYERS; b++) {
+      const on = enabledPairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+      if (on) pairFilter.EnableCollision(a, b); else pairFilter.DisableCollision(a, b);
+    }
+  }
 
+  const bpOf = (layer: number) => (layer === LAYER_MOVING || layer === LAYER_CHARACTER ? 1 : 0);
   const bpLayers = new jolt.BroadPhaseLayerInterfaceTable(OBJECT_LAYERS, BP_LAYERS);
-  bpLayers.MapObjectToBroadPhaseLayer(LAYER_STATIC, new jolt.BroadPhaseLayer(0));
-  bpLayers.MapObjectToBroadPhaseLayer(LAYER_MOVING, new jolt.BroadPhaseLayer(1));
+  for (let l = 0; l < OBJECT_LAYERS; l++) bpLayers.MapObjectToBroadPhaseLayer(l, new jolt.BroadPhaseLayer(bpOf(l)));
   const objVsBp = new jolt.ObjectVsBroadPhaseLayerFilterTable(bpLayers, BP_LAYERS, pairFilter, OBJECT_LAYERS);
 
   const settings = new jolt.JoltSettings();
@@ -120,21 +200,44 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
   const system = ji.GetPhysicsSystem();
   system.SetGravity(new jolt.Vec3(...gravity));
   const bi = system.GetBodyInterface();
+  const tempAllocator = ji.GetTempAllocator();
 
-  // Collision events: Jolt calls these during Step; we queue them for the game.
+  // Collision events for rigid bodies: Jolt calls these during Step; we queue them for the game.
   const events: ContactEvent[] = [];
   const listener = new jolt.ContactListenerJS();
   listener.OnContactValidate = () => jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
   listener.OnContactPersisted = () => {};
   listener.OnContactRemoved = () => {};
-  listener.OnContactAdded = (b1: unknown, b2: unknown) => {
-    events.push({ type: "contactAdded", a: b1, b: b2 });
+  listener.OnContactAdded = (b1: number, b2: number) => {
+    events.push({ type: "contactAdded", a: byPointer.get(b1), b: byPointer.get(b2) });
   };
   system.SetContactListener(listener);
 
-  const bodies = new Map<Handle, any>();     // handle -> Jolt body
+  // Shared filters for character queries. Each character queries with its own layer.
+  const charBpFilter = new jolt.DefaultBroadPhaseLayerFilter(objVsBp, LAYER_CHARACTER);
+  const charObjFilter = new jolt.DefaultObjectLayerFilter(pairFilter, LAYER_CHARACTER);
+  const charBodyFilter = new jolt.BodyFilter();
+  const charShapeFilter = new jolt.ShapeFilter();
+  const charVsChar = new jolt.CharacterVsCharacterCollisionSimple();
+
+  const bodies = new Map<Handle, any>();      // handle -> Jolt body
   const byJoltId = new Map<number, Handle>(); // Jolt body index -> handle
+  // Contact callbacks identify bodies by their native pointer. That pointer stays inside this
+  // module: it is mapped to a handle before anything reaches the public API.
+  const byPointer = new Map<number, Handle>();
+  let pointerKey: string | undefined;
   let nextHandle = 1;
+
+  function pointerOf(body: any): number {
+    if (pointerKey === undefined) {
+      const keys = Object.keys(body);
+      if (keys.length !== 1 || typeof body[keys[0]] !== "number") {
+        throw new Error("unsupported jolt-physics binding: body pointer not found; contact handles unavailable");
+      }
+      pointerKey = keys[0];
+    }
+    return body[pointerKey];
+  }
 
   function makeShape(desc: ShapeDesc): any {
     switch (desc.shape) {
@@ -149,12 +252,15 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
     const handle = nextHandle++;
     bodies.set(handle, body);
     byJoltId.set(body.GetID().GetIndex(), handle);
+    byPointer.set(pointerOf(body), handle);
     return handle;
   }
 
   function addBody(desc: BodyDesc): Handle {
+    assertAlive();
     const motion: Motion = desc.motion ?? (desc.dynamic === false ? "static" : "dynamic");
-    const layer = motion === "dynamic" ? LAYER_MOVING : LAYER_STATIC;
+    const layer = desc.passThroughCharacters ? LAYER_GHOST
+      : motion === "dynamic" ? LAYER_MOVING : LAYER_STATIC;
     const motionType = motion === "dynamic" ? jolt.EMotionType_Dynamic
       : motion === "kinematic" ? jolt.EMotionType_Kinematic : jolt.EMotionType_Static;
     const creation = new jolt.BodyCreationSettings(
@@ -180,6 +286,7 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
   // heights: row-major, index = z * sampleCount + x. cellSize: metres per cell.
   // The grid is centred on `position` in x and z, so it lines up with the rendered terrain.
   function addHeightField({ heights, sampleCount, cellSize = 1, position = [0, 0, 0] }: HeightFieldDesc): Handle {
+    assertAlive();
     if (!Number.isInteger(sampleCount) || sampleCount < 4) {
       throw new RangeError(`heightfield sampleCount must be an integer >= 4, got ${sampleCount}`);
     }
@@ -221,6 +328,7 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
     bi.DestroyBody(body.GetID());
     bodies.delete(handle);
     byJoltId.delete(body.GetID().GetIndex());
+    byPointer.delete(pointerOf(body));
   }
 
   function getPose(handle: Handle) {
@@ -240,6 +348,8 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
   }
 
   // Raycast: returns { handle, distance, point } for the closest hit, or null.
+  // Queries from the moving layer, so it hits static, moving and ghost bodies. Character
+  // controllers are not bodies and are not hit.
   function raycast(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null {
     const ray = new jolt.RRayCast(
       new jolt.RVec3(...origin),
@@ -268,76 +378,312 @@ export async function createWorld3D({ gravity = [0, -9.81, 0] as Vec3, maxBodies
     return { handle, distance: fraction * maxDistance, point };
   }
 
-  function step(dt: number, substeps = 1): void {
-    ji.Step(dt, substeps);
+  // ---- Character controllers (Jolt CharacterVirtual) -------------------------------------
+
+  interface ControllerRecord {
+    handle: Handle;
+    cv: any;                 // Jolt CharacterVirtual
+    extSettings: any;        // Jolt ExtendedUpdateSettings (step-up and ground snap)
+    gravity: Vec3;           // m/s^2, applied by the controller each fixed step
+    gravityVec: any;         // Jolt Vec3 passed to ExtendedUpdate, rebuilt by setGravity
+    halfHeight: number;
+    radius: number;
+    jumpSpeed: number;
+    enabled: boolean;
+    disposed: boolean;
+  }
+  const controllers = new Map<Handle, ControllerRecord>();
+
+  // Reads the components of a Vec3/RVec3 returned by a CharacterVirtual getter. The wrapper is
+  // NOT destroyed: calling jolt.destroy on these returned values corrupts WASM memory (measured:
+  // "memory access out of bounds" after GetPosition on a character that had moved into a wall).
+  function readVec(v: any): Vec3 {
+    return [v.GetX(), v.GetY(), v.GetZ()];
+  }
+
+  function setExtSettings(rec: ControllerRecord, stepHeight: number, snap: number): void {
+    const up = new jolt.Vec3(0, stepHeight, 0);
+    const down = new jolt.Vec3(0, -snap, 0);
+    const zero = new jolt.Vec3(0, 0, 0);
+    rec.extSettings.mWalkStairsStepUp = up;
+    rec.extSettings.mStickToFloorStepDown = down;
+    rec.extSettings.mWalkStairsStepDownExtra = zero;
+    jolt.destroy(up); jolt.destroy(down); jolt.destroy(zero);
+  }
+
+  function createCharacterController(opts: CharacterControllerOptions = {}): CharacterController {
+    assertAlive();
+    const {
+      position = [0, 1, 0], rotation = [0, 0, 0, 1], radius = 0.3, halfHeight = 0.6, mass = 70,
+      maxSlopeDegrees = 45, stepHeight = 0.3, snapDistance = 0.3, jumpSpeed = 5, gravity: g,
+    } = opts;
+    requireVec("position", position, 3);
+    requireVec("rotation", rotation, 4);
+    const qlen = Math.hypot(...rotation);
+    if (Math.abs(qlen - 1) > 1e-4) throw new RangeError(`rotation must be a unit quaternion, length ${qlen}`);
+    requirePositive("radius", radius);
+    requireNonNegative("halfHeight", halfHeight);
+    requirePositive("mass", mass);
+    if (typeof maxSlopeDegrees !== "number" || !(maxSlopeDegrees > 0 && maxSlopeDegrees < 90)) {
+      throw new RangeError(`maxSlopeDegrees must be in (0, 90), got ${String(maxSlopeDegrees)}`);
+    }
+    requireNonNegative("stepHeight", stepHeight);
+    requireNonNegative("snapDistance", snapDistance);
+    requirePositive("jumpSpeed", jumpSpeed);
+    const gravityArr: Vec3 = g ?? [...gravity] as Vec3;
+    requireVec("gravity", gravityArr, 3);
+
+    const shapeResult = new jolt.CapsuleShapeSettings(halfHeight, radius).Create();
+    const shape = shapeResult.Get();
+    const cs = new jolt.CharacterVirtualSettings();
+    cs.mShape = shape;
+    cs.mMaxSlopeAngle = maxSlopeDegrees * DEG;   // Jolt takes radians
+    cs.mMass = mass;
+    const up = new jolt.Vec3(0, 1, 0);
+    cs.mUp = up;
+    const rpos = new jolt.RVec3(...position);
+    const rrot = new jolt.Quat(...rotation);
+    const cv = new jolt.CharacterVirtual(cs, rpos, rrot, system);
+    jolt.destroy(rrot); jolt.destroy(rpos); jolt.destroy(up);
+    jolt.destroy(cs);
+    jolt.destroy(shapeResult);
+    cv.SetCharacterVsCharacterCollision(charVsChar);
+    charVsChar.Add(cv);
+
+    const extSettings = new jolt.ExtendedUpdateSettings();
+    extSettings.mWalkStairsMinStepForward = 0.02;
+    extSettings.mWalkStairsStepForwardTest = 0.15;
+    extSettings.mWalkStairsCosAngleForwardContact = Math.cos(75 * DEG);
+
+    const handle = nextHandle++;
+    const rec: ControllerRecord = {
+      handle, cv, extSettings, gravity: gravityArr, gravityVec: new jolt.Vec3(...gravityArr),
+      halfHeight, radius, jumpSpeed, enabled: true, disposed: false,
+    };
+    setExtSettings(rec, stepHeight, snapDistance);
+    controllers.set(handle, rec);
+    return makeController(rec);
+  }
+
+  function live(rec: ControllerRecord): ControllerRecord {
+    if (rec.disposed) throw new Error(`character controller ${rec.handle} is disposed`);
+    return rec;
+  }
+
+  function makeController(rec: ControllerRecord): CharacterController {
+    const { cv } = rec;
+    return {
+      get handle() { return rec.handle; },
+      move(direction, speed) {
+        live(rec);
+        requireVec("direction", direction, 2);
+        requireNonNegative("speed", speed);
+        const len = Math.hypot(direction[0], direction[1]);
+        const k = len > 1e-9 ? speed / len : 0;
+        const vy = readVec(cv.GetLinearVelocity())[1];
+        const v = new jolt.Vec3(direction[0] * k, vy, direction[1] * k);
+        cv.SetLinearVelocity(v);
+        jolt.destroy(v);
+      },
+      jump() {
+        live(rec);
+        if (!isGroundedRec(rec)) return false;
+        const cur = readVec(cv.GetLinearVelocity());
+        const v = new jolt.Vec3(cur[0], rec.jumpSpeed, cur[2]);
+        cv.SetLinearVelocity(v);
+        jolt.destroy(v);
+        return true;
+      },
+      setVelocity(v) {
+        live(rec);
+        requireVec("velocity", v, 3);
+        const jv = new jolt.Vec3(...v);
+        cv.SetLinearVelocity(jv);
+        jolt.destroy(jv);
+      },
+      getVelocity() { live(rec); return readVec(cv.GetLinearVelocity()); },
+      setGravity(gv) {
+        live(rec);
+        requireVec("gravity", gv, 3);
+        jolt.destroy(rec.gravityVec);
+        rec.gravity = [gv[0], gv[1], gv[2]];
+        rec.gravityVec = new jolt.Vec3(...gv);
+      },
+      setGroundSnap(distance) {
+        live(rec);
+        requireNonNegative("snapDistance", distance);
+        const down = new jolt.Vec3(0, -distance, 0);
+        rec.extSettings.mStickToFloorStepDown = down;
+        jolt.destroy(down);
+      },
+      isGrounded() { live(rec); return isGroundedRec(rec); },
+      getPosition() { live(rec); return readVec(cv.GetPosition()); },
+      setPosition(p) {
+        live(rec);
+        requireVec("position", p, 3);
+        const rp = new jolt.RVec3(...p);
+        cv.SetPosition(rp);
+        jolt.destroy(rp);
+      },
+      getRotation() {
+        live(rec);
+        const r = cv.GetRotation();
+        return [r.GetX(), r.GetY(), r.GetZ(), r.GetW()];
+      },
+      setRotation(q) {
+        live(rec);
+        requireVec("rotation", q, 4);
+        const ql = Math.hypot(...q);
+        if (Math.abs(ql - 1) > 1e-4) throw new RangeError(`rotation must be a unit quaternion, length ${ql}`);
+        const jq = new jolt.Quat(...q);
+        cv.SetRotation(jq);
+        jolt.destroy(jq);
+      },
+      setEnabled(enabled) {
+        live(rec);
+        if (typeof enabled !== "boolean") throw new TypeError("setEnabled expects a boolean");
+        rec.enabled = enabled;
+      },
+      isEnabled() { live(rec); return rec.enabled; },
+      isDisposed() { return rec.disposed; },
+      dispose() { disposeController(rec); },
+    };
+  }
+
+  function isGroundedRec(rec: ControllerRecord): boolean {
+    return rec.cv.GetGroundState() === jolt.EGroundState_OnGround;
+  }
+
+  // Idempotent. Removes the controller from the character-vs-character set and frees its Jolt objects.
+  function disposeController(rec: ControllerRecord): void {
+    if (rec.disposed) return;
+    rec.disposed = true;
+    charVsChar.Remove(rec.cv);
+    controllers.delete(rec.handle);
+    jolt.destroy(rec.extSettings);
+    jolt.destroy(rec.gravityVec);
+    jolt.destroy(rec.cv);
+  }
+
+  // Legacy wrappers. They use the same controller implementation, so there is one movement path.
+  function addCharacter(opts: CharacterControllerOptions = {}): Handle {
+    return createCharacterController(opts).handle;
+  }
+
+  function recordOf(handle: Handle): ControllerRecord {
+    const rec = controllers.get(handle);
+    if (!rec) throw new Error(`Handle ${handle} is not a character`);
+    return rec;
+  }
+
+  function moveCharacter(handle: Handle, { direction = [0, 0], speed = 4, jump = false }: MoveOptions = {}): void {
+    const c = makeController(live(recordOf(handle)));
+    c.move(direction as [number, number], speed);
+    if (jump) c.jump();
+  }
+
+  function characterState(handle: Handle): CharacterState {
+    const rec = live(recordOf(handle));
+    const c = makeController(rec);
+    const position = c.getPosition();
+    const velocity = c.getVelocity();
+    return {
+      position,
+      velocity,
+      feetY: position[1] - rec.halfHeight - rec.radius,
+      grounded: isGroundedRec(rec),
+    };
+  }
+
+  // ---- Fixed-timestep simulation -----------------------------------------------------------
+
+  let accumulator = 0;
+  let totalFixedSteps = 0;
+
+  function simulateFixed(substeps: number): void {
+    // Characters first: CharacterVirtual needs the current broadphase before the rigid bodies step.
+    for (const rec of controllers.values()) {
+      if (!rec.enabled) continue;
+      // Measured in this jolt-physics build: CharacterVirtual::Update does not integrate the
+      // gravity argument into the velocity, so the controller does it. Airborne characters
+      // gain gravity * dt; grounded characters do not keep a downward velocity (Jolt keeps
+      // them on the floor through the ground contact and stick-to-floor step).
+      const v = readVec(rec.cv.GetLinearVelocity());
+      if (rec.cv.GetGroundState() === jolt.EGroundState_OnGround) {
+        if (v[1] < 0) v[1] = 0;
+      } else {
+        v[0] += rec.gravity[0] * FIXED;
+        v[1] += rec.gravity[1] * FIXED;
+        v[2] += rec.gravity[2] * FIXED;
+      }
+      const jv = new jolt.Vec3(v[0], v[1], v[2]);
+      rec.cv.SetLinearVelocity(jv);
+      jolt.destroy(jv);
+      rec.cv.ExtendedUpdate(
+        FIXED, rec.gravityVec, rec.extSettings,
+        charBpFilter, charObjFilter, charBodyFilter, charShapeFilter, tempAllocator,
+      );
+    }
+    ji.Step(FIXED, substeps);
+    totalFixedSteps++;
+  }
+
+  // Runs whole fixed steps for the time given. Remainder carries to the next call.
+  function step(dt: number, substeps = 1): number {
+    assertAlive();
+    if (typeof dt !== "number" || !Number.isFinite(dt) || dt < 0) {
+      throw new RangeError(`step dt must be a finite number >= 0, got ${String(dt)}`);
+    }
+    if (!Number.isInteger(substeps) || substeps < 1) {
+      throw new RangeError(`substeps must be an integer >= 1, got ${String(substeps)}`);
+    }
+    accumulator += dt;
+    let n = 0;
+    while (accumulator >= FIXED - STEP_EPSILON && n < MAX_FIXED_STEPS_PER_CALL) {
+      simulateFixed(substeps);
+      accumulator -= FIXED;
+      n++;
+    }
+    if (accumulator >= FIXED - STEP_EPSILON) accumulator = 0; // drop backlog after a very long frame
+    if (accumulator < STEP_EPSILON) accumulator = 0;
+    return n;
   }
 
   function drainEvents(): ContactEvent[] {
     return events.splice(0, events.length);
   }
 
-  // Character: an upright dynamic capsule. Translation on all axes and yaw only
-  // (Jolt AllowedDOFs bits: TranslationX|Y|Z = 1|2|4, RotationY = 16), so it never tips.
-  const CHARACTER_DOFS = 1 | 2 | 4 | 16;
-  const characters = new Map<Handle, CharacterInfo>();
-
-  function addCharacter({ position = [0, 1, 0], radius = 0.3, halfHeight = 0.6, jumpSpeed = 5, mass = 70 }: CharacterOptions = {}): Handle {
-    const creation = new jolt.BodyCreationSettings(
-      new jolt.CapsuleShapeSettings(halfHeight, radius).Create().Get(),
-      new jolt.RVec3(...position),
-      new jolt.Quat(0, 0, 0, 1),
-      jolt.EMotionType_Dynamic,
-      LAYER_MOVING,
-    );
-    creation.mAllowedDOFs = CHARACTER_DOFS;
-    creation.mFriction = 0.6;
-    creation.mOverrideMassProperties = jolt.EOverrideMassProperties_CalculateInertia;
-    creation.mMassPropertiesOverride.mMass = mass;
-    const body = bi.CreateBody(creation);
-    jolt.destroy(creation);
-    bi.AddBody(body.GetID(), jolt.EActivation_Activate);
-    const handle = register(body);
-    characters.set(handle, { halfHeight, radius, jumpSpeed });
-    return handle;
-  }
-
-  // Sets horizontal velocity from a move direction (x, z) and speed; keeps the
-  // vertical velocity Jolt computed. Jump is accepted only when the vertical speed is near zero.
-  function moveCharacter(handle: Handle, { direction = [0, 0], speed = 4, jump = false }: MoveOptions = {}): void {
-    const info = characters.get(handle);
-    if (!info) throw new Error(`Handle ${handle} is not a character`);
-    const body = bodies.get(handle)!;
-    const v = bi.GetLinearVelocity(body.GetID());
-    const vy: number = v.GetY();
-    const len = Math.hypot(direction[0], direction[1]);
-    const k = len > 1e-9 ? speed / len : 0;
-    const grounded = Math.abs(vy) < 0.05;
-    const newY = jump && grounded ? info.jumpSpeed : vy;
-    bi.SetLinearVelocity(body.GetID(), new jolt.Vec3(direction[0] * k, newY, direction[1] * k));
-  }
-
-  function characterState(handle: Handle): CharacterState {
-    const body = bodies.get(handle)!;
-    const p = bi.GetPosition(body.GetID());
-    const v = bi.GetLinearVelocity(body.GetID());
-    const info = characters.get(handle)!;
-    return {
-      position: [p.GetX(), p.GetY(), p.GetZ()],
-      velocity: [v.GetX(), v.GetY(), v.GetZ()],
-      feetY: p.GetY() - info.halfHeight - info.radius,
-      grounded: Math.abs(v.GetY()) < 0.05,
-    };
-  }
-
+  // Idempotent: a second call is a no-op, so the WASM interface is freed exactly once.
+  let disposed = false;
   function destroy(): void {
-    characters.clear();
+    if (disposed) return;
+    disposed = true;
+    for (const rec of [...controllers.values()]) disposeController(rec);
     for (const h of [...bodies.keys()]) removeBody(h);
+    jolt.destroy(charVsChar);
+    jolt.destroy(charBpFilter);
+    jolt.destroy(charObjFilter);
+    jolt.destroy(charBodyFilter);
+    jolt.destroy(charShapeFilter);
+    jolt.destroy(listener);
     jolt.destroy(ji);
   }
 
+  function assertAlive(): void {
+    if (disposed) throw new Error("physics world is destroyed; create a new world");
+  }
+
   return {
-    jolt, system, bi, addBody, removeBody, getPose, setPose, setLinearVelocity,
-    raycast, step, drainEvents, destroy, bodyCount: () => bodies.size,
+    fixedTimestep: FIXED,
+    addBody, removeBody, getPose, setPose, setLinearVelocity,
+    raycast, step, drainEvents, destroy,
+    bodyCount: () => bodies.size + controllers.size,
+    memoryStats: () => ({
+      wasmHeapBytes: jolt.HEAPU8.byteLength,
+      bodies: bodies.size,
+      controllers: controllers.size,
+    }),
+    createCharacterController: (opts?) => { assertAlive(); return createCharacterController(opts); },
     addCharacter, moveCharacter, characterState, addHeightField,
   };
 }

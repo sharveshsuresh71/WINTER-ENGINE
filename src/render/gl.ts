@@ -42,6 +42,16 @@ export interface Mesh {
   buffers: WebGLBuffer[];
 }
 
+const disposedMeshes = new WeakSet<Mesh>();
+
+/** Frees a mesh's vertex array and buffers. Idempotent: a second call does nothing. */
+export function disposeMesh(gl: WebGL2RenderingContext, mesh: Mesh): void {
+  if (disposedMeshes.has(mesh)) return;
+  disposedMeshes.add(mesh);
+  gl.deleteVertexArray(mesh.vao);
+  for (const b of mesh.buffers) gl.deleteBuffer(b);
+}
+
 export function createMesh(gl: WebGL2RenderingContext, data: MeshData): Mesh {
   const vao = gl.createVertexArray();
   if (!vao) throw new Error("gl.createVertexArray failed");

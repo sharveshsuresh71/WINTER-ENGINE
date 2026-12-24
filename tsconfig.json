@@ -13,5 +13,5 @@
     "types": ["node"],
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["src/cli/**/*.ts", "src/core/**/*.ts", "src/physics/**/*.ts", "src/render/**/*.ts", "src/game/**/*.ts", "src/vendor/gl-matrix/**/*.js"]
+  "include": ["src/cli/**/*.ts", "src/core/**/*.ts", "src/physics/**/*.ts", "src/engine/**/*.ts", "src/render/**/*.ts", "src/game/**/*.ts", "src/vendor/gl-matrix/**/*.js"]
 }

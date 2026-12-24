@@ -5,7 +5,7 @@
 import { Renderer, DirectionalLight } from "./renderer.js";
 import { PerspectiveCamera } from "./camera.js";
 import { boxGeometry } from "./geometry.js";
-import { createMesh, Mesh } from "./gl.js";
+import { createMesh, Mesh, disposeMesh } from "./gl.js";
 import { modelMatrix } from "./math.js";
 import { HeightField } from "../game/terrain3d/index.js";
 import { heightFieldToMesh, grassOnHeightField, applyPhantomCamera } from "../game/bridges.js";
@@ -26,6 +26,8 @@ export interface ThirdPersonScene {
   renderFrame(hero: HeroPose, dt: number): void;
   camera: PerspectiveCamera;
   stats(): { grass: number; drawCalls: number };
+  /** Frees the GPU meshes and the renderer. Idempotent. The scene cannot render afterwards. */
+  dispose(): void;
 }
 
 export function createThirdPersonScene(canvas: HTMLCanvasElement, opts: ThirdPersonOptions): ThirdPersonScene {
@@ -67,7 +69,10 @@ export function createThirdPersonScene(canvas: HTMLCanvasElement, opts: ThirdPer
   const height = opts.cameraHeight ?? 2.2;
 
   let drawCalls = 0;
+  let disposed = false;
+  const meshes: Mesh[] = [terrain, blade, hero];
   function renderFrame(pose: HeroPose, dt: number): void {
+    if (disposed) throw new Error("third-person scene is disposed");
     renderer.resize();
     camera.aspect = canvas.width / Math.max(1, canvas.height);
     const [hxp, hyp, hzp] = pose.position;
@@ -97,5 +102,11 @@ export function createThirdPersonScene(canvas: HTMLCanvasElement, opts: ThirdPer
     renderFrame,
     camera,
     stats: () => ({ grass: grassData.length, drawCalls }),
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const m of meshes) disposeMesh(gl, m);
+      renderer.dispose();
+    },
   };
 }

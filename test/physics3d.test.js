@@ -81,3 +81,22 @@ test("heightfield: bad sample count is reported with Jolt's message, not a crash
   assert.throws(() => w.addHeightField({ heights: new Float32Array(10), sampleCount: 4 }), RangeError);
   w.destroy();
 });
+
+test("destroy is idempotent and use after destroy fails with a clear error", async () => {
+  const w = await createWorld3D();
+  w.addBody({ shape: "box", halfExtents: [5, 0.5, 5], position: [0, -0.5, 0], dynamic: false });
+  w.destroy();
+  assert.doesNotThrow(() => w.destroy(), "second destroy must be a no-op");
+  assert.throws(() => w.step(1 / 60), /destroyed/);
+  assert.throws(() => w.addBody({ shape: "sphere", radius: 0.5 }), /destroyed/);
+});
+
+test("destroy removes all bodies and characters (resource cleanup)", async () => {
+  const w = await createWorld3D();
+  w.addBody({ shape: "box", halfExtents: [5, 0.5, 5], position: [0, -0.5, 0], dynamic: false });
+  w.addBody({ shape: "sphere", radius: 0.5, position: [0, 3, 0] });
+  w.addCharacter({ position: [2, 2, 0] });
+  assert.equal(w.bodyCount(), 3);
+  w.destroy();
+  assert.equal(w.bodyCount(), 0);
+});

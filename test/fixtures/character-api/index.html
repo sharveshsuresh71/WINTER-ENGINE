@@ -1,0 +1,89 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Character controller public API (browser test fixture)</title>
+<script type="importmap">
+{ "imports": { "jolt-physics": "../../../node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js" } }
+</script>
+<script type="module">
+// Uses only the public physics API: createWorld3D, then world.createCharacterController.
+// No raw Jolt objects are touched. Movement runs in a real requestAnimationFrame loop with
+// real frame times, so the test can check distance against the fixed steps that really ran.
+import { createWorld3D } from "../../../dist/physics/world3d.js";
+
+const nextFrame = () => new Promise(r => requestAnimationFrame(r));
+
+// Walks in a real-time loop. Returns the total simulated seconds (fixed steps / 60).
+async function walkRealTime(world, controller, direction, speed, simSeconds, sample) {
+  let steps = 0, last = performance.now(), guard = 0;
+  while (steps / 60 < simSeconds) {
+    if (++guard > 3000) throw new Error("frame guard hit");
+    await nextFrame();
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    controller.move(direction, speed);
+    steps += world.step(dt);
+    sample?.();
+  }
+  return steps / 60;
+}
+
+async function scenario() {
+  const out = { errors: [] };
+  const world = await createWorld3D();
+  out.fixedTimestep = world.fixedTimestep;
+
+  world.addBody({ shape: "box", halfExtents: [50, 0.5, 50], position: [0, -0.5, 0], dynamic: false });
+  // Wall face at x = 5.75 (centre 6, half-thickness 0.25).
+  world.addBody({ shape: "box", halfExtents: [0.25, 3, 10], position: [6, 3, 0], dynamic: false });
+
+  // ---- creation and ground detection ----
+  const c = world.createCharacterController({ position: [0, 3, 0], radius: 0.3, halfHeight: 0.6 });
+  out.groundedBeforeFirstStep = c.isGrounded();
+  for (let i = 0; i < 180; i++) world.step(1 / 60);
+  out.groundedAfterSettle = c.isGrounded();
+  out.standY = c.getPosition()[1];
+
+  // ---- movement (real-time loop) ----
+  const x0 = c.getPosition()[0];
+  const simWalk = await walkRealTime(world, c, [1, 0], 3, 1.0);
+  out.walkSimSeconds = simWalk;
+  out.walkDistance = c.getPosition()[0] - x0;
+  out.walkSpeedMeasured = out.walkDistance / simWalk;
+
+  // ---- jumping and ground detection ----
+  c.move([0, 0], 0);
+  for (let i = 0; i < 30; i++) { await nextFrame(); world.step(1 / 60); }
+  out.groundedBeforeJump = c.isGrounded();
+  out.jumpAccepted = c.jump();
+  let peak = -Infinity, airborneSeen = false;
+  await walkRealTime(world, c, [0, 0], 0, 1.2, () => {
+    peak = Math.max(peak, c.getPosition()[1]);
+    if (!c.isGrounded()) airborneSeen = true;
+  });
+  out.jumpRise = peak - out.standY;
+  out.airborneDuringJump = airborneSeen;
+  out.groundedAfterLanding = c.isGrounded();
+  out.yAfterLanding = c.getPosition()[1];
+
+  // ---- wall collision (real-time loop, walking into the wall at x = 5.75) ----
+  await walkRealTime(world, c, [1, 0], 4, 2.5);
+  out.wallX = c.getPosition()[0];
+
+  // ---- disposal ----
+  out.controllersBeforeDispose = world.memoryStats().controllers;
+  c.dispose();
+  out.disposed = c.isDisposed();
+  c.dispose();
+  out.repeatDisposeSafe = true;
+  try { c.move([1, 0], 1); out.useAfterDisposeThrows = false; }
+  catch (e) { out.useAfterDisposeThrows = /disposed/.test(e.message); }
+  out.controllersAfterDispose = world.memoryStats().controllers;
+  world.destroy();
+  return out;
+}
+
+window.runCharacterApiScenario = scenario;
+window.addEventListener("error", e => window.__pageErrors = [...(window.__pageErrors ?? []), e.message]);
+window.winterReady = true;
+</script>

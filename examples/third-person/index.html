@@ -17,7 +17,7 @@
     { "imports": { "jolt-physics": "../../node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js" } }
   </script>
   <script type="module">
-    import { createWorld3D } from "../../dist/physics/world3d.js";
+    import { createEngine } from "../../dist/engine/engine.js";
     import { HeightField } from "../../dist/game/terrain3d/index.js";
     import { createThirdPersonScene } from "../../dist/render/third-person.js";
 
@@ -28,16 +28,18 @@
       heights[z * N + x] = 4 * Math.sin(wx * 0.05) * Math.cos(wz * 0.04) + 2 * Math.sin((wx + wz) * 0.12);
     }
 
-    const physics = await createWorld3D({ gravity: [0, -9.81, 0] });
+    // One engine owns the loop, physics, and the scene's GPU resources.
+    const engine = await createEngine({ physics: { gravity: [0, -9.81, 0] } });
+    const physics = engine.physics;
     physics.addHeightField({ heights, sampleCount: N, cellSize: 1, position: [0, 0, 0] });
-    const hero = physics.addCharacter({ position: [0, 10, 0] });
+    const hero = physics.createCharacterController({ position: [0, 10, 0] });
 
     const canvas = document.getElementById("view");
-    const scene = createThirdPersonScene(canvas, {
+    const scene = engine.own(createThirdPersonScene(canvas, {
       field: new HeightField(N, N, heights, 1),
       grassCount: 2500,
       grassSeed: 7,
-    });
+    }));
 
     const keys = new Set();
     window.addEventListener("keydown", e => { keys.add(e.code); if (e.code === "Space") e.preventDefault(); });
@@ -45,33 +47,26 @@
     window.addEventListener("blur", () => keys.clear());
 
     let yaw = 0;
-    const FIXED = 1 / 60;
-    let acc = 0, last = performance.now();
-
-    function frame(now) {
-      const dt = Math.min(0.1, (now - last) / 1000);
-      last = now;
-      acc += dt;
-
+    // Input and movement run in the engine's fixed update, before the physics step.
+    engine.onFixedUpdate(() => {
       // Input in world space: W is -z, S is +z, A is -x, D is +x.
       const dx = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
       const dz = (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0);
       if (dx || dz) yaw = Math.atan2(dx, dz);   // hero faces its movement direction
-      const jump = keys.has("Space");
-
-      while (acc >= FIXED) {
-        physics.moveCharacter(hero, { direction: [dx, dz], speed: 5, jump });
-        physics.step(FIXED);
-        acc -= FIXED;
-      }
-      const s = physics.characterState(hero);
-      scene.renderFrame({ position: s.position, yaw }, dt);
-      requestAnimationFrame(frame);
-    }
+      hero.move([dx, dz], 5);
+      if (keys.has("Space")) hero.jump();
+    });
+    engine.onRender((_alpha, frameDt) => {
+      scene.renderFrame({ position: hero.getPosition(), yaw }, frameDt);
+    });
 
     const field = new HeightField(N, N, heights, 1);
+    window.engine = engine;
     window.thirdPerson = {
-      state: () => physics.characterState(hero),
+      state: () => {
+        const p = hero.getPosition();
+        return { position: p, velocity: hero.getVelocity(), feetY: p[1] - 0.9, grounded: hero.isGrounded() };
+      },
       // Terrain height at a world (x, z), from the same grid the physics collider uses.
       groundAt: (x, z) => field.sample(x + 64, z + 64),
       stats: () => scene.stats(),
@@ -79,7 +74,7 @@
       keys,
     };
     canvas.focus();
-    requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+    engine.start();
     window.winterReady = true;
   </script>
 </body>
