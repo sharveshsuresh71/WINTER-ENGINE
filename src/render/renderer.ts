@@ -105,6 +105,7 @@ export class Renderer {
   private lightViewProjection = new Float32Array(16);
   private clearColor: [number, number, number, number] = [0.52, 0.72, 0.9, 1];
   private disposed = false;
+  private renderScale = 1;
 
   constructor(canvas: HTMLCanvasElement, options: { antialias?: boolean } = {}) {
     const gl = canvas.getContext("webgl2", { antialias: options.antialias ?? true, depth: true });
@@ -148,13 +149,25 @@ export class Renderer {
   // Matches the backing store to the CSS size and device pixel ratio. Returns true if it changed.
   resize(): boolean {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr));
-    const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr));
+    const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr * this.renderScale));
+    const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr * this.renderScale));
     if (this.canvas.width === w && this.canvas.height === h) return false;
     this.canvas.width = w;
     this.canvas.height = h;
     this.gl.viewport(0, 0, w, h);
     return true;
+  }
+
+  /** Fraction of the native backing-store size to render at (quality preset). Range (0, 2]. */
+  setRenderScale(scale: number): void {
+    this.assertAlive();
+    if (!(scale > 0 && scale <= 2)) throw new Error("render scale must be in (0, 2]");
+    this.renderScale = scale;
+    this.resize();
+  }
+
+  getRenderScale(): number {
+    return this.renderScale;
   }
 
   setClearColor(r: number, g: number, b: number, a = 1): void {

@@ -1,0 +1,48 @@
+<!doctype html>
+<meta charset="utf-8">
+<canvas id="c" style="width:400px;height:300px"></canvas>
+<script type="module">
+import { Renderer } from "/dist/render/renderer.js";
+import { applyQuality } from "/dist/render/quality-apply.js";
+import { PRESETS } from "/dist/render/quality.js";
+import { World } from "/dist/core/ecs.js";
+import { loadWorldFromScene } from "/dist/core/scene.js";
+import { applyOps } from "/dist/cli/ai/engine-ops.js";
+try {
+  const c = document.getElementById("c");
+  const r = new Renderer(c);
+  const before = [c.width, c.height];
+  r.setRenderScale(0.5);
+  const half = [c.width, c.height];
+  r.setRenderScale(1);
+  const restored = [c.width, c.height];
+
+  const low = applyQuality(r, PRESETS.low);
+  const high = applyQuality(r, PRESETS.high, low);
+  const highAgain = applyQuality(r, PRESETS.high, high);
+  const lowAgain = applyQuality(r, PRESETS.low, highAgain);
+
+  // Engine operations running in the browser's engine runtime.
+  const scene = applyOps({ format: "winter-scene", version: 1, entities: [] }, [
+    { op: "create_entity", name: "Crate" },
+    { op: "set_transform", id: 1, position: [1, 2, 3] },
+    { op: "set_material", id: 1, color: [0.5, 0.25, 1] },
+  ]);
+  const world = new World();
+  const map = loadWorldFromScene(world, scene);
+
+  window.phase3 = {
+    before, half, restored,
+    low: { renderScale: low.renderScale, shadowSize: low.shadowMap ? low.shadowMap.size : null, lod: low.lodDistance, particles: low.maxParticles, bloomRequested: low.bloomRequested },
+    high: { renderScale: high.renderScale, shadowSize: high.shadowMap ? high.shadowMap.size : null, lod: high.lodDistance, particles: high.maxParticles, bloomRequested: high.bloomRequested },
+    shadowReused: highAgain.shadowMap === high.shadowMap,
+    lowAfterHighShadowNull: lowAgain.shadowMap === undefined,
+    entityCount: map.size,
+    crateName: world.get ? null : null,
+  };
+  r.dispose();
+} catch (e) {
+  window.phase3 = { error: String((e && e.message) || e) };
+}
+window.phase3Ready = true;
+</script>
