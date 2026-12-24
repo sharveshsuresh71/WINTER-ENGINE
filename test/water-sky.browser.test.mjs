@@ -14,6 +14,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/ja
 
 function serve() {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, "http://x").pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; }
     try {
       const path = join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
       if (!path.startsWith(root)) throw new Error("outside root");
@@ -35,7 +36,7 @@ async function launchBrowser() {
     args: [...chromium.args, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 }
 
-test("Gerstner ocean and cloud layer compile and draw in WebGL 2", { timeout: 180000 }, async (t) => {
+test("Gerstner ocean and cloud layer compile and draw in WebGL 2", { timeout: 300000 }, async (t) => {
   const server = await serve();
   const browser = await launchBrowser();
   t.after(async () => { await browser.close(); server.close(); });
@@ -43,7 +44,7 @@ test("Gerstner ocean and cloud layer compile and draw in WebGL 2", { timeout: 18
   const pageErrors = [];
   page.on("pageerror", e => pageErrors.push(e.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/test/fixtures/water-sky.html`, { waitUntil: "load" });
-  await page.waitForFunction(() => window.__result !== undefined, { timeout: 120000 });
+  await page.waitForFunction(() => window.__result !== undefined, { timeout: 300000 });
   const r = await page.evaluate(() => window.__result);
   assert.deepEqual(pageErrors, [], "no page errors");
   assert.deepEqual(r.errors, [], `fixture errors: ${r.errors.join("; ")}`);

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <link rel="icon" href="data:,">
   <title>Winter render demo</title>
   <style>
     html, body { margin: 0; height: 100%; background: #111; }
@@ -17,8 +18,12 @@
     window.winterDemo = demo;
     demo.renderFrame();
     window.winterReady = true;
-    const loop = () => { demo.renderFrame(); requestAnimationFrame(loop); };
-    requestAnimationFrame(loop);
+    // Redraw continuously only when asked (?animate). Software GL on CI runners is slow,
+    // so by default the page draws once and the tests drive frames explicitly.
+    if (new URLSearchParams(location.search).has("animate")) {
+      const loop = () => { demo.renderFrame(); requestAnimationFrame(loop); };
+      requestAnimationFrame(loop);
+    }
   </script>
 </body>
 </html>

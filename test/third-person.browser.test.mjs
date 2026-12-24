@@ -13,6 +13,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/ja
 
 function serve() {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, "http://x").pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; }
     try {
       const path = join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
       if (!path.startsWith(root)) throw new Error("outside root");
@@ -42,7 +43,7 @@ async function launchBrowser() {
   });
 }
 
-test("third-person demo: character stands on terrain, camera follows, input moves hero", { timeout: 180000 }, async (t) => {
+test("third-person demo: character stands on terrain, camera follows, input moves hero", { timeout: 300000 }, async (t) => {
   const server = await serve();
   const { port } = server.address();
   const browser = await launchBrowser();
@@ -55,10 +56,10 @@ test("third-person demo: character stands on terrain, camera follows, input move
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
   await page.goto(`http://127.0.0.1:${port}/examples/third-person/index.html`, { waitUntil: "load" });
-  await page.waitForFunction("window.winterReady === true", { timeout: 90000 });
+  await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
 
   // 1. Settle: the hero drops from y=10 and must stop on the terrain at the origin (height 0).
-  await page.waitForFunction(() => window.thirdPerson.state().grounded === true, { timeout: 60000 });
+  await page.waitForFunction(() => window.thirdPerson.state().grounded === true, { timeout: 180000 });
   const settled = await page.evaluate(() => window.thirdPerson.state());
   assert.ok(Math.abs(settled.feetY) < 0.1, `feet at ${settled.feetY}, expected ~0 on terrain`);
 

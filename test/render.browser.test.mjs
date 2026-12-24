@@ -17,6 +17,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/ja
 
 function serve() {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, "http://x").pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; }
     try {
       const path = join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
       if (!path.startsWith(root)) throw new Error("outside root");
@@ -46,7 +47,7 @@ async function launchBrowser() {
   });
 }
 
-test("WebGL 2 renderer draws a lit scene with culling and texture cache", { timeout: 120000 }, async (t) => {
+test("WebGL 2 renderer draws a lit scene with culling and texture cache", { timeout: 300000 }, async (t) => {
   const server = await serve();
   const { port } = server.address();
   const browser = await launchBrowser();
@@ -59,7 +60,7 @@ test("WebGL 2 renderer draws a lit scene with culling and texture cache", { time
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
   await page.goto(`http://127.0.0.1:${port}/examples/render-demo/index.html`, { waitUntil: "load" });
-  await page.waitForFunction("window.winterReady === true", { timeout: 60000 });
+  await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
 
   const result = await page.evaluate(() => {
     const d = window.winterDemo;

@@ -14,6 +14,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/ja
 
 function serve() {
   const server = createServer(async (req, res) => {
+    if (new URL(req.url, "http://x").pathname === "/favicon.ico") { res.writeHead(204); res.end(); return; }
     try {
       const path = join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
       if (!path.startsWith(root)) throw new Error("outside root");
@@ -35,7 +36,7 @@ async function launchBrowser() {
     args: [...chromium.args, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 }
 
-test("GLB model renders in the Winter scene with materials, hierarchy and camera orbit", { timeout: 180000 }, async (t) => {
+test("GLB model renders in the Winter scene with materials, hierarchy and camera orbit", { timeout: 300000 }, async (t) => {
   const server = await serve();
   const { port } = server.address();
   const browser = await launchBrowser();
@@ -48,7 +49,7 @@ test("GLB model renders in the Winter scene with materials, hierarchy and camera
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
   await page.goto(`http://127.0.0.1:${port}/examples/model-viewer/index.html`, { waitUntil: "load" });
-  await page.waitForFunction("window.winterReady === true", { timeout: 90000 });
+  await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
 
   const prims = await page.evaluate(() => window.modelViewer.primitives());
   assert.equal(prims.length, 3, "expected three primitives (red, blue, textured quad)");

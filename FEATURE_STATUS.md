@@ -127,3 +127,9 @@ Still missing from the list above: skinned glTF import into the renderer (use oz
 - The third-person page imported the old `src/physics/world3d.js`. It now uses `dist/physics/world3d.js`.
 - The model-viewer test measures each primitive alone (`setOnly`) so the textured quad's dark-blue checker no longer biases the colour classifier. Renderer behaviour is unchanged.
 - Effekseer: unchanged. The upload has only the C++ source; no web runtime or WASM build exists yet.
+
+## CI fixes for the Windows WebGL job (2026-12-23)
+
+- Browser test servers answer `/favicon.ico` with 204, and example pages declare an empty icon. The browser's automatic icon request was being reported as a page error.
+- The render-demo page redraws continuously only with `?animate`. The tests draw frames explicitly, which keeps software-GL CI runs within time.
+- Browser test timeouts raised to 180-300 s for software rendering on GPU-less runners.
