@@ -1,79 +1,84 @@
-//----------------------------------------------------------------------------//
-//                                                                            //
-// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
-// and distributed under the MIT License (MIT).                               //
-//                                                                            //
-// Copyright (c) Guillaume Blanc                                              //
-//                                                                            //
-// Permission is hereby granted, free of charge, to any person obtaining a    //
-// copy of this software and associated documentation files (the "Software"), //
-// to deal in the Software without restriction, including without limitation  //
-// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
-// and/or sell copies of the Software, and to permit persons to whom the      //
-// Software is furnished to do so, subject to the following conditions:       //
-//                                                                            //
-// The above copyright notice and this permission notice shall be included in //
-// all copies or substantial portions of the Software.                        //
-//                                                                            //
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
-// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
-// DEALINGS IN THE SOFTWARE.                                                  //
-//                                                                            //
-//----------------------------------------------------------------------------//
 
-#include "ozz/base/log.h"
+add_library(ozz_base
+  memory/allocator.cc
+  platform.cc
+  log.cc
+  containers/string_archive.cc
+  encode/group_varint.cc
+  io/archive.cc
+  io/stream.cc
+  maths/box.cc
+  maths/simd_math.cc
+  maths/math_archive.cc
+  maths/soa_math_archive.cc
+  maths/simd_math_archive.cc)
 
-#include <iomanip>
-#include <sstream>
+target_sources(ozz_base PUBLIC
+  FILE_SET HEADERS
+  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
+  FILES
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/export.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/endianness.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/gtest_helper.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/memory/allocator.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/memory/unique_ptr.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/platform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/span.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/log.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/intrusive_list.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/deque.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/list.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/map.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/queue.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/set.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/stack.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/string.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/string_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/unordered_map.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/unordered_set.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/vector.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/vector_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/std_allocator.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/encode/group_varint.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/archive_traits.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/stream.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/box.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/gtest_math_helper.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_config.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_ref-inl.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_sse-inl.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_ex.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_constant.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/rect.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_math.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_float.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_transform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_float4x4.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/transform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/vec_float.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_math_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_math_archive.h)
 
-#include "ozz/base/memory/allocator.h"
+target_compile_definitions(ozz_base
+  PUBLIC $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_USE_DYNAMIC_LINKING>
+  PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_BASE_LIB>)
 
-namespace ozz {
-namespace log {
+target_compile_options(ozz_base PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/wd4251>)
 
-// Default log level initialization.
-namespace {
-Level log_level = kStandard;
-}
+target_include_directories(ozz_base
+  PRIVATE
+    ${PROJECT_SOURCE_DIR}/src)
 
-Level SetLevel(Level _level) {
-  const Level previous_level = log_level;
-  log_level = _level;
-  return previous_level;
-}
+set_target_properties(ozz_base PROPERTIES FOLDER "ozz")
 
-Level GetLevel() { return log_level; }
+install(TARGETS ozz_base
+  DESTINATION lib
+  FILE_SET HEADERS DESTINATION include)
 
-LogV::LogV() : Logger(std::clog, kVerbose) {}
+fuse_target("ozz_base")
 
-Log::Log() : Logger(std::clog, kStandard) {}
-
-Out::Out() : Logger(std::cout, kStandard) {}
-
-Err::Err() : Logger(std::cerr, kStandard) {}
-
-Logger::Logger(std::ostream& _stream, Level _level)
-    : stream_(_level <= GetLevel() ? _stream : *ozz::New<std::ostringstream>()),
-      local_stream_(&stream_ != &_stream) {}
-Logger::~Logger() {
-  if (local_stream_) {
-      ozz::Delete(&stream_);
-  }
-}
-
-FloatPrecision::FloatPrecision(const Logger& _logger, int _precision)
-    : precision_(_logger.stream().precision(_precision)),
-      format_(_logger.stream().setf(std::ios_base::fixed,
-                                    std::ios_base::floatfield)),
-      stream_(_logger.stream()) {}
-FloatPrecision::~FloatPrecision() {
-  stream_.precision(precision_);
-  stream_.setf(format_, std::ios_base::floatfield);
-}
-
-}  // namespace log
-}  // namespace ozz

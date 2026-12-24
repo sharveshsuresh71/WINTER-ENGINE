@@ -1,7 +1,9 @@
-#####################
-EXAMPLE ASSET CREDITS
-#####################
+[gd_resource type="Resource" script_class="PhantomCameraTween" load_steps=2 format=3 uid="uid://cptfoggk2ok67"]
 
-# level_spritesheet
-https://opengameart.org/content/a-platformer-in-the-forest
-https://opengameart.org/users/buch
+[ext_resource type="Script" uid="uid://8umksf8e80fw" path="res://addons/phantom_camera/scripts/resources/tween_resource.gd" id="1_q5tix"]
+
+[resource]
+script = ExtResource("1_q5tix")
+duration = 0.6
+transition = 3
+ease = 2

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://s862ukpen76d"
-path="res://.godot/imported/cloud-solid-toggled.svg-9ab110cc1532b9330c92af51d0a84250.ctex"
+uid="uid://smkr8vss70le"
+path="res://.godot/imported/caret-up-solid.svg-d500cf31184acfd701f905947788a1ee.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://addons/SunshineClouds2/Dock/Icons/cloud-solid-toggled.svg"
-dest_files=["res://.godot/imported/cloud-solid-toggled.svg-9ab110cc1532b9330c92af51d0a84250.ctex"]
+source_file="res://addons/SunshineClouds2/Dock/Icons/caret-up-solid.svg"
+dest_files=["res://.godot/imported/caret-up-solid.svg-d500cf31184acfd701f905947788a1ee.ctex"]
 
 [params]
 

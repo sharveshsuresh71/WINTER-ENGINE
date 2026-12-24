@@ -25,79 +25,94 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
+#include "ozz/animation/offline/animation_builder.h"
+#include "ozz/animation/offline/raw_animation.h"
+
+#include "ozz/animation/runtime/animation.h"
+
 #include <cstdlib>
 
-#include "ozz/animation/offline/raw_skeleton.h"
-#include "ozz/animation/offline/skeleton_builder.h"
-#include "ozz/animation/runtime/skeleton.h"
-
-// Code for ozz-animation HowTo: "How to write a custon skeleton importer?"
+// Code for ozz-animation HowTo: "How to write a custon animation importer?"
 
 int main(int argc, char const* argv[]) {
   (void)argc;
   (void)argv;
 
   //////////////////////////////////////////////////////////////////////////////
-  // The first section builds a RawSkeleton from custom data.
+  // The first section builds a RawAnimation from custom data.
   //////////////////////////////////////////////////////////////////////////////
 
-  // Creates a RawSkeleton.
-  ozz::animation::offline::RawSkeleton raw_skeleton;
+  // Creates a RawAnimation.
+  ozz::animation::offline::RawAnimation raw_animation;
 
-  // Creates the root joint.
-  raw_skeleton.roots.resize(1);
-  ozz::animation::offline::RawSkeleton::Joint& root = raw_skeleton.roots[0];
+  // Sets animation duration (to 1.4s).
+  // All the animation keyframes times must be within range [0, duration].
+  raw_animation.duration = 1.4f;
 
-  // Setup root joints name.
-  root.name = "root";
+  // Creates 3 animation tracks.
+  // There should be as much tracks as there are joints in the skeleton that
+  // this animation targets.
+  raw_animation.tracks.resize(3);
 
-  // Setup root joints rest pose transformation, in joint local-space.
-  // This is the default skeleton posture (most of the time a T-pose). It's
-  // used as a fallback when there's no animation for a joint.
-  root.transform.translation = ozz::math::Float3(0.f, 1.f, 0.f);
-  root.transform.rotation = ozz::math::Quaternion(0.f, 0.f, 0.f, 1.f);
-  root.transform.scale = ozz::math::Float3(1.f, 1.f, 1.f);
+  // Fills each track with keyframes, in joint local-space.
+  // Tracks should be ordered in the same order as joints in the
+  // ozz::animation::Skeleton. Joint's names can be used to find joint's
+  // index in the skeleton.
 
-  // Now adds 2 children to the root.
-  root.children.resize(2);
+  // Fills 1st track with 2 translation keyframes.
+  {
+    // Create a keyframe, at t=0, with a translation value.
+    const ozz::animation::offline::RawAnimation::TranslationKey key0 = {
+        0.f, ozz::math::Float3(0.f, 4.6f, 0.f)};
 
-  // Setups the 1st child name (left) and transfomation.
-  ozz::animation::offline::RawSkeleton::Joint& left = root.children[0];
-  left.name = "left";
-  left.transform.translation = ozz::math::Float3(1.f, 0.f, 0.f);
-  left.transform.rotation = ozz::math::Quaternion(0.f, 0.f, 0.f, 1.f);
-  left.transform.scale = ozz::math::Float3(1.f, 1.f, 1.f);
+    raw_animation.tracks[0].translations.push_back(key0);
 
-  // Setups the 2nd child name (right) and transfomation.
-  ozz::animation::offline::RawSkeleton::Joint& right = root.children[1];
-  right.name = "right";
-  right.transform.translation = ozz::math::Float3(-1.f, 0.f, 0.f);
-  right.transform.rotation = ozz::math::Quaternion(0.f, 0.f, 0.f, 1.f);
-  right.transform.scale = ozz::math::Float3(1.f, 1.f, 1.f);
+    // Create a new keyframe, at t=0.93 (must be less than duration), with a
+    // translation value.
+    const ozz::animation::offline::RawAnimation::TranslationKey key1 = {
+        .93f, ozz::math::Float3(0.f, 9.9f, 0.f)};
 
-  //...and so on with the whole skeleton hierarchy...
+    raw_animation.tracks[0].translations.push_back(key1);
+  }
 
-  // Test for skeleton validity.
-  // The main invalidity reason is the number of joints, which must be lower
-  // than ozz::animation::Skeleton::kMaxJoints.
-  if (!raw_skeleton.Validate()) {
+  // Fills 1st track with a rotation keyframe. It's not mandatory to have the
+  // same number of keyframes for translation, rotations and scales.
+  {
+    // Create a keyframe, at t=.46, with a quaternion value.
+    const ozz::animation::offline::RawAnimation::RotationKey key0 = {
+        .46f, ozz::math::Quaternion(0.f, 1.f, 0.f, 0.f)};
+
+    raw_animation.tracks[0].rotations.push_back(key0);
+  }
+
+  // For this example, don't fill scale with any key. The default value will be
+  // identity, which is ozz::math::Float3(1.f, 1.f, 1.f) for scale.
+
+  //...and so on with all other tracks...
+
+  // Test for animation validity. These are the errors that could invalidate
+  // an animation:
+  //  1. Animation duration is less than 0.
+  //  2. Keyframes' are not sorted in a strict ascending order.
+  //  3. Keyframes' are not within [0, duration] range.
+  if (!raw_animation.Validate()) {
     return EXIT_FAILURE;
   }
 
   //////////////////////////////////////////////////////////////////////////////
-  // This final section converts the RawSkeleton to a runtime Skeleton.
+  // This final section converts the RawAnimation to a runtime Animation.
   //////////////////////////////////////////////////////////////////////////////
 
-  // Creates a SkeletonBuilder instance.
-  ozz::animation::offline::SkeletonBuilder builder;
+  // Creates a AnimationBuilder instance.
+  ozz::animation::offline::AnimationBuilder builder;
 
-  // Executes the builder on the previously prepared RawSkeleton, which returns
-  // a new runtime skeleton instance.
-  // This operation will fail and return an empty unique_ptr if the RawSkeleton
+  // Executes the builder on the previously prepared RawAnimation, which returns
+  // a new runtime animation instance.
+  // This operation will fail and return an empty unique_ptr if the RawAnimation
   // isn't valid.
-  ozz::unique_ptr<ozz::animation::Skeleton> skeleton = builder(raw_skeleton);
+  ozz::unique_ptr<ozz::animation::Animation> animation = builder(raw_animation);
 
-  // ...use the skeleton as you want...
+  // ...use the animation as you want...
 
   return EXIT_SUCCESS;
 }

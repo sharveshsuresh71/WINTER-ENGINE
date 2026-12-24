@@ -25,187 +25,139 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/ik_aim_job.h"
+#include "ozz/animation/runtime/skeleton.h"
 
-#include <cassert>
+#include <cstring>
 
+#include "ozz/base/io/archive.h"
+#include "ozz/base/log.h"
 #include "ozz/base/maths/math_ex.h"
-#include "ozz/base/maths/simd_quaternion.h"
-
-using namespace ozz::math;
+#include "ozz/base/maths/soa_math_archive.h"
+#include "ozz/base/maths/soa_transform.h"
+#include "ozz/base/memory/allocator.h"
 
 namespace ozz {
 namespace animation {
 
-bool IKAimJob::Validate() const {
-  bool valid = true;
-  valid &= joint != nullptr;
-  valid &= joint_correction != nullptr;
-  valid &= ozz::math::AreAllTrue1(ozz::math::IsNormalizedEst3(forward));
-  return valid;
+Skeleton::Skeleton(Skeleton&& _other) { *this = std::move(_other); }
+
+Skeleton& Skeleton::operator=(Skeleton&& _other) {
+  std::swap(allocation_, _other.allocation_);
+  std::swap(joint_rest_poses_, _other.joint_rest_poses_);
+  std::swap(joint_parents_, _other.joint_parents_);
+  std::swap(joint_names_, _other.joint_names_);
+
+  return *this;
 }
 
-namespace {
+Skeleton::~Skeleton() { Deallocate(); }
 
-// When there's an offset, the forward vector needs to be recomputed.
-// The idea is to find the vector that will allow the point at offset position
-// to aim at target position. This vector starts at joint position. It ends on a
-// line perpendicular to pivot-offset line, at the intersection with the sphere
-// defined by target position (centered on joint position). See geogebra
-// diagram: media/doc/src/ik_aim_offset.ggb
-bool ComputeOffsettedForward(_SimdFloat4 _forward, _SimdFloat4 _offset,
-                             _SimdFloat4 _target,
-                             SimdFloat4* _offsetted_forward) {
-  // AO is projected offset vector onto the normalized forward vector.
-  assert(ozz::math::AreAllTrue1(ozz::math::IsNormalizedEst3(_forward)));
-  const SimdFloat4 AOl = Dot3(_forward, _offset);
+char* Skeleton::Allocate(size_t _chars_size, size_t _num_joints) {
+  // Distributes buffer memory while ensuring proper alignment (serves larger
+  // alignment values first).
+  static_assert(alignof(math::SoaTransform) >= alignof(char*) &&
+                    alignof(char*) >= alignof(int16_t) &&
+                    alignof(int16_t) >= alignof(char),
+                "Must serve larger alignment values first)");
 
-  // Compute square length of ac using Pythagorean theorem.
-  const SimdFloat4 ACl2 = Length3Sqr(_offset) - AOl * AOl;
+  assert(allocation_ == nullptr && "Already allocated");
 
-  // Square length of target vector, aka circle radius.
-  const SimdFloat4 r2 = Length3Sqr(_target);
-
-  // If offset is outside of the sphere defined by target length, the target
-  // isn't reachable.
-  if (AreAllTrue1(CmpGt(ACl2, r2))) {
-    return false;
+  // Early out if no joint.
+  if (_num_joints == 0) {
+    return nullptr;
   }
 
-  // AIl is the length of the vector from offset to sphere intersection.
-  const SimdFloat4 AIl = SqrtX(r2 - ACl2);
+  // Rest poses have SoA format
+  const size_t num_soa_joints = (_num_joints + 3) / 4;
+  const size_t joint_rest_poses_size =
+      num_soa_joints * sizeof(math::SoaTransform);
+  const size_t names_size = _num_joints * sizeof(char*);
+  const size_t joint_parents_size = _num_joints * sizeof(int16_t);
+  const size_t buffer_size =
+      names_size + _chars_size + joint_parents_size + joint_rest_poses_size;
 
-  // The distance from offset position to the intersection with the sphere is
-  // (AIl - AOl) Intersection point on the sphere can thus be computed.
-  *_offsetted_forward = _offset + _forward * SplatX(AIl - AOl);
+  // Allocates whole buffer.
+  auto* allocator = memory::default_allocator();
+  allocation_ = allocator->Allocate(buffer_size, alignof(math::SoaTransform));
+  span<byte> buffer = {static_cast<byte*>(allocation_), buffer_size};
 
-  return true;
+  // Serves larger alignment values first.
+  // Rest pose first, biggest alignment.
+  joint_rest_poses_ = fill_span<math::SoaTransform>(buffer, num_soa_joints);
+
+  // Then names array, second biggest alignment.
+  joint_names_ = fill_span<char*>(buffer, _num_joints);
+
+  // Parents, third biggest alignment.
+  joint_parents_ = fill_span<int16_t>(buffer, _num_joints);
+
+  // Remaining buffer will be used to store joint names.
+  assert(buffer.size_bytes() == _chars_size &&
+         "Whole buffer should be consumed");
+  return reinterpret_cast<char*>(buffer.data());
 }
-}  // namespace
 
-bool IKAimJob::Run() const {
-  if (!Validate()) {
-    return false;
+void Skeleton::Deallocate() {
+  memory::default_allocator()->Deallocate(allocation_);
+  allocation_ = nullptr;
+}
+
+void Skeleton::Save(ozz::io::OArchive& _archive) const {
+  const int32_t num_joints = this->num_joints();
+
+  // Early out if skeleton's empty.
+  _archive << num_joints;
+  if (!num_joints) {
+    return;
   }
 
-  using math::Float4x4;
-  using math::SimdFloat4;
-  using math::SimdQuaternion;
+  // Stores names. They are all concatenated in the same buffer, starting at
+  // joint_names_[0].
+  size_t chars_count = 0;
+  for (int i = 0; i < num_joints; ++i) {
+    chars_count += (std::strlen(joint_names_[i]) + 1) * sizeof(char);
+  }
+  _archive << static_cast<int32_t>(chars_count);
+  _archive << ozz::io::MakeArray(joint_names_[0], chars_count);
+  _archive << ozz::io::MakeArray(joint_parents_);
+  _archive << ozz::io::MakeArray(joint_rest_poses_);
+}
 
-  // If matrices aren't invertible, they'll be all 0 (ozz::math
-  // implementation), which will result in identity correction quaternions.
-  SimdInt4 invertible;
-  const Float4x4 inv_joint = Invert(*joint, &invertible);
+void Skeleton::Load(ozz::io::IArchive& _archive, uint32_t _version) {
+  // Deallocate skeleton in case it was already used before.
+  Deallocate();
 
-  // Computes joint to target vector, in joint local-space (_js).
-  const SimdFloat4 joint_to_target_js = TransformPoint(inv_joint, target);
-  const SimdFloat4 joint_to_target_js_len2 = Length3Sqr(joint_to_target_js);
-
-  // Recomputes forward vector to account for offset.
-  // If the offset is further than target, it won't be reachable.
-  SimdFloat4 offsetted_forward;
-  bool lreached = ComputeOffsettedForward(forward, offset, joint_to_target_js,
-                                          &offsetted_forward);
-  // Copies reachability result.
-  // If offsetted forward vector doesn't exists, target position cannot be
-  // aimed.
-  if (reached != nullptr) {
-    *reached = lreached;
+  if (_version != 2) {
+    log::Err() << "Unsupported Skeleton version " << _version << "."
+               << std::endl;
+    return;
   }
 
-  if (!lreached ||
-      AreAllTrue1(CmpEq(joint_to_target_js_len2, simd_float4::zero()))) {
-    // Target can't be reached or is too close to joint position to find a
-    // direction.
-    *joint_correction = SimdQuaternion::identity();
-    return true;
+  int32_t num_joints;
+  _archive >> num_joints;
+
+  // Early out if skeleton's empty.
+  if (!num_joints) {
+    return;
   }
 
-  // Calculates joint_to_target_rot_ss quaternion which solves for
-  // offsetted_forward vector rotating onto the target.
-  const SimdQuaternion joint_to_target_rot_js =
-      SimdQuaternion::FromVectors(offsetted_forward, joint_to_target_js);
+  // Read names.
+  int32_t chars_count;
+  _archive >> chars_count;
 
-  // Calculates rotate_plane_js quaternion which aligns joint up to the pole
-  // vector.
-  const SimdFloat4 corrected_up_js =
-      TransformVector(joint_to_target_rot_js, up);
+  // Allocates all skeleton data members.
+  char* cursor = Allocate(chars_count, num_joints);
 
-  // Compute (and normalize) reference and pole planes normals.
-  const SimdFloat4 pole_vector_js = TransformVector(inv_joint, pole_vector);
-  const SimdFloat4 ref_joint_normal_js =
-      Cross3(pole_vector_js, joint_to_target_js);
-  const SimdFloat4 joint_normal_js =
-      Cross3(corrected_up_js, joint_to_target_js);
-  const SimdFloat4 ref_joint_normal_js_len2 = Length3Sqr(ref_joint_normal_js);
-  const SimdFloat4 joint_normal_js_len2 = Length3Sqr(joint_normal_js);
+  // Reads name's buffer, they are all contiguous in the same buffer.
+  _archive >> ozz::io::MakeArray(cursor, chars_count);
 
-  const SimdFloat4 denoms =
-      SetZ(SetY(joint_to_target_js_len2, joint_normal_js_len2),
-           ref_joint_normal_js_len2);
-
-  SimdFloat4 rotate_plane_axis_js;
-  SimdQuaternion rotate_plane_js;
-  // Computing rotation axis and plane requires valid normals.
-  if (AreAllTrue3(CmpNe(denoms, simd_float4::zero()))) {
-    const SimdFloat4 rsqrts =
-        RSqrtEstNR(SetZ(SetY(joint_to_target_js_len2, joint_normal_js_len2),
-                        ref_joint_normal_js_len2));
-
-    // Computes rotation axis, which is either joint_to_target_js or
-    // -joint_to_target_js depending on rotation direction.
-    rotate_plane_axis_js = joint_to_target_js * SplatX(rsqrts);
-
-    // Computes angle cosine between the 2 normalized plane normals.
-    const SimdFloat4 rotate_plane_cos_angle = Dot3(
-        joint_normal_js * SplatY(rsqrts), ref_joint_normal_js * SplatZ(rsqrts));
-    const SimdFloat4 axis_flip =
-        And(SplatX(Dot3(ref_joint_normal_js, corrected_up_js)),
-            simd_int4::mask_sign());
-    const SimdFloat4 rotate_plane_axis_flipped_js =
-        Xor(rotate_plane_axis_js, axis_flip);
-
-    // Builds quaternion along rotation axis.
-    const SimdFloat4 one = simd_float4::one();
-    rotate_plane_js = SimdQuaternion::FromAxisCosAngle(
-        rotate_plane_axis_flipped_js, Clamp(-one, rotate_plane_cos_angle, one));
-  } else {
-    rotate_plane_axis_js = joint_to_target_js * SplatX(RSqrtEstXNR(denoms));
-    rotate_plane_js = SimdQuaternion::identity();
+  // Fixes up array of pointers.
+  for (int i = 0; i < num_joints;
+       joint_names_[i] = cursor, cursor += std::strlen(cursor) + 1, ++i) {
   }
 
-  // Twists rotation plane.
-  SimdQuaternion twisted;
-  if (twist_angle != 0.f) {
-    // If a twist angle is provided, rotation angle is rotated around joint to
-    // target vector.
-    const SimdQuaternion twist_ss = SimdQuaternion::FromAxisAngle(
-        rotate_plane_axis_js, simd_float4::Load1(twist_angle));
-    twisted = twist_ss * rotate_plane_js * joint_to_target_rot_js;
-  } else {
-    twisted = rotate_plane_js * joint_to_target_rot_js;
-  }
-
-  // Weights output quaternion.
-
-  // Fix up quaternions so w is always positive, which is required for NLerp
-  // (with identity quaternion) to lerp the shortest path.
-  const SimdFloat4 twisted_fu =
-      Xor(twisted.xyzw, And(simd_int4::mask_sign(),
-                            CmpLt(SplatW(twisted.xyzw), simd_float4::zero())));
-
-  if (weight < 1.f) {
-    // NLerp start and mid joint rotations.
-    const SimdFloat4 identity = simd_float4::w_axis();
-    const SimdFloat4 simd_weight = Max0(simd_float4::Load1(weight));
-    joint_correction->xyzw =
-        NormalizeEst4(Lerp(identity, twisted.xyzw, simd_weight));
-  } else {
-    // Quaternion doesn't need interpolation
-    joint_correction->xyzw = twisted_fu;
-  }
-
-  return true;
+  _archive >> ozz::io::MakeArray(joint_parents_);
+  _archive >> ozz::io::MakeArray(joint_rest_poses_);
 }
 }  // namespace animation
 }  // namespace ozz

@@ -1,18 +1,14 @@
-#[vertex]
-#version 450
+[remap]
 
-#define MSAA_ENABLED 1
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cqhejbalsrvjp"
+path="res://.godot/imported/SunshineCloudsPostCompute.glsl-fc422a4d7d896e6886b97028d6f47ec2.res"
 
-#include "./CloudsInc.comp"
+[deps]
 
-#define STAGE_VERTEX
-#include "./SunshineCloudsDisplay.rast"
-#undef STAGE_VERTEX
+source_file="res://addons/SunshineClouds2/SunshineCloudsPostCompute.glsl"
+dest_files=["res://.godot/imported/SunshineCloudsPostCompute.glsl-fc422a4d7d896e6886b97028d6f47ec2.res"]
 
-#[fragment]
-#version 450
+[params]
 
-#define MSAA_ENABLED 1
-
-#include "./CloudsInc.comp"
-#include "./SunshineCloudsDisplay.rast"

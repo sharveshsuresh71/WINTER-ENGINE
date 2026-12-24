@@ -1,8 +1,26 @@
-[gd_resource type="GradientTexture1D" load_steps=2 format=3 uid="uid://cacgk3h78y717"]
+[remap]
 
-[sub_resource type="Gradient" id="Gradient_lleky"]
-offsets = PackedFloat32Array(0, 0.524823, 0.947658, 1)
-colors = PackedColorArray(0, 0, 0, 1, 0.230669, 0.230669, 0.230669, 1, 1, 1, 1, 1, 0, 0, 0, 1)
+importer="3d_texture"
+type="CompressedTexture3D"
+uid="uid://vqffslc1jg22"
+path="res://.godot/imported/curl_noise_packed.png-1f924e8248766874efc15bc188bf7381.ctex3d"
+metadata={
+"vram_texture": false
+}
 
-[resource]
-gradient = SubResource("Gradient_lleky")
+[deps]
+
+source_file="res://addons/SunshineClouds2/NoiseTextures/curl_noise_packed.png"
+dest_files=["res://.godot/imported/curl_noise_packed.png-1f924e8248766874efc15bc188bf7381.ctex3d"]
+
+[params]
+
+compress/mode=0
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/hdr_compression=1
+compress/channel_pack=0
+mipmaps/generate=false
+mipmaps/limit=-1
+slices/horizontal=128
+slices/vertical=1

@@ -16,264 +16,746 @@
 // 3. This notice may not be removed or altered from any source distribution.
 //
 
-#include "PartitionedMesh.h"
+#include "Sample_SoloMesh.h"
 
+#include "DetourDebugDraw.h"
+#include "DetourNavMeshBuilder.h"
+#include "InputGeom.h"
+#include "RecastDebugDraw.h"
+#include "SDL_opengl.h"
+#include "Tool_ConvexVolume.h"
+#include "Tool_Crowd.h"
+#include "Tool_NavMeshPrune.h"
+#include "Tool_NavMeshTester.h"
+#include "Tool_OffMeshConnection.h"
+
+#include <imgui.h>
 #include <cmath>
-#include <cstdlib>
 
-struct IndexedBounds
-{
-	float bmin[2];
-	float bmax[2];
-	int index;
-};
+const char* Sample_SoloMesh::drawModeNames[]{
+	"Input Mesh",
+	"Navmesh",
+	"Navmesh Invis",
+	"Navmesh Trans",
+	"Navmesh BVTree",
+	"Navmesh Nodes",
+	"Voxels",
+	"Walkable Voxels",
+	"Compact",
+	"Compact Distance",
+	"Compact Regions",
+	"Region Connections",
+	"Raw Contours",
+	"Both Contours",
+	"Contours",
+	"Poly Mesh",
+	"Poly Mesh Detail"};
 
-namespace
+Sample_SoloMesh::Sample_SoloMesh()
 {
-int compareMinX(const void* va, const void* vb)
-{
-	return static_cast<int>(static_cast<const IndexedBounds*>(va)->bmin[0] - static_cast<const IndexedBounds*>(vb)->bmin[0]);
+	setTool(new NavMeshTesterTool);
 }
 
-int compareMinY(const void* va, const void* vb)
+Sample_SoloMesh::~Sample_SoloMesh()
 {
-	return static_cast<int>(static_cast<const IndexedBounds*>(va)->bmin[1] - static_cast<const IndexedBounds*>(vb)->bmin[1]);
+	cleanup();
 }
 
-/// Calculates the total extent of all bounds in the given index range
-void calcTotalBounds(const std::vector<IndexedBounds> bounds, const int start, const int end, float* outBMin, float* outBMax)
+void Sample_SoloMesh::cleanup()
 {
-	outBMin[0] = bounds[start].bmin[0];
-	outBMin[1] = bounds[start].bmin[1];
+	delete[] triAreas;
+	triAreas = nullptr;
+	rcFreeHeightField(heightfield);
+	heightfield = nullptr;
+	rcFreeCompactHeightfield(compactHeightfield);
+	compactHeightfield = nullptr;
+	rcFreeContourSet(contourSet);
+	contourSet = nullptr;
+	rcFreePolyMesh(polyMesh);
+	polyMesh = nullptr;
+	rcFreePolyMeshDetail(detailMesh);
+	detailMesh = nullptr;
+	dtFreeNavMesh(navMesh);
+	navMesh = nullptr;
+}
 
-	outBMax[0] = bounds[start].bmax[0];
-	outBMax[1] = bounds[start].bmax[1];
+void Sample_SoloMesh::drawSettingsUI()
+{
+	static const char* fileName = "solo_navmesh.bin";
 
-	for (int boundIndex = start + 1; boundIndex < end; ++boundIndex)
+	drawCommonSettingsUI();
+
+	if (ImGui::Button("Save"))
 	{
-		const IndexedBounds& it = bounds[boundIndex];
-		outBMin[0] = std::min(it.bmin[0], outBMin[0]);
-		outBMin[1] = std::min(it.bmin[1], outBMin[1]);
+		saveAll(fileName, navMesh);
+	}
 
-		outBMax[0] = std::max(it.bmax[0], outBMax[0]);
-		outBMax[1] = std::max(it.bmax[1], outBMax[1]);
+	ImGui::SameLine();
+
+	if (ImGui::Button("Load"))
+	{
+		dtFreeNavMesh(navMesh);
+		navMesh = loadAll(fileName);
+		navQuery->init(navMesh, 2048);
+	}
+
+	ImGui::Text("Build Time: %.1fms", totalBuildTimeMs);
+}
+
+void Sample_SoloMesh::drawToolsUI()
+{
+	ImGui::SeparatorText("Tool Selection");
+	const SampleToolType currentType = !tool ? SampleToolType::NONE : tool->type();
+
+#define TOOL(toolType, toolClass)                                      \
+	if (ImGui::RadioButton(                                            \
+			toolNames[static_cast<uint8_t>(SampleToolType::toolType)], \
+			currentType == SampleToolType::toolType))                  \
+	{                                                                  \
+		setTool(new (toolClass){});                                    \
+	}
+	TOOL(NAVMESH_TESTER, NavMeshTesterTool)
+	TOOL(NAVMESH_PRUNE, NavMeshPruneTool)
+	TOOL(OFFMESH_CONNECTION, OffMeshConnectionTool)
+	TOOL(CONVEX_VOLUME, ConvexVolumeTool)
+	TOOL(CROWD, CrowdTool)
+#undef TOOL
+
+	ImGui::SeparatorText("Tool Settings");
+
+	if (tool)
+	{
+		tool->drawMenuUI();
 	}
 }
 
-void subdivide(
-	std::vector<IndexedBounds> triBounds,
-	int imin,
-	int imax,
-	int trisPerChunk,
-	int& curNode,
-	PartitionedMesh::Node* nodes,
-	const int maxNodes,
-	int& curTri,
-	int* outTris,
-	const int* inTris)
+void Sample_SoloMesh::UI_DrawModeOption(const DrawMode drawMode, const bool enabled)
 {
-	const int numTriBoundsInRange = imax - imin;
-	const int icur = curNode;
+	ImGui::BeginDisabled(!enabled);
+	const bool is_selected = currentDrawMode == drawMode;
+	if (ImGui::Selectable(drawModeNames[static_cast<int>(drawMode)], is_selected))
+	{
+		currentDrawMode = drawMode;
+	}
 
-	if (curNode >= maxNodes)
+	// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
+	if (is_selected)
+	{
+		ImGui::SetItemDefaultFocus();
+	}
+	ImGui::EndDisabled();
+}
+
+void Sample_SoloMesh::drawDebugUI()
+{
+	ImGui::Text("Draw");
+	if (ImGui::BeginCombo("##drawMode", drawModeNames[static_cast<int>(currentDrawMode)], 0))
+	{
+		UI_DrawModeOption(DrawMode::MESH, true);
+		UI_DrawModeOption(DrawMode::NAVMESH, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_INVIS, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_TRANS, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_BVTREE, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_NODES, navQuery != nullptr);
+		UI_DrawModeOption(DrawMode::VOXELS, heightfield != nullptr);
+		UI_DrawModeOption(DrawMode::VOXELS_WALKABLE, heightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT_DISTANCE, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT_REGIONS, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::REGION_CONNECTIONS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::RAW_CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::BOTH_CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::POLYMESH, polyMesh != nullptr);
+		UI_DrawModeOption(DrawMode::POLYMESH_DETAIL, detailMesh != nullptr);
+		ImGui::EndCombo();
+	}
+}
+
+void Sample_SoloMesh::render()
+{
+	if (!inputGeometry)
 	{
 		return;
 	}
 
-	PartitionedMesh::Node& node = nodes[curNode];
-	curNode++;
+	glEnable(GL_FOG);
+	glDepthMask(GL_TRUE);
 
-	if (numTriBoundsInRange <= trisPerChunk)  // Leaf
+	const float texScale = 1.0f / (cellSize * 10.0f);
+
+	if (currentDrawMode != DrawMode::NAVMESH_TRANS)
 	{
-		// Get total bounds of all triangles
-		calcTotalBounds(triBounds, imin, imax, node.bmin, node.bmax);
+		// Draw mesh
+		duDebugDrawTriMeshSlope(
+			&debugDraw,
+			inputGeometry->mesh.verts.data(),
+			inputGeometry->mesh.getVertCount(),
+			inputGeometry->mesh.tris.data(),
+			inputGeometry->mesh.normals.data(),
+			inputGeometry->mesh.getTriCount(),
+			agentMaxSlope,
+			texScale);
+		inputGeometry->drawOffMeshConnections(&debugDraw);
+	}
 
-		// Copy triangles.
-		node.triIndex = curTri;
-		node.numTris = numTriBoundsInRange;
-		for (int triIndex = imin; triIndex < imax; ++triIndex)
+	glDisable(GL_FOG);
+	glDepthMask(GL_FALSE);
+
+	// Draw bounds
+	const float* navmeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navmeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+	duDebugDrawBoxWire(
+		&debugDraw,
+		navmeshBoundsMin[0],
+		navmeshBoundsMin[1],
+		navmeshBoundsMin[2],
+		navmeshBoundsMax[0],
+		navmeshBoundsMax[1],
+		navmeshBoundsMax[2],
+		duRGBA(255, 255, 255, 128),
+		1.0f);
+	debugDraw.begin(DU_DRAW_POINTS, 5.0f);
+	debugDraw.vertex(navmeshBoundsMin[0], navmeshBoundsMin[1], navmeshBoundsMin[2], duRGBA(255, 255, 255, 128));
+	debugDraw.end();
+
+	if (navMesh && navQuery &&
+	    (currentDrawMode == DrawMode::NAVMESH || currentDrawMode == DrawMode::NAVMESH_TRANS ||
+	     currentDrawMode == DrawMode::NAVMESH_BVTREE || currentDrawMode == DrawMode::NAVMESH_NODES ||
+	     currentDrawMode == DrawMode::NAVMESH_INVIS))
+	{
+		if (currentDrawMode != DrawMode::NAVMESH_INVIS)
 		{
-			const int* src = &inTris[triBounds[triIndex].index * 3];
-			int* dst = &outTris[curTri * 3];
-			curTri++;
-			dst[0] = src[0];
-			dst[1] = src[1];
-			dst[2] = src[2];
+			duDebugDrawNavMeshWithClosedList(&debugDraw, *navMesh, *navQuery, navMeshDrawFlags);
 		}
+		if (currentDrawMode == DrawMode::NAVMESH_BVTREE)
+		{
+			duDebugDrawNavMeshBVTree(&debugDraw, *navMesh);
+		}
+		if (currentDrawMode == DrawMode::NAVMESH_NODES)
+		{
+			duDebugDrawNavMeshNodes(&debugDraw, *navQuery);
+		}
+		duDebugDrawNavMeshPolysWithFlags(&debugDraw, *navMesh, SAMPLE_POLYFLAGS_DISABLED, duRGBA(0, 0, 0, 128));
 	}
-	else
+
+	glDepthMask(GL_TRUE);
+
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT)
 	{
-		// Split
-		calcTotalBounds(triBounds, imin, imax, node.bmin, node.bmax);
-
-		float xLength = node.bmax[0] - node.bmin[0];
-		float yLength = node.bmax[1] - node.bmin[1];
-
-		// Sort along the longest axis
-		qsort(
-			triBounds.data() + imin,
-			static_cast<size_t>(numTriBoundsInRange),
-			sizeof(IndexedBounds),
-			(xLength >= yLength) ? compareMinX : compareMinY);
-
-		int isplit = imin + numTriBoundsInRange / 2;
-
-		// Left
-		subdivide(triBounds, imin, isplit, trisPerChunk, curNode, nodes, maxNodes, curTri, outTris, inTris);
-		// Right
-		subdivide(triBounds, isplit, imax, trisPerChunk, curNode, nodes, maxNodes, curTri, outTris, inTris);
-
-		// Negative index means escape.
-		node.triIndex = icur - curNode;
+		duDebugDrawCompactHeightfieldSolid(&debugDraw, *compactHeightfield);
 	}
+
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT_DISTANCE)
+	{
+		duDebugDrawCompactHeightfieldDistance(&debugDraw, *compactHeightfield);
+	}
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT_REGIONS)
+	{
+		duDebugDrawCompactHeightfieldRegions(&debugDraw, *compactHeightfield);
+	}
+	if (heightfield && currentDrawMode == DrawMode::VOXELS)
+	{
+		glEnable(GL_FOG);
+		duDebugDrawHeightfieldSolid(&debugDraw, *heightfield);
+		glDisable(GL_FOG);
+	}
+	if (heightfield && currentDrawMode == DrawMode::VOXELS_WALKABLE)
+	{
+		glEnable(GL_FOG);
+		duDebugDrawHeightfieldWalkable(&debugDraw, *heightfield);
+		glDisable(GL_FOG);
+	}
+	if (contourSet && currentDrawMode == DrawMode::RAW_CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawRawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (contourSet && currentDrawMode == DrawMode::BOTH_CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawRawContours(&debugDraw, *contourSet, 0.5f);
+		duDebugDrawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (contourSet && currentDrawMode == DrawMode::CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (compactHeightfield && contourSet && currentDrawMode == DrawMode::REGION_CONNECTIONS)
+	{
+		duDebugDrawCompactHeightfieldRegions(&debugDraw, *compactHeightfield);
+
+		glDepthMask(GL_FALSE);
+		duDebugDrawRegionConnections(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (polyMesh && currentDrawMode == DrawMode::POLYMESH)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawPolyMesh(&debugDraw, *polyMesh);
+		glDepthMask(GL_TRUE);
+	}
+	if (detailMesh && currentDrawMode == DrawMode::POLYMESH_DETAIL)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawPolyMeshDetail(&debugDraw, *detailMesh);
+		glDepthMask(GL_TRUE);
+	}
+
+	inputGeometry->drawConvexVolumes(&debugDraw);
+
+	if (tool)
+	{
+		tool->render();
+	}
+	renderToolStates();
+
+	glDepthMask(GL_TRUE);
 }
 
-bool checkOverlapRect(const float amin[2], const float amax[2], const float bmin[2], const float bmax[2])
+void Sample_SoloMesh::renderOverlay()
 {
-	return amin[0] <= bmax[0] && amax[0] >= bmin[0] && amin[1] <= bmax[1] && amax[1] >= bmin[1];
+	if (tool)
+	{
+		tool->drawOverlayUI();
+	}
+	renderOverlayToolStates();
 }
 
-bool checkOverlapSegment(const float p[2], const float q[2], const float bmin[2], const float bmax[2])
+void Sample_SoloMesh::onMeshChanged(InputGeom* geom)
 {
-	float tmin = 0;
-	float tmax = 1;
-	float d[]{q[0] - p[0], q[1] - p[1]};
+	Sample::onMeshChanged(geom);
 
-	for (int i = 0; i < 2; i++)
+	dtFreeNavMesh(navMesh);
+	navMesh = nullptr;
+
+	if (tool)
 	{
-		static const float EPSILON = 1e-6f;
-		if (fabsf(d[i]) < EPSILON)
+		tool->reset();
+		tool->init(this);
+	}
+	resetToolStates();
+	initToolStates(this);
+}
+
+bool Sample_SoloMesh::build()
+{
+	if (!inputGeometry || inputGeometry->mesh.verts.empty())
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Input mesh is not specified.");
+		return false;
+	}
+
+	cleanup();
+
+	const float* boundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* boundsMax = inputGeometry->getNavMeshBoundsMax();
+	const float* verts = inputGeometry->mesh.verts.data();
+	const int numVerts = static_cast<int>(inputGeometry->mesh.verts.size()) / 3;
+	const int* tris = inputGeometry->mesh.tris.data();
+	const int numTris = static_cast<int>(inputGeometry->mesh.tris.size()) / 3;
+
+	//
+	// Step 1. Initialize build config.
+	//
+
+	// Init build configuration from GUI
+	memset(&config, 0, sizeof(config));
+	config.cs = cellSize;
+	config.ch = cellHeight;
+	config.walkableSlopeAngle = agentMaxSlope;
+	config.walkableHeight = static_cast<int>(ceilf(agentHeight / config.ch));
+	config.walkableClimb = static_cast<int>(floorf(agentMaxClimb / config.ch));
+	config.walkableRadius = static_cast<int>(ceilf(agentRadius / config.cs));
+	config.maxEdgeLen = static_cast<int>(edgeMaxLen / cellSize);
+	config.maxSimplificationError = edgeMaxError;
+	config.minRegionArea = static_cast<int>(rcSqr(regionMinSize));      // Note: area = size*size
+	config.mergeRegionArea = static_cast<int>(rcSqr(regionMergeSize));  // Note: area = size*size
+	config.maxVertsPerPoly = vertsPerPoly;
+	config.detailSampleDist = detailSampleDist < 0.9f ? 0 : cellSize * detailSampleDist;
+	config.detailSampleMaxError = cellHeight * detailSampleMaxError;
+
+	// Set the area where the navigation will be built.
+	// Here the bounds of the input mesh are used, but the
+	// area could be specified by a user defined box, etc.
+	rcVcopy(config.bmin, boundsMin);
+	rcVcopy(config.bmax, boundsMax);
+	rcCalcGridSize(config.bmin, config.bmax, config.cs, &config.width, &config.height);
+
+	// Reset build times gathering.
+	buildContext->resetTimers();
+	buildContext->startTimer(RC_TIMER_TOTAL);
+
+	// Start the build process.
+	buildContext->log(RC_LOG_PROGRESS, "Building navigation:");
+	buildContext->log(RC_LOG_PROGRESS, " - %d x %d cells", config.width, config.height);
+	buildContext->log(
+		RC_LOG_PROGRESS,
+		" - %.1fK verts, %.1fK tris",
+		static_cast<float>(numVerts) / 1000.0f,
+		static_cast<float>(numTris) / 1000.0f);
+
+	//
+	// Step 2. Rasterize input meshes.
+	//
+
+	// Allocate voxel heightfield where we will store our rasterized input data.
+	heightfield = rcAllocHeightfield();
+	if (!heightfield)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'heightfield'.");
+		return false;
+	}
+	if (!rcCreateHeightfield(
+			buildContext,
+			*heightfield,
+			config.width,
+			config.height,
+			config.bmin,
+			config.bmax,
+			config.cs,
+			config.ch))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not create solid heightfield.");
+		return false;
+	}
+
+	// Allocate array that can hold triangle area types.
+	// This is used to store terrain type information and to mark
+	// triangles as unwalkable.
+	// If you have multiple meshes you need to process, allocate
+	// an array which can hold the max number of triangles you need to process.
+	triAreas = new unsigned char[numTris];
+	if (!triAreas)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'triAreas' (%d).", numTris);
+		return false;
+	}
+	memset(triAreas, 0, numTris * sizeof(unsigned char));
+
+	// Record which triangles in the input mesh are walkable.
+	// This information is recorded in triAreas
+	rcMarkWalkableTriangles(buildContext, config.walkableSlopeAngle, verts, numVerts, tris, numTris, triAreas);
+
+	// Rasterize the input mesh
+	// If your have multiple meshes, you can transform them, calculate the
+	// terrain type for each mesh and rasterize them here.
+	if (!rcRasterizeTriangles(buildContext, verts, numVerts, tris, triAreas, numTris, *heightfield, config.walkableClimb))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not rasterize triangles.");
+		return false;
+	}
+
+	//
+	// Step 3. Filter walkable surfaces.
+	//
+
+	// Once all geometry is rasterized, we do initial pass of filtering to
+	// remove unwanted overhangs caused by the conservative rasterization
+	// as well as spans where the character cannot possibly stand.
+	if (filterLowHangingObstacles)
+	{
+		rcFilterLowHangingWalkableObstacles(buildContext, config.walkableClimb, *heightfield);
+	}
+	if (filterLedgeSpans)
+	{
+		rcFilterLedgeSpans(buildContext, config.walkableHeight, config.walkableClimb, *heightfield);
+	}
+	if (filterWalkableLowHeightSpans)
+	{
+		rcFilterWalkableLowHeightSpans(buildContext, config.walkableHeight, *heightfield);
+	}
+
+	//
+	// Step 4. Partition walkable surface into simple regions.
+	//
+
+	// Compact the heightfield so that it is faster to work with.
+	// This will result more cache coherent data.  This step will also
+	// generate neighbor connection information between walkable cells.
+	compactHeightfield = rcAllocCompactHeightfield();
+	if (!compactHeightfield)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'chf'.");
+		return false;
+	}
+	if (!rcBuildCompactHeightfield(
+			buildContext,
+			config.walkableHeight,
+			config.walkableClimb,
+			*heightfield,
+			*compactHeightfield))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build compact data.");
+		return false;
+	}
+
+	// Erode the walkable area by agent radius.
+	// This allows us to path an agent through the navmesh as if it was a single point
+	if (!rcErodeWalkableArea(buildContext, config.walkableRadius, *compactHeightfield))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not erode.");
+		return false;
+	}
+
+	// (Optional) Marks the surface type of voxels in an area defined by a convex volume.
+	// Useful to mark areas of differing cost.
+	for (ConvexVolume& vol : inputGeometry->convexVolumes)
+	{
+		rcMarkConvexPolyArea(
+			buildContext,
+			vol.verts,
+			vol.nverts,
+			vol.hmin,
+			vol.hmax,
+			(unsigned char)vol.area,
+			*compactHeightfield);
+	}
+
+	// Partition the heightfield into contiguous regions that will each be
+	// triangulated into navigation polygons.
+	//
+	// There are 3 partitioning methods, each with their own pros and cons:
+	// 1) Watershed partitioning
+	//   - the classic Recast partitioning
+	//   - creates the nicest tessellation
+	//   - usually slowest
+	//   - the are some corner cases where this method creates holes and
+	//     overlaps in the resulting region data.
+	//      - holes may appear when a small obstacle is close to a large open
+	//        area.  This will not cause triangulation to fail.
+	//      - overlaps may occur if you have narrow spiral corridors
+	//        e.g. spiral stairs.  This will cause triangulation to fail.
+	//   * Generally the best choice if you are precompute the navmesh and/or
+	//     there are large open areas in the input geometry.
+	// 2) Monotone partitioning
+	//   - fastest
+	//   - guaranteed to partition the heightfield into regions without holes
+	//     or overlaps
+	//   - Can create long, thin polygons which sometimes cause paths with detours
+	//   * Use this if you want fast navmesh generation
+	// 3) Layer partitioning
+	//   - quite fast
+	//   - partitions the heighfield into non-overlapping regions
+	//   - relies on the triangulation code to cope with holes, which makes
+	//     this slower than monotone partitioning
+	//   - produces better triangles than monotone partitioning
+	//   - does not have the corner cases of watershed partitioning
+	//   - can be slow and create a slightly ugly tessellation (still better
+	//     than monotone) if you have large open areas with small obstacles.
+	//     This is less of a problem if you use a tiled navmesh.
+	//   * A good choice for a tiled navmesh with small to medium-sized tiles
+
+	if (partitionType == SamplePartitionType::WATERSHED)
+	{
+		// Prepare for region partitioning, by calculating distance field along the walkable surface.
+		if (!rcBuildDistanceField(buildContext, *compactHeightfield))
 		{
-			// Ray is parallel to slab. No hit if origin not within slab
-			if (p[i] < bmin[i] || p[i] > bmax[i])
-			{
-				return false;
-			}
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build distance field.");
+			return false;
 		}
-		else
+
+		// Partition the walkable surface into contiguous regions.
+		if (!rcBuildRegions(buildContext, *compactHeightfield, 0, config.minRegionArea, config.mergeRegionArea))
 		{
-			// Compute intersection t value of ray with near and far plane of slab
-			float ood = 1.0f / d[i];
-			float t1 = (bmin[i] - p[i]) * ood;
-			float t2 = (bmax[i] - p[i]) * ood;
-			if (t1 > t2)
-			{
-				float tmp = t1;
-				t1 = t2;
-				t2 = tmp;
-			}
-			if (t1 > tmin)
-			{
-				tmin = t1;
-			}
-			if (t2 < tmax)
-			{
-				tmax = t2;
-			}
-			if (tmin > tmax)
-			{
-				return false;
-			}
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build watershed regions.");
+			return false;
 		}
 	}
+	else if (partitionType == SamplePartitionType::MONOTONE)
+	{
+		// Partition the walkable surface into contiguous regions.
+		// Monotone partitioning does not need distancefield.
+		if (!rcBuildRegionsMonotone(buildContext, *compactHeightfield, 0, config.minRegionArea, config.mergeRegionArea))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build monotone regions.");
+			return false;
+		}
+	}
+	else  // SamplePartitionType::LAYERS
+	{
+		// Partition the walkable surface into contiguous regions.
+		// Layer partitioning does not need distancefield.
+		if (!rcBuildLayerRegions(buildContext, *compactHeightfield, 0, config.minRegionArea))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build layer regions.");
+			return false;
+		}
+	}
+
+	//
+	// Step 5. Trace and simplify region contours.
+	//
+
+	// Create contour.
+	contourSet = rcAllocContourSet();
+	if (!contourSet)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'cset'.");
+		return false;
+	}
+	if (!rcBuildContours(buildContext, *compactHeightfield, config.maxSimplificationError, config.maxEdgeLen, *contourSet))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not create contours.");
+		return false;
+	}
+
+	//
+	// Step 6. Triangulate contours to build navmesh polygons.
+	//
+
+	polyMesh = rcAllocPolyMesh();
+	if (!polyMesh)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'pmesh'.");
+		return false;
+	}
+	if (!rcBuildPolyMesh(buildContext, *contourSet, config.maxVertsPerPoly, *polyMesh))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not triangulate contours.");
+		return false;
+	}
+
+	//
+	// Step 7. Create a navmesh from the triangulated polygons.
+	//
+	// Calculates additional information necessary to run pathing queries.
+	//
+
+	detailMesh = rcAllocPolyMeshDetail();
+	if (!detailMesh)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'pmdtl'.");
+		return false;
+	}
+	if (!rcBuildPolyMeshDetail(
+			buildContext,
+			*polyMesh,
+			*compactHeightfield,
+			config.detailSampleDist,
+			config.detailSampleMaxError,
+			*detailMesh))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build detail mesh.");
+		return false;
+	}
+
+	// At this point the navigation mesh data is ready to use.
+	// See duDebugDrawPolyMesh or dtCreateNavMeshData as examples how to access
+	// the navmesh data.
+
+	//
+	// (Optional) Step 8. Create Detour data from Recast poly mesh.
+	//
+
+	// The GUI may allow more max points per polygon than Detour can handle.
+	// Only build the detour navmesh if we do not exceed the limit.
+	if (config.maxVertsPerPoly <= DT_VERTS_PER_POLYGON)
+	{
+		unsigned char* navData = 0;
+		int navDataSize = 0;
+
+		// Update poly flags from areas.
+		for (int i = 0; i < polyMesh->npolys; ++i)
+		{
+			if (polyMesh->areas[i] == RC_WALKABLE_AREA)
+			{
+				polyMesh->areas[i] = SAMPLE_POLYAREA_GROUND;
+			}
+
+			if (polyMesh->areas[i] == SAMPLE_POLYAREA_GROUND || polyMesh->areas[i] == SAMPLE_POLYAREA_GRASS ||
+			    polyMesh->areas[i] == SAMPLE_POLYAREA_ROAD)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_WALK;
+			}
+			else if (polyMesh->areas[i] == SAMPLE_POLYAREA_WATER)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_SWIM;
+			}
+			else if (polyMesh->areas[i] == SAMPLE_POLYAREA_DOOR)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_WALK | SAMPLE_POLYFLAGS_DOOR;
+			}
+		}
+
+		dtNavMeshCreateParams params;
+		memset(&params, 0, sizeof(params));
+		params.verts = polyMesh->verts;
+		params.vertCount = polyMesh->nverts;
+		params.polys = polyMesh->polys;
+		params.polyAreas = polyMesh->areas;
+		params.polyFlags = polyMesh->flags;
+		params.polyCount = polyMesh->npolys;
+		params.nvp = polyMesh->nvp;
+		params.detailMeshes = detailMesh->meshes;
+		params.detailVerts = detailMesh->verts;
+		params.detailVertsCount = detailMesh->nverts;
+		params.detailTris = detailMesh->tris;
+		params.detailTriCount = detailMesh->ntris;
+		params.offMeshConVerts = inputGeometry->offmeshConnVerts.data();
+		params.offMeshConRad = inputGeometry->offmeshConnRadius.data();
+		params.offMeshConDir = inputGeometry->offmeshConnBidirectional.data();
+		params.offMeshConAreas = inputGeometry->offmeshConnArea.data();
+		params.offMeshConFlags = inputGeometry->offmeshConnFlags.data();
+		params.offMeshConUserID = inputGeometry->offmeshConnId.data();
+		params.offMeshConCount = static_cast<int>(inputGeometry->offmeshConnArea.size());
+		params.walkableHeight = agentHeight;
+		params.walkableRadius = agentRadius;
+		params.walkableClimb = agentMaxClimb;
+		rcVcopy(params.bmin, polyMesh->bmin);
+		rcVcopy(params.bmax, polyMesh->bmax);
+		params.cs = config.cs;
+		params.ch = config.ch;
+		params.buildBvTree = true;
+
+		if (!dtCreateNavMeshData(&params, &navData, &navDataSize))
+		{
+			buildContext->log(RC_LOG_ERROR, "Could not build Detour navmesh.");
+			return false;
+		}
+
+		navMesh = dtAllocNavMesh();
+		if (!navMesh)
+		{
+			dtFree(navData);
+			buildContext->log(RC_LOG_ERROR, "Could not create Detour navmesh");
+			return false;
+		}
+
+		dtStatus status = navMesh->init(navData, navDataSize, DT_TILE_FREE_DATA);
+		if (dtStatusFailed(status))
+		{
+			dtFree(navData);
+			buildContext->log(RC_LOG_ERROR, "Could not init Detour navmesh");
+			return false;
+		}
+
+		status = navQuery->init(navMesh, 2048);
+		if (dtStatusFailed(status))
+		{
+			buildContext->log(RC_LOG_ERROR, "Could not init Detour navmesh query");
+			return false;
+		}
+	}
+
+	// Stop build timers
+	buildContext->stopTimer(RC_TIMER_TOTAL);
+	auto totalTime = buildContext->getAccumulatedTime(RC_TIMER_TOTAL);
+	totalBuildTimeMs = static_cast<float>(totalTime) / 1000.0f;
+
+	// Show performance stats.
+	duLogBuildTimes(*buildContext, totalTime);
+	buildContext->log(RC_LOG_PROGRESS, ">> Polymesh: %d vertices  %d polygons", polyMesh->nverts, polyMesh->npolys);
+
+	if (tool)
+	{
+		tool->init(this);
+	}
+	initToolStates(this);
+
 	return true;
-}
-}
-
-void PartitionedMesh::PartitionMesh(const float* verts, const int* tris, int numTris, int trisPerChunk)
-{
-	// Calculate the XZ bounds of every triangle.
-	std::vector<IndexedBounds> triBounds;
-	triBounds.resize(numTris);
-	for (int triIndex = 0; triIndex < numTris; triIndex++)
-	{
-		const int* tri = &tris[triIndex * 3];
-		IndexedBounds& bound = triBounds[triIndex];
-		bound.index = triIndex;
-		bound.bmin[0] = bound.bmax[0] = verts[tri[0] * 3 + 0];
-		bound.bmin[1] = bound.bmax[1] = verts[tri[0] * 3 + 2];
-		for (int vertIndex = 1; vertIndex < 3; ++vertIndex)
-		{
-			const float x = verts[tri[vertIndex] * 3 + 0];
-			bound.bmin[0] = std::min(x, bound.bmin[0]);
-			bound.bmax[0] = std::max(x, bound.bmax[0]);
-
-			const float z = verts[tri[vertIndex] * 3 + 2];
-			bound.bmin[1] = std::min(z, bound.bmin[1]);
-			bound.bmax[1] = std::max(z, bound.bmax[1]);
-		}
-	}
-
-	// Build tree
-	int numChunks = static_cast<int>(ceilf(static_cast<float>(numTris) / static_cast<float>(trisPerChunk)));
-	nodes.resize(numChunks * 4);
-	this->tris.resize(numTris * 3);
-	int curTri = 0;
-	int curNode = 0;
-	subdivide(triBounds, 0, numTris, trisPerChunk, curNode, nodes.data(), numChunks * 4, curTri, this->tris.data(), tris);
-	nnodes = curNode;
-
-	// Calc max tris per chunk.
-	maxTrisPerChunk = 0;
-	for (auto& node : nodes)
-	{
-		// Skip if it's not a leaf node
-		if (node.triIndex < 0)
-		{
-			continue;
-		}
-		maxTrisPerChunk = std::max(maxTrisPerChunk, node.numTris);
-	}
-}
-
-void PartitionedMesh::GetNodesOverlappingRect(float bmin[2], float bmax[2], std::vector<int>& outNodes) const
-{
-	// Traverse tree
-	for (int nodeIndex = 0; nodeIndex < this->nnodes;)
-	{
-		const Node* node = &this->nodes[nodeIndex];
-		const bool overlap = checkOverlapRect(bmin, bmax, node->bmin, node->bmax);
-		const bool isLeafNode = node->triIndex >= 0;
-
-		if (isLeafNode && overlap)
-		{
-			outNodes.emplace_back(nodeIndex);
-		}
-
-		if (overlap || isLeafNode)
-		{
-			nodeIndex++;
-		}
-		else
-		{
-			// escape index
-			nodeIndex -= node->triIndex;
-		}
-	}
-}
-
-void PartitionedMesh::GetNodesOverlappingSegment(float start[2], float end[2], std::vector<int>& outNodes) const
-{
-	// Traverse tree
-	for (int nodeIndex = 0; nodeIndex < this->nnodes;)
-	{
-		const Node* node = &this->nodes[nodeIndex];
-		const bool overlap = checkOverlapSegment(start, end, node->bmin, node->bmax);
-		const bool isLeafNode = node->triIndex >= 0;
-
-		if (isLeafNode && overlap)
-		{
-			outNodes.emplace_back(nodeIndex);
-		}
-
-		if (overlap || isLeafNode)
-		{
-			nodeIndex++;
-		}
-		else
-		{
-			// escape index
-			nodeIndex -= node->triIndex;
-		}
-	}
 }

@@ -1,5 +1,5 @@
 //========================================================================
-// Monitor information tool
+// Cursor & input mode tests
 // Copyright (c) Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
@@ -23,8 +23,10 @@
 //
 //========================================================================
 //
-// This test prints monitor and video mode information or verifies video
-// modes
+// This test provides an interface to the cursor image and cursor mode
+// parts of the API.
+//
+// Custom cursor image generation by urraka.
 //
 //========================================================================
 
@@ -33,229 +35,459 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#if defined(_MSC_VER)
+ // Make MS math.h define M_PI
+ #define _USE_MATH_DEFINES
+#endif
+
+#include <math.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
 
-#include "getopt.h"
+#include "linmath.h"
 
-enum Mode
-{
-    LIST_MODE,
-    TEST_MODE
-};
+#define CURSOR_FRAME_COUNT 60
 
-static void usage(void)
-{
-    printf("Usage: monitors [-t]\n");
-    printf("       monitors -h\n");
-}
+static const char* vertex_shader_text =
+"#version 110\n"
+"uniform mat4 MVP;\n"
+"attribute vec2 vPos;\n"
+"void main()\n"
+"{\n"
+"    gl_Position = MVP * vec4(vPos, 0.0, 1.0);\n"
+"}\n";
 
-static int euclid(int a, int b)
-{
-    return b ? euclid(b, a % b) : a;
-}
+static const char* fragment_shader_text =
+"#version 110\n"
+"void main()\n"
+"{\n"
+"    gl_FragColor = vec4(1.0);\n"
+"}\n";
 
-static const char* format_mode(const GLFWvidmode* mode)
-{
-    static char buffer[512];
-    const int gcd = euclid(mode->width, mode->height);
-
-    snprintf(buffer,
-             sizeof(buffer),
-             "%i x %i x %i (%i:%i) (%i %i %i) %i Hz",
-             mode->width, mode->height,
-             mode->redBits + mode->greenBits + mode->blueBits,
-             mode->width / gcd, mode->height / gcd,
-             mode->redBits, mode->greenBits, mode->blueBits,
-             mode->refreshRate);
-
-    buffer[sizeof(buffer) - 1] = '\0';
-    return buffer;
-}
+static double cursor_x;
+static double cursor_y;
+static int swap_interval = 1;
+static int wait_events = GLFW_TRUE;
+static int animate_cursor = GLFW_FALSE;
+static int track_cursor = GLFW_FALSE;
+static GLFWcursor* standard_cursors[10];
+static GLFWcursor* tracking_cursor = NULL;
 
 static void error_callback(int error, const char* description)
 {
     fprintf(stderr, "Error: %s\n", description);
 }
 
-static void framebuffer_size_callback(GLFWwindow* window, int width, int height)
+static float star(int x, int y, float t)
 {
-    printf("Framebuffer resized to %ix%i\n", width, height);
+    const float c = 64 / 2.f;
 
-    glViewport(0, 0, width, height);
+    const float i = (0.25f * (float) sin(2.f * M_PI * t) + 0.75f);
+    const float k = 64 * 0.046875f * i;
+
+    const float dist = (float) sqrt((x - c) * (x - c) + (y - c) * (y - c));
+
+    const float salpha = 1.f - dist / c;
+    const float xalpha = (float) x == c ? c : k / (float) fabs(x - c);
+    const float yalpha = (float) y == c ? c : k / (float) fabs(y - c);
+
+    return (float) fmax(0.f, fmin(1.f, i * salpha * 0.2f + salpha * xalpha * yalpha));
+}
+
+static GLFWcursor* create_cursor_frame(float t)
+{
+    int i = 0, x, y;
+    unsigned char buffer[64 * 64 * 4];
+    const GLFWimage image = { 64, 64, buffer };
+
+    for (y = 0;  y < image.width;  y++)
+    {
+        for (x = 0;  x < image.height;  x++)
+        {
+            buffer[i++] = 255;
+            buffer[i++] = 255;
+            buffer[i++] = 255;
+            buffer[i++] = (unsigned char) (255 * star(x, y, t));
+        }
+    }
+
+    return glfwCreateCursor(&image, image.width / 2, image.height / 2);
+}
+
+static GLFWcursor* create_tracking_cursor(void)
+{
+    int i = 0, x, y;
+    unsigned char buffer[32 * 32 * 4];
+    const GLFWimage image = { 32, 32, buffer };
+
+    for (y = 0;  y < image.width;  y++)
+    {
+        for (x = 0;  x < image.height;  x++)
+        {
+            if (x == 7 || y == 7)
+            {
+                buffer[i++] = 255;
+                buffer[i++] = 0;
+                buffer[i++] = 0;
+                buffer[i++] = 255;
+            }
+            else
+            {
+                buffer[i++] = 0;
+                buffer[i++] = 0;
+                buffer[i++] = 0;
+                buffer[i++] = 0;
+            }
+        }
+    }
+
+    return glfwCreateCursor(&image, 7, 7);
+}
+
+static void cursor_position_callback(GLFWwindow* window, double x, double y)
+{
+    printf("%0.3f: Cursor position: %f %f (%+f %+f)\n",
+           glfwGetTime(),
+           x, y, x - cursor_x, y - cursor_y);
+
+    cursor_x = x;
+    cursor_y = y;
 }
 
 static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
-    if (key == GLFW_KEY_ESCAPE)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-}
+    if (action != GLFW_PRESS)
+        return;
 
-static void list_modes(GLFWmonitor* monitor)
-{
-    int count, x, y, width_mm, height_mm, i;
-    int workarea_x, workarea_y, workarea_width, workarea_height;
-    float xscale, yscale;
-
-    const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
-
-    glfwGetMonitorPos(monitor, &x, &y);
-    glfwGetMonitorPhysicalSize(monitor, &width_mm, &height_mm);
-    glfwGetMonitorContentScale(monitor, &xscale, &yscale);
-    glfwGetMonitorWorkarea(monitor, &workarea_x, &workarea_y, &workarea_width, &workarea_height);
-
-    printf("Name: %s (%s)\n",
-           glfwGetMonitorName(monitor),
-           glfwGetPrimaryMonitor() == monitor ? "primary" : "secondary");
-    printf("Current mode: %s\n", format_mode(mode));
-    printf("Virtual position: %i, %i\n", x, y);
-    printf("Content scale: %f x %f\n", xscale, yscale);
-
-    printf("Physical size: %i x %i mm (%0.2f dpi at %i x %i)\n",
-           width_mm, height_mm, mode->width * 25.4f / width_mm, mode->width, mode->height);
-    printf("Monitor work area: %i x %i starting at %i, %i\n",
-            workarea_width, workarea_height, workarea_x, workarea_y);
-
-    printf("Modes:\n");
-
-    for (i = 0;  i < count;  i++)
+    switch (key)
     {
-        printf("%3u: %s", (unsigned int) i, format_mode(modes + i));
-
-        if (memcmp(mode, modes + i, sizeof(GLFWvidmode)) == 0)
-            printf(" (current mode)");
-
-        putchar('\n');
-    }
-}
-
-static void test_modes(GLFWmonitor* monitor)
-{
-    int i, count;
-    GLFWwindow* window;
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
-
-    for (i = 0;  i < count;  i++)
-    {
-        const GLFWvidmode* mode = modes + i;
-        GLFWvidmode current;
-
-        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
-
-        printf("Testing mode %u on monitor %s: %s\n",
-               (unsigned int) i,
-               glfwGetMonitorName(monitor),
-               format_mode(mode));
-
-        window = glfwCreateWindow(mode->width, mode->height,
-                                  "Video Mode Test",
-                                  glfwGetPrimaryMonitor(),
-                                  NULL);
-        if (!window)
+        case GLFW_KEY_A:
         {
-            printf("Failed to enter mode %u: %s\n",
-                   (unsigned int) i,
-                   format_mode(mode));
-            continue;
+            animate_cursor = !animate_cursor;
+            if (!animate_cursor)
+                glfwSetCursor(window, NULL);
+
+            break;
         }
 
-        glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-        glfwSetKeyCallback(window, key_callback);
-
-        glfwMakeContextCurrent(window);
-        gladLoadGL(glfwGetProcAddress);
-        glfwSwapInterval(1);
-
-        glfwSetTime(0.0);
-
-        while (glfwGetTime() < 5.0)
+        case GLFW_KEY_ESCAPE:
         {
-            glClear(GL_COLOR_BUFFER_BIT);
-            glfwSwapBuffers(window);
-            glfwPollEvents();
-
-            if (glfwWindowShouldClose(window))
+            const int mode = glfwGetInputMode(window, GLFW_CURSOR);
+            if (mode != GLFW_CURSOR_DISABLED && mode != GLFW_CURSOR_CAPTURED)
             {
-                printf("User terminated program\n");
-
-                glfwTerminate();
-                exit(EXIT_SUCCESS);
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+                break;
             }
+
+            /* FALLTHROUGH */
         }
 
-        glGetIntegerv(GL_RED_BITS, &current.redBits);
-        glGetIntegerv(GL_GREEN_BITS, &current.greenBits);
-        glGetIntegerv(GL_BLUE_BITS, &current.blueBits);
+        case GLFW_KEY_N:
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            glfwGetCursorPos(window, &cursor_x, &cursor_y);
+            printf("(( cursor is normal ))\n");
+            break;
 
-        glfwGetWindowSize(window, &current.width, &current.height);
+        case GLFW_KEY_D:
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+            printf("(( cursor is disabled ))\n");
+            break;
 
-        if (current.redBits != mode->redBits ||
-            current.greenBits != mode->greenBits ||
-            current.blueBits != mode->blueBits)
+        case GLFW_KEY_H:
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_HIDDEN);
+            printf("(( cursor is hidden ))\n");
+            break;
+
+        case GLFW_KEY_C:
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_CAPTURED);
+            printf("(( cursor is captured ))\n");
+            break;
+
+        case GLFW_KEY_R:
+            if (!glfwRawMouseMotionSupported())
+                break;
+
+            if (glfwGetInputMode(window, GLFW_RAW_MOUSE_MOTION))
+            {
+                glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_FALSE);
+                printf("(( raw input is disabled ))\n");
+            }
+            else
+            {
+                glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, GLFW_TRUE);
+                printf("(( raw input is enabled ))\n");
+            }
+            break;
+
+        case GLFW_KEY_SPACE:
+            swap_interval = 1 - swap_interval;
+            printf("(( swap interval: %i ))\n", swap_interval);
+            glfwSwapInterval(swap_interval);
+            break;
+
+        case GLFW_KEY_W:
+            wait_events = !wait_events;
+            printf("(( %sing for events ))\n", wait_events ? "wait" : "poll");
+            break;
+
+        case GLFW_KEY_T:
+            track_cursor = !track_cursor;
+            if (track_cursor)
+                glfwSetCursor(window, tracking_cursor);
+            else
+                glfwSetCursor(window, NULL);
+
+            break;
+
+        case GLFW_KEY_P:
         {
-            printf("*** Color bit mismatch: (%i %i %i) instead of (%i %i %i)\n",
-                   current.redBits, current.greenBits, current.blueBits,
-                   mode->redBits, mode->greenBits, mode->blueBits);
+            double x, y;
+            glfwGetCursorPos(window, &x, &y);
+
+            printf("Query before set: %f %f (%+f %+f)\n",
+                   x, y, x - cursor_x, y - cursor_y);
+            cursor_x = x;
+            cursor_y = y;
+
+            glfwSetCursorPos(window, cursor_x, cursor_y);
+            glfwGetCursorPos(window, &x, &y);
+
+            printf("Query after set: %f %f (%+f %+f)\n",
+                   x, y, x - cursor_x, y - cursor_y);
+            cursor_x = x;
+            cursor_y = y;
+            break;
         }
 
-        if (current.width != mode->width || current.height != mode->height)
+        case GLFW_KEY_UP:
+            glfwSetCursorPos(window, 0, 0);
+            glfwGetCursorPos(window, &cursor_x, &cursor_y);
+            break;
+
+        case GLFW_KEY_DOWN:
         {
-            printf("*** Size mismatch: %ix%i instead of %ix%i\n",
-                   current.width, current.height,
-                   mode->width, mode->height);
+            int width, height;
+            glfwGetWindowSize(window, &width, &height);
+            glfwSetCursorPos(window, width - 1, height - 1);
+            glfwGetCursorPos(window, &cursor_x, &cursor_y);
+            break;
         }
 
-        printf("Closing window\n");
+        case GLFW_KEY_0:
+            glfwSetCursor(window, NULL);
+            break;
 
-        glfwDestroyWindow(window);
-        window = NULL;
+        case GLFW_KEY_1:
+        case GLFW_KEY_2:
+        case GLFW_KEY_3:
+        case GLFW_KEY_4:
+        case GLFW_KEY_5:
+        case GLFW_KEY_6:
+        case GLFW_KEY_7:
+        case GLFW_KEY_8:
+        case GLFW_KEY_9:
+        {
+            int index = key - GLFW_KEY_1;
+            if (mods & GLFW_MOD_SHIFT)
+                index += 9;
 
-        glfwPollEvents();
+            if (index < sizeof(standard_cursors) / sizeof(standard_cursors[0]))
+                glfwSetCursor(window, standard_cursors[index]);
+
+            break;
+        }
+
+        case GLFW_KEY_F11:
+        case GLFW_KEY_ENTER:
+        {
+            static int x, y, width, height;
+
+            if (mods != GLFW_MOD_ALT)
+                return;
+
+            if (glfwGetWindowMonitor(window))
+                glfwSetWindowMonitor(window, NULL, x, y, width, height, 0);
+            else
+            {
+                GLFWmonitor* monitor = glfwGetPrimaryMonitor();
+                const GLFWvidmode* mode = glfwGetVideoMode(monitor);
+                glfwGetWindowPos(window, &x, &y);
+                glfwGetWindowSize(window, &width, &height);
+                glfwSetWindowMonitor(window, monitor,
+                                     0, 0, mode->width, mode->height,
+                                     mode->refreshRate);
+            }
+
+            glfwGetCursorPos(window, &cursor_x, &cursor_y);
+            break;
+        }
     }
 }
 
-int main(int argc, char** argv)
+int main(void)
 {
-    int ch, i, count, mode = LIST_MODE;
-    GLFWmonitor** monitors;
-
-    while ((ch = getopt(argc, argv, "th")) != -1)
-    {
-        switch (ch)
-        {
-            case 'h':
-                usage();
-                exit(EXIT_SUCCESS);
-            case 't':
-                mode = TEST_MODE;
-                break;
-            default:
-                usage();
-                exit(EXIT_FAILURE);
-        }
-    }
+    int i;
+    GLFWwindow* window;
+    GLFWcursor* star_cursors[CURSOR_FRAME_COUNT];
+    GLFWcursor* current_frame = NULL;
+    GLuint vertex_buffer, vertex_shader, fragment_shader, program;
+    GLint mvp_location, vpos_location;
 
     glfwSetErrorCallback(error_callback);
-
-    glfwInitHint(GLFW_COCOA_MENUBAR, GLFW_FALSE);
 
     if (!glfwInit())
         exit(EXIT_FAILURE);
 
-    monitors = glfwGetMonitors(&count);
-
-    for (i = 0;  i < count;  i++)
+    tracking_cursor = create_tracking_cursor();
+    if (!tracking_cursor)
     {
-        if (mode == LIST_MODE)
-            list_modes(monitors[i]);
-        else if (mode == TEST_MODE)
-            test_modes(monitors[i]);
+        glfwTerminate();
+        exit(EXIT_FAILURE);
     }
+
+    for (i = 0;  i < CURSOR_FRAME_COUNT;  i++)
+    {
+        star_cursors[i] = create_cursor_frame(i / (float) CURSOR_FRAME_COUNT);
+        if (!star_cursors[i])
+        {
+            glfwTerminate();
+            exit(EXIT_FAILURE);
+        }
+    }
+
+    for (i = 0;  i < sizeof(standard_cursors) / sizeof(standard_cursors[0]);  i++)
+    {
+        const int shapes[] = {
+            GLFW_ARROW_CURSOR,
+            GLFW_IBEAM_CURSOR,
+            GLFW_CROSSHAIR_CURSOR,
+            GLFW_POINTING_HAND_CURSOR,
+            GLFW_RESIZE_EW_CURSOR,
+            GLFW_RESIZE_NS_CURSOR,
+            GLFW_RESIZE_NWSE_CURSOR,
+            GLFW_RESIZE_NESW_CURSOR,
+            GLFW_RESIZE_ALL_CURSOR,
+            GLFW_NOT_ALLOWED_CURSOR
+        };
+
+        standard_cursors[i] = glfwCreateStandardCursor(shapes[i]);
+    }
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+
+    window = glfwCreateWindow(640, 480, "Cursor Test", NULL, NULL);
+    if (!window)
+    {
+        glfwTerminate();
+        exit(EXIT_FAILURE);
+    }
+
+    glfwMakeContextCurrent(window);
+    gladLoadGL(glfwGetProcAddress);
+
+    glGenBuffers(1, &vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
+
+    vertex_shader = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(vertex_shader, 1, &vertex_shader_text, NULL);
+    glCompileShader(vertex_shader);
+
+    fragment_shader = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(fragment_shader, 1, &fragment_shader_text, NULL);
+    glCompileShader(fragment_shader);
+
+    program = glCreateProgram();
+    glAttachShader(program, vertex_shader);
+    glAttachShader(program, fragment_shader);
+    glLinkProgram(program);
+
+    mvp_location = glGetUniformLocation(program, "MVP");
+    vpos_location = glGetAttribLocation(program, "vPos");
+
+    glEnableVertexAttribArray(vpos_location);
+    glVertexAttribPointer(vpos_location, 2, GL_FLOAT, GL_FALSE,
+                          sizeof(vec2), (void*) 0);
+    glUseProgram(program);
+
+    glfwGetCursorPos(window, &cursor_x, &cursor_y);
+    printf("Cursor position: %f %f\n", cursor_x, cursor_y);
+
+    glfwSetCursorPosCallback(window, cursor_position_callback);
+    glfwSetKeyCallback(window, key_callback);
+
+    while (!glfwWindowShouldClose(window))
+    {
+        glClear(GL_COLOR_BUFFER_BIT);
+
+        if (track_cursor)
+        {
+            int wnd_width, wnd_height, fb_width, fb_height;
+            float scale;
+            vec2 vertices[4];
+            mat4x4 mvp;
+
+            glfwGetWindowSize(window, &wnd_width, &wnd_height);
+            glfwGetFramebufferSize(window, &fb_width, &fb_height);
+
+            glViewport(0, 0, fb_width, fb_height);
+
+            scale = (float) fb_width / (float) wnd_width;
+            vertices[0][0] = 0.5f;
+            vertices[0][1] = (float) (fb_height - floor(cursor_y * scale) - 1.f + 0.5f);
+            vertices[1][0] = (float) fb_width + 0.5f;
+            vertices[1][1] = (float) (fb_height - floor(cursor_y * scale) - 1.f + 0.5f);
+            vertices[2][0] = (float) floor(cursor_x * scale) + 0.5f;
+            vertices[2][1] = 0.5f;
+            vertices[3][0] = (float) floor(cursor_x * scale) + 0.5f;
+            vertices[3][1] = (float) fb_height + 0.5f;
+
+            glBufferData(GL_ARRAY_BUFFER,
+                         sizeof(vertices),
+                         vertices,
+                         GL_STREAM_DRAW);
+
+            mat4x4_ortho(mvp, 0.f, (float) fb_width, 0.f, (float) fb_height, 0.f, 1.f);
+            glUniformMatrix4fv(mvp_location, 1, GL_FALSE, (const GLfloat*) mvp);
+
+            glDrawArrays(GL_LINES, 0, 4);
+        }
+
+        glfwSwapBuffers(window);
+
+        if (animate_cursor)
+        {
+            const int i = (int) (glfwGetTime() * 30.0) % CURSOR_FRAME_COUNT;
+            if (current_frame != star_cursors[i])
+            {
+                glfwSetCursor(window, star_cursors[i]);
+                current_frame = star_cursors[i];
+            }
+        }
+        else
+            current_frame = NULL;
+
+        if (wait_events)
+        {
+            if (animate_cursor)
+                glfwWaitEventsTimeout(1.0 / 30.0);
+            else
+                glfwWaitEvents();
+        }
+        else
+            glfwPollEvents();
+
+        // Workaround for an issue with msvcrt and mintty
+        fflush(stdout);
+    }
+
+    glfwDestroyWindow(window);
+
+    for (i = 0;  i < CURSOR_FRAME_COUNT;  i++)
+        glfwDestroyCursor(star_cursors[i]);
+
+    for (i = 0;  i < sizeof(standard_cursors) / sizeof(standard_cursors[0]);  i++)
+        glfwDestroyCursor(standard_cursors[i]);
 
     glfwTerminate();
     exit(EXIT_SUCCESS);

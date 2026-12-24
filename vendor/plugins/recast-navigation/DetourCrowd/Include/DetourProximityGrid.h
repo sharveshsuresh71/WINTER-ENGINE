@@ -16,59 +16,64 @@
 // 3. This notice may not be removed or altered from any source distribution.
 //
 
-#ifndef DETOURPROXIMITYGRID_H
-#define DETOURPROXIMITYGRID_H
+#ifndef DETOURPATHQUEUE_H
+#define DETOURPATHQUEUE_H
 
-class dtProximityGrid
+#include "DetourNavMesh.h"
+#include "DetourNavMeshQuery.h"
+
+static const unsigned int DT_PATHQ_INVALID = 0;
+
+typedef unsigned int dtPathQueueRef;
+
+class dtPathQueue
 {
-	float m_cellSize;
-	float m_invCellSize;
-	
-	struct Item
+	struct PathQuery
 	{
-		unsigned short id;
-		short x,y;
-		unsigned short next;
+		dtPathQueueRef ref;
+		/// Path find start and end location.
+		float startPos[3], endPos[3];
+		dtPolyRef startRef, endRef;
+		/// Result.
+		dtPolyRef* path;
+		int npath;
+		/// State.
+		dtStatus status;
+		int keepAlive;
+		const dtQueryFilter* filter; ///< TODO: This is potentially dangerous!
 	};
-	Item* m_pool;
-	int m_poolHead;
-	int m_poolSize;
 	
-	unsigned short* m_buckets;
-	int m_bucketsSize;
+	static const int MAX_QUEUE = 8;
+	PathQuery m_queue[MAX_QUEUE];
+	dtPathQueueRef m_nextHandle;
+	int m_maxPathSize;
+	int m_queueHead;
+	dtNavMeshQuery* m_navquery;
 	
-	int m_bounds[4];
+	void purge();
 	
 public:
-	dtProximityGrid();
-	~dtProximityGrid();
+	dtPathQueue();
+	~dtPathQueue();
 	
-	bool init(const int poolSize, const float cellSize);
+	bool init(const int maxPathSize, const int maxSearchNodeCount, dtNavMesh* nav);
 	
-	void clear();
+	void update(const int maxIters);
 	
-	void addItem(const unsigned short id,
-				 const float minx, const float miny,
-				 const float maxx, const float maxy);
+	dtPathQueueRef request(dtPolyRef startRef, dtPolyRef endRef,
+						   const float* startPos, const float* endPos, 
+						   const dtQueryFilter* filter);
 	
-	int queryItems(const float minx, const float miny,
-				   const float maxx, const float maxy,
-				   unsigned short* ids, const int maxIds) const;
+	dtStatus getRequestStatus(dtPathQueueRef ref) const;
 	
-	int getItemCountAt(const int x, const int y) const;
+	dtStatus getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath);
 	
-	inline const int* getBounds() const { return m_bounds; }
-	inline float getCellSize() const { return m_cellSize; }
+	inline const dtNavMeshQuery* getNavQuery() const { return m_navquery; }
 
 private:
 	// Explicitly disabled copy constructor and copy assignment operator.
-	dtProximityGrid(const dtProximityGrid&);
-	dtProximityGrid& operator=(const dtProximityGrid&);
+	dtPathQueue(const dtPathQueue&);
+	dtPathQueue& operator=(const dtPathQueue&);
 };
 
-dtProximityGrid* dtAllocProximityGrid();
-void dtFreeProximityGrid(dtProximityGrid* ptr);
-
-
-#endif // DETOURPROXIMITYGRID_H
-
+#endif // DETOURPATHQUEUE_H

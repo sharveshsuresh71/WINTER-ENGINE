@@ -18,142 +18,113 @@
 
 #pragma once
 
-#include "PartitionedMesh.h"
+#include "DetourCrowd.h"
+#include "Sample.h"
+#include "ValueHistory.h"
 
-#include <string>
-#include <vector>
-
-struct PartitionedMesh;
-class rcContext;
-struct duDebugDraw;
-
-static constexpr int MAX_CONVEXVOL_PTS = 12;
-struct ConvexVolume
+struct CrowdToolParams
 {
-	float verts[MAX_CONVEXVOL_PTS * 3] = {};
-	int nverts = 0;
-	float hmin = 0.0f;
-	float hmax = 0.0f;
-	int area = 0;
+	bool showCorners = false;
+	bool showCollisionSegments = false;
+	bool showPath = false;
+	bool showVO = false;
+	bool showOpt = false;
+	bool showNeighbors = false;
+
+	bool showLabels = false;
+	bool showGrid = false;
+	bool showNodes = false;
+	bool showPerfGraph = false;
+	bool showDetailAll = false;
+
+	bool anticipateTurns = true;
+	bool optimizeVis = true;
+	bool optimizeTopo = true;
+	bool obstacleAvoidance = true;
+	int obstacleAvoidanceType = 1;
+	bool separation = false;
+	float separationWeight = 2.0f;
 };
 
-struct BuildSettings
+/// Tool to create crowds.
+class CrowdToolState : public SampleToolState
 {
-	/// Cell size in world units
-	float cellSize = 0;
-	/// Cell height in world units
-	float cellHeight = 0;
-	/// Agent height in world units
-	float agentHeight = 0;
-	/// Agent radius in world units
-	float agentRadius = 0;
-	/// Agent max climb in world units
-	float agentMaxClimb = 0;
-	/// Agent max slope in degrees
-	float agentMaxSlope = 0;
-	/// Region minimum size in voxels.
-	float regionMinSize = 0;
-	/// Region merge size in voxels. regionMergeSize = sqrt(regionMergeArea)
-	float regionMergeSize = 0;
-	/// Edge max length in world units
-	float edgeMaxLen = 0;
-	/// Edge max error in voxels
-	float edgeMaxError = 0;
-	int vertsPerPoly = 0;
-	/// Detail sample distance in voxels
-	float detailSampleDist = 0;
-	/// Detail sample max error in voxel heights.
-	float detailSampleMaxError = 0;
-	/// Partition type, see SamplePartitionType
-	int partitionType = 0;
-	/// Bounds of the area to mesh
-	float navMeshBMin[3]{};
-	float navMeshBMax[3]{};
-	/// Size of the tiles in voxels
-	float tileSize = 0;
-};
+	Sample* sample = nullptr;
 
-struct Mesh
-{
-	std::vector<float> verts;
-	std::vector<int> tris;
-	std::vector<float> normals;  // face normals
+	float targetPosition[3]{};
+	dtPolyRef targetPolyRef{0};
 
-	void reset()
+	dtCrowdAgentDebugInfo agentDebug;
+	dtObstacleAvoidanceDebugData* obstacleAvoidanceDebugData = nullptr;
+
+	static constexpr int AGENT_MAX_TRAIL = 64;
+	static constexpr int MAX_AGENTS = 128;
+
+	struct AgentTrail
 	{
-		verts.clear();
-		tris.clear();
-		normals.clear();
-	}
+		float trail[AGENT_MAX_TRAIL * 3];
+		int htrail;
+	};
+	AgentTrail trails[MAX_AGENTS];
 
-	[[nodiscard]] int getVertCount() const { return static_cast<int>(verts.size()) / 3; }
-	[[nodiscard]] int getTriCount() const { return static_cast<int>(tris.size()) / 3; }
+	ValueHistory crowdTotalTime;
+	ValueHistory crowdSampleCount;
 
-	void readFromObj(char* buf, size_t bufLen);
-};
+	CrowdToolParams toolParams;
 
-class InputGeom
-{
-	BuildSettings buildSettings;
-	bool hasBuildSettings = false;
+	bool run = true;
 
 public:
-	std::string filename;
+	CrowdToolState();
+	CrowdToolState(const CrowdToolState&) = delete;
+	CrowdToolState(const CrowdToolState&&) = delete;
+	CrowdToolState& operator=(const CrowdToolState&) = delete;
+	CrowdToolState& operator=(const CrowdToolState&&) = delete;
+	~CrowdToolState() override;
 
-	Mesh mesh;
-	float meshBoundsMin[3] = {};
-	float meshBoundsMax[3] = {};
+	void init(Sample* newSample) override;
+	void reset() override;
+	void render() override;
+	void renderOverlay() override;
+	void update(float dt) override;
 
-	PartitionedMesh partitionedMesh;
+	[[nodiscard]] bool isRunning() const { return run; }
+	void setRunning(const bool s) { run = s; }
 
-	/// @name Off-Mesh connections.
-	///@{
-	std::vector<float> offmeshConnVerts;
-	std::vector<float> offmeshConnRadius;
-	std::vector<unsigned char> offmeshConnBidirectional;
-	std::vector<unsigned char> offmeshConnArea;
-	std::vector<unsigned short> offmeshConnFlags;
-	std::vector<unsigned int> offmeshConnId;
-	///@}
+	void addAgent(const float* pos);
+	void removeAgent(int idx);
+	void highlightAgent(int idx);
+	void updateAgentParams();
+	int hitTestAgents(const float* s, const float* p);
+	void setMoveTarget(const float* p, bool adjust);
+	void updateTick(float dt);
 
-	std::vector<ConvexVolume> convexVolumes;
-
-	bool load(rcContext* ctx, const std::string& filepath);
-	bool saveGeomSet(const BuildSettings* settings);
-
-	/// Method to return static mesh data.
-	[[nodiscard]] const float* getNavMeshBoundsMin() const { return hasBuildSettings ? buildSettings.navMeshBMin : meshBoundsMin; }
-	[[nodiscard]] const float* getNavMeshBoundsMax() const { return hasBuildSettings ? buildSettings.navMeshBMax : meshBoundsMax; }
-	[[nodiscard]] const BuildSettings* getBuildSettings() const { return hasBuildSettings ? &buildSettings : nullptr; }
-	bool raycastMesh(float* src, float* dst, float& tmin) const;
-
-	/// @name Off-Mesh connections.
-	///@{
-	void addOffMeshConnection(const float* startPos, const float* endPos, float radius, unsigned char bidirectional, unsigned char area, unsigned short flags);
-	void deleteOffMeshConnection(int i);
-	void drawOffMeshConnections(duDebugDraw* dd, bool highlight = false);
-	///@}
-
-	/// @name Box Volumes.
-	///@{
-	void addConvexVolume(const float* verts, int nverts, float minh, float maxh, unsigned char area);
-	void deleteConvexVolume(int i);
-	void drawConvexVolumes(duDebugDraw* dd);
-	///@}
-
-private:
-	bool loadMesh(rcContext* ctx, const std::string& filepath);
-	bool loadGeomSet(rcContext* ctx, const std::string& filepath);
-	bool loadGeomSet(rcContext* ctx, char* buffer, size_t bufferLen);
-
-	void clearOffMeshConnections()
-	{
-		offmeshConnVerts.clear();
-		offmeshConnRadius.clear();
-		offmeshConnBidirectional.clear();
-		offmeshConnArea.clear();
-		offmeshConnFlags.clear();
-		offmeshConnId.clear();
-	}
+	CrowdToolParams* getToolParams() { return &toolParams; }
 };
 
+class CrowdTool : public SampleTool
+{
+	Sample* sample = nullptr;
+	CrowdToolState* state = nullptr;
+
+	enum class ToolMode : uint8_t
+	{
+		CREATE,
+		MOVE_TARGET,
+		SELECT,
+		TOGGLE_POLYS
+	};
+	ToolMode mode = ToolMode::CREATE;
+
+public:
+	SampleToolType type() override { return SampleToolType::CROWD; }
+	void init(Sample* sample) override;
+	void reset() override;
+	void drawMenuUI() override;
+	void onClick(const float* s, const float* p, bool shift) override;
+	void onToggle() override;
+	void singleStep() override;
+	void update(float dt) override;
+	void render() override;
+	void drawOverlayUI() override;
+};

@@ -25,101 +25,136 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
-#define OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
+#ifndef OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_H_
+#define OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_H_
 
 #include "ozz/animation/runtime/export.h"
-#include "ozz/base/maths/simd_math.h"
 #include "ozz/base/platform.h"
 
 namespace ozz {
-// Forward declaration of math structures.
-namespace math {
-struct SimdQuaternion;
-}
-
 namespace animation {
 
-// ozz::animation::IKTwoBoneJob performs inverse kinematic on a three joints
-// chain (two bones).
-// The job computes the transformations (rotations) that needs to be applied to
-// the first two joints of the chain (named start and middle joints) such that
-// the third joint (named end) reaches the provided target position (if
-// possible). The job outputs start and middle joint rotation corrections as
-// quaternions.
-// The three joints must be ancestors, but don't need to be direct
-// ancestors (joints in-between will simply remain fixed).
-// Implementation is inspired by Autodesk Maya 2 bone IK, improved stability
-// wise and extended with Soften IK.
-struct OZZ_ANIMATION_DLL IKTwoBoneJob {
-  // Validates job parameters. Returns true for a valid job, or false otherwise:
-  // -if any input pointer is nullptr
-  // -if mid_axis isn't normalized.
+class FloatTrack;
+
+// Track edge triggering job implementation. Edge triggering wording refers to
+// signal processing, where a signal edge is a transition from low to high or
+// from high to low. It is called an "edge" because of the square wave which
+// represents a signal has edges at those points. A rising edge is the
+// transition from low to high, a falling edge is from high to low.
+// TrackTriggeringJob detects when track curve crosses a threshold value,
+// triggering dated events that can be processed as state changes.
+// Only FloatTrack is supported, because comparing to a threshold for other
+// track types isn't possible.
+// The job execution actually performs a lazy evaluation of edges. It builds an
+// iterator that will process the next edge on each call to ++ operator.
+struct OZZ_ANIMATION_DLL TrackTriggeringJob {
+  // Validates job parameters.
   bool Validate() const;
 
-  // Runs job's execution task.
-  // The job is validated before any operation is performed, see Validate() for
-  // more details.
-  // Returns false if *this job is not valid.
+  // Validates and executes job. Execution is lazy. Iterator operator ++ is
+  // actually doing the processing work.
   bool Run() const;
 
-  // Job input.
+  // Input range. 0 is the beginning of the track, 1 is the end.
+  // from and to can be of any sign, any order, and any range. The job will
+  // perform accordingly:
+  // - if difference between from and to is greater than 1, the iterator will
+  // loop multiple times on the track.
+  // - if from is greater than to, then the track is processed backward (rising
+  // edges in forward become falling ones).
+  float from = 0.f;
+  float to = 0.f;
 
-  // Target IK position, in model-space. This is the position the end of the
-  // joint chain will try to reach.
-  math::SimdFloat4 target = math::simd_float4::zero();
+  // Edge detection threshold value.
+  // A rising edge is detected as soon as the track value becomes greater than
+  // the threshold.
+  // A falling edge is detected as soon as the track value becomes smaller or
+  // equal than the threshold.
+  float threshold = 0.f;
 
-  // Normalized middle joint rotation axis, in middle joint local-space.
-  // Default value is z axis. This axis is usually fixed for a given
-  // skeleton (as it's in middle joint space). Its direction is defined like
-  // this: a positive rotation around this axis will open the angle between
-  // the two bones. This in turn also to define which side the two joints
-  // must bend. Job validation will fail if mid_axis isn't normalized.
-  math::SimdFloat4 mid_axis = math::simd_float4::z_axis();
+  // Track to sample.
+  const FloatTrack* track = nullptr;
 
-  // Pole vector, in model-space. The pole vector defines the direction the
-  // middle joint should point to, allowing to control IK chain orientation.
-  // Note that IK chain orientation will flip when target vector and the
-  // pole vector are aligned/crossing each other. It's caller responsibility
-  // to ensure that this doesn't happen.
-  math::SimdFloat4 pole_vector = math::simd_float4::y_axis();
+  // Job output iterator.
+  class Iterator;
+  Iterator* iterator = nullptr;
 
-  // Twist_angle rotates IK chain around the vector define by start-to-target
-  // vector. Default is 0.
-  float twist_angle = 0.f;
+  // Returns an iterator referring to the past-the-end element. It should only
+  // be used to test if iterator loop reached the end (using operator !=), and
+  // shall not be dereferenced.
+  Iterator end() const;
 
-  // Soften ratio allows the chain to gradually fall behind the target
-  // position. This prevents the joint chain from snapping into the final
-  // position, softening the final degrees before the joint chain becomes flat.
-  // This ratio represents the distance to the end, from which softening is
-  // starting.
-  float soften = 1.f;
-
-  // Weight given to the IK correction clamped in range [0,1]. This allows to
-  // blend / interpolate from no IK applied (0 weight) to full IK (1).
-  float weight = 1.f;
-
-  // Model-space matrices of the start, middle and end joints of the chain.
-  // The 3 joints should be ancestors. They don't need to be direct
-  // ancestors though.
-  const math::Float4x4* start_joint = nullptr;
-  const math::Float4x4* mid_joint = nullptr;
-  const math::Float4x4* end_joint = nullptr;
-
-  // Job output.
-
-  // Local-space corrections to apply to start and middle joints in order for
-  // end joint to reach target position.
-  // These quaternions must be multiplied to the local-space quaternion of their
-  // respective joints.
-  math::SimdQuaternion* start_joint_correction = nullptr;
-  math::SimdQuaternion* mid_joint_correction = nullptr;
-
-  // Optional boolean output value, set to true if target can be reached with IK
-  // computations. Reachability is driven by bone chain length, soften ratio and
-  // target distance. Target is considered unreached if weight is less than 1.
-  bool* reached = nullptr;
+  // Structure of an edge as detected by the job.
+  struct Edge {
+    float ratio;  // Ratio at which track value crossed threshold.
+    bool rising;  // true is edge is rising (getting higher than threshold).
+  };
 };
+
+// Iterator implementation. Calls to ++ operator will compute the next edge. It
+// should be compared (using operator !=) to job's end iterator to test if the
+// last edge has been reached.
+class OZZ_ANIMATION_DLL TrackTriggeringJob::Iterator {
+ public:
+  Iterator() = default;
+
+  // Evaluate next edge.
+  // Calling this function on an end iterator results in an assertion in debug,
+  // an undefined behavior otherwise.
+  const Iterator& operator++();
+  Iterator operator++(int) {
+    Iterator prev = *this;
+    ++*this;
+    return prev;
+  }
+
+  // Compare with other iterators.
+  bool operator!=(const Iterator& _it) const {
+    return inner_ != _it.inner_ || outer_ != _it.outer_ || job_ != _it.job_;
+  }
+  bool operator==(const Iterator& _it) const {
+    return job_ == _it.job_ && outer_ == _it.outer_ && inner_ == _it.inner_;
+  }
+
+  // Dereferencing operators.
+  const Edge& operator*() const {
+    assert(*this != job_->end() && "Can't dereference end iterator.");
+    return edge_;
+  }
+  const Edge* operator->() const {
+    assert(*this != job_->end() && "Can't dereference end iterator.");
+    return &edge_;
+  }
+
+ private:
+  friend struct TrackTriggeringJob;
+
+  // Constructors used by the job.
+  explicit Iterator(const TrackTriggeringJob* _job);
+  struct End {};
+  Iterator(const TrackTriggeringJob* _job, End)
+      : job_(_job),
+        outer_(0.f),
+        inner_(-2) {  // Can never be reached while looping.
+  }
+
+  // Job this iterator works on.
+  const TrackTriggeringJob* job_ = nullptr;
+
+  // Current value of the outer loop, aka a ratio cursor between from and to.
+  float outer_ = 0.f;
+
+  // Current value of the inner loop, aka a key frame index.
+  ptrdiff_t inner_ = 0;
+
+  // Latest evaluated edge.
+  Edge edge_;
+};
+
+// end() job function inline implementation.
+inline TrackTriggeringJob::Iterator TrackTriggeringJob::end() const {
+  return Iterator(this, Iterator::End());
+}
 }  // namespace animation
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
+#endif  // OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_H_

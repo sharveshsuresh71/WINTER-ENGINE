@@ -1,8 +1,7 @@
 //========================================================================
-// GLFW 3.4 - www.glfw.org
+// GLFW 3.4 macOS - www.glfw.org
 //------------------------------------------------------------------------
-// Copyright (c) 2016 Google Inc.
-// Copyright (c) 2016-2017 Camilla Löwy <elmindreda@glfw.org>
+// Copyright (c) 2009-2019 Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
 // warranty. In no event will the authors be held liable for any damages
@@ -27,238 +26,359 @@
 
 #include "internal.h"
 
-#include <stdlib.h>
-#include <string.h>
+#if defined(_GLFW_COCOA)
 
+#include <unistd.h>
+#include <math.h>
 
-//////////////////////////////////////////////////////////////////////////
-//////                       GLFW platform API                      //////
-//////////////////////////////////////////////////////////////////////////
-
-GLFWbool _glfwConnectNull(int platformID, _GLFWplatform* platform)
+static void makeContextCurrentNSGL(_GLFWwindow* window)
 {
-    const _GLFWplatform null =
-    {
-        .platformID = GLFW_PLATFORM_NULL,
-        .init = _glfwInitNull,
-        .terminate = _glfwTerminateNull,
-        .getCursorPos = _glfwGetCursorPosNull,
-        .setCursorPos = _glfwSetCursorPosNull,
-        .setCursorMode = _glfwSetCursorModeNull,
-        .setRawMouseMotion = _glfwSetRawMouseMotionNull,
-        .rawMouseMotionSupported = _glfwRawMouseMotionSupportedNull,
-        .createCursor = _glfwCreateCursorNull,
-        .createStandardCursor = _glfwCreateStandardCursorNull,
-        .destroyCursor = _glfwDestroyCursorNull,
-        .setCursor = _glfwSetCursorNull,
-        .getScancodeName = _glfwGetScancodeNameNull,
-        .getKeyScancode = _glfwGetKeyScancodeNull,
-        .setClipboardString = _glfwSetClipboardStringNull,
-        .getClipboardString = _glfwGetClipboardStringNull,
-        .initJoysticks = _glfwInitJoysticksNull,
-        .terminateJoysticks = _glfwTerminateJoysticksNull,
-        .pollJoystick = _glfwPollJoystickNull,
-        .getMappingName = _glfwGetMappingNameNull,
-        .updateGamepadGUID = _glfwUpdateGamepadGUIDNull,
-        .freeMonitor = _glfwFreeMonitorNull,
-        .getMonitorPos = _glfwGetMonitorPosNull,
-        .getMonitorContentScale = _glfwGetMonitorContentScaleNull,
-        .getMonitorWorkarea = _glfwGetMonitorWorkareaNull,
-        .getVideoModes = _glfwGetVideoModesNull,
-        .getVideoMode = _glfwGetVideoModeNull,
-        .getGammaRamp = _glfwGetGammaRampNull,
-        .setGammaRamp = _glfwSetGammaRampNull,
-        .createWindow = _glfwCreateWindowNull,
-        .destroyWindow = _glfwDestroyWindowNull,
-        .setWindowTitle = _glfwSetWindowTitleNull,
-        .setWindowIcon = _glfwSetWindowIconNull,
-        .getWindowPos = _glfwGetWindowPosNull,
-        .setWindowPos = _glfwSetWindowPosNull,
-        .getWindowSize = _glfwGetWindowSizeNull,
-        .setWindowSize = _glfwSetWindowSizeNull,
-        .setWindowSizeLimits = _glfwSetWindowSizeLimitsNull,
-        .setWindowAspectRatio = _glfwSetWindowAspectRatioNull,
-        .getFramebufferSize = _glfwGetFramebufferSizeNull,
-        .getWindowFrameSize = _glfwGetWindowFrameSizeNull,
-        .getWindowContentScale = _glfwGetWindowContentScaleNull,
-        .iconifyWindow = _glfwIconifyWindowNull,
-        .restoreWindow = _glfwRestoreWindowNull,
-        .maximizeWindow = _glfwMaximizeWindowNull,
-        .showWindow = _glfwShowWindowNull,
-        .hideWindow = _glfwHideWindowNull,
-        .requestWindowAttention = _glfwRequestWindowAttentionNull,
-        .focusWindow = _glfwFocusWindowNull,
-        .setWindowMonitor = _glfwSetWindowMonitorNull,
-        .windowFocused = _glfwWindowFocusedNull,
-        .windowIconified = _glfwWindowIconifiedNull,
-        .windowVisible = _glfwWindowVisibleNull,
-        .windowMaximized = _glfwWindowMaximizedNull,
-        .windowHovered = _glfwWindowHoveredNull,
-        .framebufferTransparent = _glfwFramebufferTransparentNull,
-        .getWindowOpacity = _glfwGetWindowOpacityNull,
-        .setWindowResizable = _glfwSetWindowResizableNull,
-        .setWindowDecorated = _glfwSetWindowDecoratedNull,
-        .setWindowFloating = _glfwSetWindowFloatingNull,
-        .setWindowOpacity = _glfwSetWindowOpacityNull,
-        .setWindowMousePassthrough = _glfwSetWindowMousePassthroughNull,
-        .pollEvents = _glfwPollEventsNull,
-        .waitEvents = _glfwWaitEventsNull,
-        .waitEventsTimeout = _glfwWaitEventsTimeoutNull,
-        .postEmptyEvent = _glfwPostEmptyEventNull,
-        .getEGLPlatform = _glfwGetEGLPlatformNull,
-        .getEGLNativeDisplay = _glfwGetEGLNativeDisplayNull,
-        .getEGLNativeWindow = _glfwGetEGLNativeWindowNull,
-        .getRequiredInstanceExtensions = _glfwGetRequiredInstanceExtensionsNull,
-        .getPhysicalDevicePresentationSupport = _glfwGetPhysicalDevicePresentationSupportNull,
-        .createWindowSurface = _glfwCreateWindowSurfaceNull
-    };
+    @autoreleasepool {
 
-    *platform = null;
-    return GLFW_TRUE;
+    if (window)
+        [window->context.nsgl.object makeCurrentContext];
+    else
+        [NSOpenGLContext clearCurrentContext];
+
+    _glfwPlatformSetTls(&_glfw.contextSlot, window);
+
+    } // autoreleasepool
 }
 
-int _glfwInitNull(void)
+static void swapBuffersNSGL(_GLFWwindow* window)
 {
-    int scancode;
+    @autoreleasepool {
 
-    memset(_glfw.null.keycodes, -1, sizeof(_glfw.null.keycodes));
-    memset(_glfw.null.scancodes, -1, sizeof(_glfw.null.scancodes));
-
-    _glfw.null.keycodes[GLFW_NULL_SC_SPACE]         = GLFW_KEY_SPACE;
-    _glfw.null.keycodes[GLFW_NULL_SC_APOSTROPHE]    = GLFW_KEY_APOSTROPHE;
-    _glfw.null.keycodes[GLFW_NULL_SC_COMMA]         = GLFW_KEY_COMMA;
-    _glfw.null.keycodes[GLFW_NULL_SC_MINUS]         = GLFW_KEY_MINUS;
-    _glfw.null.keycodes[GLFW_NULL_SC_PERIOD]        = GLFW_KEY_PERIOD;
-    _glfw.null.keycodes[GLFW_NULL_SC_SLASH]         = GLFW_KEY_SLASH;
-    _glfw.null.keycodes[GLFW_NULL_SC_0]             = GLFW_KEY_0;
-    _glfw.null.keycodes[GLFW_NULL_SC_1]             = GLFW_KEY_1;
-    _glfw.null.keycodes[GLFW_NULL_SC_2]             = GLFW_KEY_2;
-    _glfw.null.keycodes[GLFW_NULL_SC_3]             = GLFW_KEY_3;
-    _glfw.null.keycodes[GLFW_NULL_SC_4]             = GLFW_KEY_4;
-    _glfw.null.keycodes[GLFW_NULL_SC_5]             = GLFW_KEY_5;
-    _glfw.null.keycodes[GLFW_NULL_SC_6]             = GLFW_KEY_6;
-    _glfw.null.keycodes[GLFW_NULL_SC_7]             = GLFW_KEY_7;
-    _glfw.null.keycodes[GLFW_NULL_SC_8]             = GLFW_KEY_8;
-    _glfw.null.keycodes[GLFW_NULL_SC_9]             = GLFW_KEY_9;
-    _glfw.null.keycodes[GLFW_NULL_SC_SEMICOLON]     = GLFW_KEY_SEMICOLON;
-    _glfw.null.keycodes[GLFW_NULL_SC_EQUAL]         = GLFW_KEY_EQUAL;
-    _glfw.null.keycodes[GLFW_NULL_SC_A]             = GLFW_KEY_A;
-    _glfw.null.keycodes[GLFW_NULL_SC_B]             = GLFW_KEY_B;
-    _glfw.null.keycodes[GLFW_NULL_SC_C]             = GLFW_KEY_C;
-    _glfw.null.keycodes[GLFW_NULL_SC_D]             = GLFW_KEY_D;
-    _glfw.null.keycodes[GLFW_NULL_SC_E]             = GLFW_KEY_E;
-    _glfw.null.keycodes[GLFW_NULL_SC_F]             = GLFW_KEY_F;
-    _glfw.null.keycodes[GLFW_NULL_SC_G]             = GLFW_KEY_G;
-    _glfw.null.keycodes[GLFW_NULL_SC_H]             = GLFW_KEY_H;
-    _glfw.null.keycodes[GLFW_NULL_SC_I]             = GLFW_KEY_I;
-    _glfw.null.keycodes[GLFW_NULL_SC_J]             = GLFW_KEY_J;
-    _glfw.null.keycodes[GLFW_NULL_SC_K]             = GLFW_KEY_K;
-    _glfw.null.keycodes[GLFW_NULL_SC_L]             = GLFW_KEY_L;
-    _glfw.null.keycodes[GLFW_NULL_SC_M]             = GLFW_KEY_M;
-    _glfw.null.keycodes[GLFW_NULL_SC_N]             = GLFW_KEY_N;
-    _glfw.null.keycodes[GLFW_NULL_SC_O]             = GLFW_KEY_O;
-    _glfw.null.keycodes[GLFW_NULL_SC_P]             = GLFW_KEY_P;
-    _glfw.null.keycodes[GLFW_NULL_SC_Q]             = GLFW_KEY_Q;
-    _glfw.null.keycodes[GLFW_NULL_SC_R]             = GLFW_KEY_R;
-    _glfw.null.keycodes[GLFW_NULL_SC_S]             = GLFW_KEY_S;
-    _glfw.null.keycodes[GLFW_NULL_SC_T]             = GLFW_KEY_T;
-    _glfw.null.keycodes[GLFW_NULL_SC_U]             = GLFW_KEY_U;
-    _glfw.null.keycodes[GLFW_NULL_SC_V]             = GLFW_KEY_V;
-    _glfw.null.keycodes[GLFW_NULL_SC_W]             = GLFW_KEY_W;
-    _glfw.null.keycodes[GLFW_NULL_SC_X]             = GLFW_KEY_X;
-    _glfw.null.keycodes[GLFW_NULL_SC_Y]             = GLFW_KEY_Y;
-    _glfw.null.keycodes[GLFW_NULL_SC_Z]             = GLFW_KEY_Z;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT_BRACKET]  = GLFW_KEY_LEFT_BRACKET;
-    _glfw.null.keycodes[GLFW_NULL_SC_BACKSLASH]     = GLFW_KEY_BACKSLASH;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT_BRACKET] = GLFW_KEY_RIGHT_BRACKET;
-    _glfw.null.keycodes[GLFW_NULL_SC_GRAVE_ACCENT]  = GLFW_KEY_GRAVE_ACCENT;
-    _glfw.null.keycodes[GLFW_NULL_SC_WORLD_1]       = GLFW_KEY_WORLD_1;
-    _glfw.null.keycodes[GLFW_NULL_SC_WORLD_2]       = GLFW_KEY_WORLD_2;
-    _glfw.null.keycodes[GLFW_NULL_SC_ESCAPE]        = GLFW_KEY_ESCAPE;
-    _glfw.null.keycodes[GLFW_NULL_SC_ENTER]         = GLFW_KEY_ENTER;
-    _glfw.null.keycodes[GLFW_NULL_SC_TAB]           = GLFW_KEY_TAB;
-    _glfw.null.keycodes[GLFW_NULL_SC_BACKSPACE]     = GLFW_KEY_BACKSPACE;
-    _glfw.null.keycodes[GLFW_NULL_SC_INSERT]        = GLFW_KEY_INSERT;
-    _glfw.null.keycodes[GLFW_NULL_SC_DELETE]        = GLFW_KEY_DELETE;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT]         = GLFW_KEY_RIGHT;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT]          = GLFW_KEY_LEFT;
-    _glfw.null.keycodes[GLFW_NULL_SC_DOWN]          = GLFW_KEY_DOWN;
-    _glfw.null.keycodes[GLFW_NULL_SC_UP]            = GLFW_KEY_UP;
-    _glfw.null.keycodes[GLFW_NULL_SC_PAGE_UP]       = GLFW_KEY_PAGE_UP;
-    _glfw.null.keycodes[GLFW_NULL_SC_PAGE_DOWN]     = GLFW_KEY_PAGE_DOWN;
-    _glfw.null.keycodes[GLFW_NULL_SC_HOME]          = GLFW_KEY_HOME;
-    _glfw.null.keycodes[GLFW_NULL_SC_END]           = GLFW_KEY_END;
-    _glfw.null.keycodes[GLFW_NULL_SC_CAPS_LOCK]     = GLFW_KEY_CAPS_LOCK;
-    _glfw.null.keycodes[GLFW_NULL_SC_SCROLL_LOCK]   = GLFW_KEY_SCROLL_LOCK;
-    _glfw.null.keycodes[GLFW_NULL_SC_NUM_LOCK]      = GLFW_KEY_NUM_LOCK;
-    _glfw.null.keycodes[GLFW_NULL_SC_PRINT_SCREEN]  = GLFW_KEY_PRINT_SCREEN;
-    _glfw.null.keycodes[GLFW_NULL_SC_PAUSE]         = GLFW_KEY_PAUSE;
-    _glfw.null.keycodes[GLFW_NULL_SC_F1]            = GLFW_KEY_F1;
-    _glfw.null.keycodes[GLFW_NULL_SC_F2]            = GLFW_KEY_F2;
-    _glfw.null.keycodes[GLFW_NULL_SC_F3]            = GLFW_KEY_F3;
-    _glfw.null.keycodes[GLFW_NULL_SC_F4]            = GLFW_KEY_F4;
-    _glfw.null.keycodes[GLFW_NULL_SC_F5]            = GLFW_KEY_F5;
-    _glfw.null.keycodes[GLFW_NULL_SC_F6]            = GLFW_KEY_F6;
-    _glfw.null.keycodes[GLFW_NULL_SC_F7]            = GLFW_KEY_F7;
-    _glfw.null.keycodes[GLFW_NULL_SC_F8]            = GLFW_KEY_F8;
-    _glfw.null.keycodes[GLFW_NULL_SC_F9]            = GLFW_KEY_F9;
-    _glfw.null.keycodes[GLFW_NULL_SC_F10]           = GLFW_KEY_F10;
-    _glfw.null.keycodes[GLFW_NULL_SC_F11]           = GLFW_KEY_F11;
-    _glfw.null.keycodes[GLFW_NULL_SC_F12]           = GLFW_KEY_F12;
-    _glfw.null.keycodes[GLFW_NULL_SC_F13]           = GLFW_KEY_F13;
-    _glfw.null.keycodes[GLFW_NULL_SC_F14]           = GLFW_KEY_F14;
-    _glfw.null.keycodes[GLFW_NULL_SC_F15]           = GLFW_KEY_F15;
-    _glfw.null.keycodes[GLFW_NULL_SC_F16]           = GLFW_KEY_F16;
-    _glfw.null.keycodes[GLFW_NULL_SC_F17]           = GLFW_KEY_F17;
-    _glfw.null.keycodes[GLFW_NULL_SC_F18]           = GLFW_KEY_F18;
-    _glfw.null.keycodes[GLFW_NULL_SC_F19]           = GLFW_KEY_F19;
-    _glfw.null.keycodes[GLFW_NULL_SC_F20]           = GLFW_KEY_F20;
-    _glfw.null.keycodes[GLFW_NULL_SC_F21]           = GLFW_KEY_F21;
-    _glfw.null.keycodes[GLFW_NULL_SC_F22]           = GLFW_KEY_F22;
-    _glfw.null.keycodes[GLFW_NULL_SC_F23]           = GLFW_KEY_F23;
-    _glfw.null.keycodes[GLFW_NULL_SC_F24]           = GLFW_KEY_F24;
-    _glfw.null.keycodes[GLFW_NULL_SC_F25]           = GLFW_KEY_F25;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_0]          = GLFW_KEY_KP_0;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_1]          = GLFW_KEY_KP_1;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_2]          = GLFW_KEY_KP_2;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_3]          = GLFW_KEY_KP_3;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_4]          = GLFW_KEY_KP_4;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_5]          = GLFW_KEY_KP_5;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_6]          = GLFW_KEY_KP_6;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_7]          = GLFW_KEY_KP_7;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_8]          = GLFW_KEY_KP_8;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_9]          = GLFW_KEY_KP_9;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_DECIMAL]    = GLFW_KEY_KP_DECIMAL;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_DIVIDE]     = GLFW_KEY_KP_DIVIDE;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_MULTIPLY]   = GLFW_KEY_KP_MULTIPLY;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_SUBTRACT]   = GLFW_KEY_KP_SUBTRACT;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_ADD]        = GLFW_KEY_KP_ADD;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_ENTER]      = GLFW_KEY_KP_ENTER;
-    _glfw.null.keycodes[GLFW_NULL_SC_KP_EQUAL]      = GLFW_KEY_KP_EQUAL;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT_SHIFT]    = GLFW_KEY_LEFT_SHIFT;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT_CONTROL]  = GLFW_KEY_LEFT_CONTROL;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT_ALT]      = GLFW_KEY_LEFT_ALT;
-    _glfw.null.keycodes[GLFW_NULL_SC_LEFT_SUPER]    = GLFW_KEY_LEFT_SUPER;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT_SHIFT]   = GLFW_KEY_RIGHT_SHIFT;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT_CONTROL] = GLFW_KEY_RIGHT_CONTROL;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT_ALT]     = GLFW_KEY_RIGHT_ALT;
-    _glfw.null.keycodes[GLFW_NULL_SC_RIGHT_SUPER]   = GLFW_KEY_RIGHT_SUPER;
-    _glfw.null.keycodes[GLFW_NULL_SC_MENU]          = GLFW_KEY_MENU;
-
-    for (scancode = GLFW_NULL_SC_FIRST;  scancode < GLFW_NULL_SC_LAST;  scancode++)
+    // HACK: Simulate vsync with usleep as NSGL swap interval does not apply to
+    //       windows with a non-visible occlusion state
+    if (window->ns.occluded)
     {
-        if (_glfw.null.keycodes[scancode] > 0)
-            _glfw.null.scancodes[_glfw.null.keycodes[scancode]] = scancode;
+        int interval = 0;
+        [window->context.nsgl.object getValues:&interval
+                                  forParameter:NSOpenGLContextParameterSwapInterval];
+
+        if (interval > 0)
+        {
+            const double framerate = 60.0;
+            const uint64_t frequency = _glfwPlatformGetTimerFrequency();
+            const uint64_t value = _glfwPlatformGetTimerValue();
+
+            const double elapsed = value / (double) frequency;
+            const double period = 1.0 / framerate;
+            const double delay = period - fmod(elapsed, period);
+
+            usleep(floorl(delay * 1e6));
+        }
     }
 
-    _glfwPollMonitorsNull();
+    [window->context.nsgl.object flushBuffer];
+
+    } // autoreleasepool
+}
+
+static void swapIntervalNSGL(int interval)
+{
+    @autoreleasepool {
+
+    _GLFWwindow* window = _glfwPlatformGetTls(&_glfw.contextSlot);
+    assert(window != NULL);
+
+    [window->context.nsgl.object setValues:&interval
+                              forParameter:NSOpenGLContextParameterSwapInterval];
+
+    } // autoreleasepool
+}
+
+static int extensionSupportedNSGL(const char* extension)
+{
+    // There are no NSGL extensions
+    return GLFW_FALSE;
+}
+
+static GLFWglproc getProcAddressNSGL(const char* procname)
+{
+    CFStringRef symbolName = CFStringCreateWithCString(kCFAllocatorDefault,
+                                                       procname,
+                                                       kCFStringEncodingASCII);
+
+    GLFWglproc symbol = CFBundleGetFunctionPointerForName(_glfw.nsgl.framework,
+                                                          symbolName);
+
+    CFRelease(symbolName);
+
+    return symbol;
+}
+
+static void destroyContextNSGL(_GLFWwindow* window)
+{
+    @autoreleasepool {
+
+    [window->context.nsgl.pixelFormat release];
+    window->context.nsgl.pixelFormat = nil;
+
+    [window->context.nsgl.object release];
+    window->context.nsgl.object = nil;
+
+    } // autoreleasepool
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//////                       GLFW internal API                      //////
+//////////////////////////////////////////////////////////////////////////
+
+// Initialize OpenGL support
+//
+GLFWbool _glfwInitNSGL(void)
+{
+    if (_glfw.nsgl.framework)
+        return GLFW_TRUE;
+
+    _glfw.nsgl.framework =
+        CFBundleGetBundleWithIdentifier(CFSTR("com.apple.opengl"));
+    if (_glfw.nsgl.framework == NULL)
+    {
+        _glfwInputError(GLFW_API_UNAVAILABLE,
+                        "NSGL: Failed to locate OpenGL framework");
+        return GLFW_FALSE;
+    }
+
     return GLFW_TRUE;
 }
 
-void _glfwTerminateNull(void)
+// Terminate OpenGL support
+//
+void _glfwTerminateNSGL(void)
 {
-    free(_glfw.null.clipboardString);
-    _glfwTerminateOSMesa();
-    _glfwTerminateEGL();
 }
+
+// Create the OpenGL context
+//
+GLFWbool _glfwCreateContextNSGL(_GLFWwindow* window,
+                                const _GLFWctxconfig* ctxconfig,
+                                const _GLFWfbconfig* fbconfig)
+{
+    if (ctxconfig->client == GLFW_OPENGL_ES_API)
+    {
+        _glfwInputError(GLFW_API_UNAVAILABLE,
+                        "NSGL: OpenGL ES is not available via NSGL");
+        return GLFW_FALSE;
+    }
+
+    if (ctxconfig->major > 2)
+    {
+        if (ctxconfig->major == 3 && ctxconfig->minor < 2)
+        {
+            _glfwInputError(GLFW_VERSION_UNAVAILABLE,
+                            "NSGL: The targeted version of macOS does not support OpenGL 3.0 or 3.1 but may support 3.2 and above");
+            return GLFW_FALSE;
+        }
+    }
+
+    if (ctxconfig->major >= 3 && ctxconfig->profile == GLFW_OPENGL_COMPAT_PROFILE)
+    {
+        _glfwInputError(GLFW_VERSION_UNAVAILABLE,
+                        "NSGL: The compatibility profile is not available on macOS");
+        return GLFW_FALSE;
+    }
+
+    // Context robustness modes (GL_KHR_robustness) are not yet supported by
+    // macOS but are not a hard constraint, so ignore and continue
+
+    // Context release behaviors (GL_KHR_context_flush_control) are not yet
+    // supported by macOS but are not a hard constraint, so ignore and continue
+
+    // Debug contexts (GL_KHR_debug) are not yet supported by macOS but are not
+    // a hard constraint, so ignore and continue
+
+    // No-error contexts (GL_KHR_no_error) are not yet supported by macOS but
+    // are not a hard constraint, so ignore and continue
+
+#define ADD_ATTRIB(a) \
+{ \
+    assert((size_t) index < sizeof(attribs) / sizeof(attribs[0])); \
+    attribs[index++] = a; \
+}
+#define SET_ATTRIB(a, v) { ADD_ATTRIB(a); ADD_ATTRIB(v); }
+
+    NSOpenGLPixelFormatAttribute attribs[40];
+    int index = 0;
+
+    ADD_ATTRIB(NSOpenGLPFAAccelerated);
+    ADD_ATTRIB(NSOpenGLPFAClosestPolicy);
+
+    if (ctxconfig->nsgl.offline)
+    {
+        ADD_ATTRIB(NSOpenGLPFAAllowOfflineRenderers);
+        // NOTE: This replaces the NSSupportsAutomaticGraphicsSwitching key in
+        //       Info.plist for unbundled applications
+        // HACK: This assumes that NSOpenGLPixelFormat will remain
+        //       a straightforward wrapper of its CGL counterpart
+        ADD_ATTRIB(kCGLPFASupportsAutomaticGraphicsSwitching);
+    }
+
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101000
+    if (ctxconfig->major >= 4)
+    {
+        SET_ATTRIB(NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion4_1Core);
+    }
+    else
+#endif /*MAC_OS_X_VERSION_MAX_ALLOWED*/
+    if (ctxconfig->major >= 3)
+    {
+        SET_ATTRIB(NSOpenGLPFAOpenGLProfile, NSOpenGLProfileVersion3_2Core);
+    }
+
+    if (ctxconfig->major <= 2)
+    {
+        if (fbconfig->auxBuffers != GLFW_DONT_CARE)
+            SET_ATTRIB(NSOpenGLPFAAuxBuffers, fbconfig->auxBuffers);
+
+        if (fbconfig->accumRedBits != GLFW_DONT_CARE &&
+            fbconfig->accumGreenBits != GLFW_DONT_CARE &&
+            fbconfig->accumBlueBits != GLFW_DONT_CARE &&
+            fbconfig->accumAlphaBits != GLFW_DONT_CARE)
+        {
+            const int accumBits = fbconfig->accumRedBits +
+                                  fbconfig->accumGreenBits +
+                                  fbconfig->accumBlueBits +
+                                  fbconfig->accumAlphaBits;
+
+            SET_ATTRIB(NSOpenGLPFAAccumSize, accumBits);
+        }
+    }
+
+    if (fbconfig->redBits != GLFW_DONT_CARE &&
+        fbconfig->greenBits != GLFW_DONT_CARE &&
+        fbconfig->blueBits != GLFW_DONT_CARE)
+    {
+        int colorBits = fbconfig->redBits +
+                        fbconfig->greenBits +
+                        fbconfig->blueBits;
+
+        // macOS needs non-zero color size, so set reasonable values
+        if (colorBits == 0)
+            colorBits = 24;
+        else if (colorBits < 15)
+            colorBits = 15;
+
+        SET_ATTRIB(NSOpenGLPFAColorSize, colorBits);
+    }
+
+    if (fbconfig->alphaBits != GLFW_DONT_CARE)
+        SET_ATTRIB(NSOpenGLPFAAlphaSize, fbconfig->alphaBits);
+
+    if (fbconfig->depthBits != GLFW_DONT_CARE)
+        SET_ATTRIB(NSOpenGLPFADepthSize, fbconfig->depthBits);
+
+    if (fbconfig->stencilBits != GLFW_DONT_CARE)
+        SET_ATTRIB(NSOpenGLPFAStencilSize, fbconfig->stencilBits);
+
+    if (fbconfig->stereo)
+    {
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101200
+        _glfwInputError(GLFW_FORMAT_UNAVAILABLE,
+                        "NSGL: Stereo rendering is deprecated");
+        return GLFW_FALSE;
+#else
+        ADD_ATTRIB(NSOpenGLPFAStereo);
+#endif
+    }
+
+    if (fbconfig->doublebuffer)
+        ADD_ATTRIB(NSOpenGLPFADoubleBuffer);
+
+    if (fbconfig->samples != GLFW_DONT_CARE)
+    {
+        if (fbconfig->samples == 0)
+        {
+            SET_ATTRIB(NSOpenGLPFASampleBuffers, 0);
+        }
+        else
+        {
+            SET_ATTRIB(NSOpenGLPFASampleBuffers, 1);
+            SET_ATTRIB(NSOpenGLPFASamples, fbconfig->samples);
+        }
+    }
+
+    // NOTE: All NSOpenGLPixelFormats on the relevant cards support sRGB
+    //       framebuffer, so there's no need (and no way) to request it
+
+    ADD_ATTRIB(0);
+
+#undef ADD_ATTRIB
+#undef SET_ATTRIB
+
+    window->context.nsgl.pixelFormat =
+        [[NSOpenGLPixelFormat alloc] initWithAttributes:attribs];
+    if (window->context.nsgl.pixelFormat == nil)
+    {
+        _glfwInputError(GLFW_FORMAT_UNAVAILABLE,
+                        "NSGL: Failed to find a suitable pixel format");
+        return GLFW_FALSE;
+    }
+
+    NSOpenGLContext* share = nil;
+
+    if (ctxconfig->share)
+        share = ctxconfig->share->context.nsgl.object;
+
+    window->context.nsgl.object =
+        [[NSOpenGLContext alloc] initWithFormat:window->context.nsgl.pixelFormat
+                                   shareContext:share];
+    if (window->context.nsgl.object == nil)
+    {
+        _glfwInputError(GLFW_VERSION_UNAVAILABLE,
+                        "NSGL: Failed to create OpenGL context");
+        return GLFW_FALSE;
+    }
+
+    if (fbconfig->transparent)
+    {
+        GLint opaque = 0;
+        [window->context.nsgl.object setValues:&opaque
+                                  forParameter:NSOpenGLContextParameterSurfaceOpacity];
+    }
+
+    [window->ns.view setWantsBestResolutionOpenGLSurface:window->ns.scaleFramebuffer];
+
+    [window->context.nsgl.object setView:window->ns.view];
+
+    window->context.makeCurrent = makeContextCurrentNSGL;
+    window->context.swapBuffers = swapBuffersNSGL;
+    window->context.swapInterval = swapIntervalNSGL;
+    window->context.extensionSupported = extensionSupportedNSGL;
+    window->context.getProcAddress = getProcAddressNSGL;
+    window->context.destroy = destroyContextNSGL;
+
+    return GLFW_TRUE;
+}
+
+
+//////////////////////////////////////////////////////////////////////////
+//////                        GLFW native API                       //////
+//////////////////////////////////////////////////////////////////////////
+
+GLFWAPI id glfwGetNSGLContext(GLFWwindow* handle)
+{
+    _GLFWwindow* window = (_GLFWwindow*) handle;
+    _GLFW_REQUIRE_INIT_OR_RETURN(nil);
+
+    if (_glfw.platform.platformID != GLFW_PLATFORM_COCOA)
+    {
+        _glfwInputError(GLFW_PLATFORM_UNAVAILABLE,
+                        "NSGL: Platform not initialized");
+        return nil;
+    }
+
+    if (window->context.source != GLFW_NATIVE_CONTEXT_API)
+    {
+        _glfwInputError(GLFW_NO_WINDOW_CONTEXT, NULL);
+        return nil;
+    }
+
+    return window->context.nsgl.object;
+}
+
+#endif // _GLFW_COCOA
 

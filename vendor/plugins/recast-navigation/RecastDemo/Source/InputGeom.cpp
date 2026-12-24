@@ -16,780 +16,1207 @@
 // 3. This notice may not be removed or altered from any source distribution.
 //
 
+#include "Sample_TileMesh.h"
+
+#include "DetourDebugDraw.h"
+#include "DetourNavMesh.h"
+#include "DetourNavMeshBuilder.h"
 #include "InputGeom.h"
-
 #include "PartitionedMesh.h"
-#include "Recast.h"
-#include "SampleInterfaces.h"
+#include "RecastDebugDraw.h"
+#include "SDL_opengl.h"
+#include "Tool_ConvexVolume.h"
+#include "Tool_Crowd.h"
+#include "Tool_NavMeshPrune.h"
+#include "Tool_NavMeshTester.h"
+#include "Tool_OffMeshConnection.h"
+#include "imguiHelpers.h"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
+#include <imgui.h>
+
+#ifdef WIN32
+#	define snprintf _snprintf
+#endif
 
 namespace
 {
-bool intersectSegmentTriangle(const float* sp, const float* sq, const float* a, const float* b, const float* c, float& t)
+unsigned int nextPow2(unsigned int v)
 {
-	float ab[3];
-	rcVsub(ab, b, a);
-	float ac[3];
-	rcVsub(ac, c, a);
-	float qp[3];
-	rcVsub(qp, sp, sq);
+	v--;
+	v |= v >> 1;
+	v |= v >> 2;
+	v |= v >> 4;
+	v |= v >> 8;
+	v |= v >> 16;
+	v++;
+	return v;
+}
 
-	// Compute triangle normal. Can be precalculated or cached if
-	// intersecting multiple segments against the same triangle
-	float norm[3];
-	rcVcross(norm, ab, ac);
+unsigned int ilog2(unsigned int v)
+{
+	unsigned int r = (v > 0xffff) << 4;
+	v >>= r;
+	unsigned int shift = (v > 0xff) << 3;
+	v >>= shift;
+	r |= shift;
+	shift = (v > 0xf) << 2;
+	v >>= shift;
+	r |= shift;
+	shift = (v > 0x3) << 1;
+	v >>= shift;
+	r |= shift;
+	r |= (v >> 1);
+	return r;
+}
+}
 
-	// Compute denominator d. If d <= 0, segment is parallel to or points
-	// away from triangle, so exit early
-	float d = rcVdot(qp, norm);
-	if (d <= 0.0f)
+const char* Sample_TileMesh::drawModeNames[]{
+	"Input Mesh",
+	"Navmesh",
+	"Navmesh Invis",
+	"Navmesh Trans",
+	"Navmesh BVTree",
+	"Navmesh Nodes",
+	"Navmesh Portals",
+	"Voxels",
+	"Walkable Voxels",
+	"Compact",
+	"Compact Distance",
+	"Compact Regions",
+	"Region Connections",
+	"Raw Contours",
+	"Both Contours",
+	"Contours",
+	"Poly Mesh",
+	"Poly Mesh Detail"};
+
+class NavMeshTileTool : public SampleTool
+{
+	Sample_TileMesh* sample = nullptr;
+	float hitPos[3] = {0, 0, 0};
+	bool hitPosSet = false;
+
+public:
+	~NavMeshTileTool() override = default;
+
+	SampleToolType type() override { return SampleToolType::TILE_EDIT; }
+	void init(Sample* inSample) override { sample = static_cast<Sample_TileMesh*>(inSample); }
+	void reset() override {}
+
+	void drawMenuUI() override
 	{
+		ImGui::Text("Create Tiles");
+		if (ImGui::Button("Create All"))
+		{
+			if (sample)
+			{
+				sample->buildAllTiles();
+			}
+		}
+		if (ImGui::Button("Remove All"))
+		{
+			if (sample)
+			{
+				sample->removeAllTiles();
+			}
+		}
+	}
+
+	void onClick(const float* /*s*/, const float* p, bool shift) override
+	{
+		hitPosSet = true;
+		rcVcopy(hitPos, p);
+		if (sample)
+		{
+			if (shift)
+			{
+				sample->removeTile(hitPos);
+			}
+			else
+			{
+				sample->buildTile(hitPos);
+			}
+		}
+	}
+
+	void onToggle() override {}
+
+	void singleStep() override {}
+
+	void update(const float /*dt*/) override {}
+
+	void render() override
+	{
+		if (!hitPosSet)
+		{
+			return;
+		}
+
+		const float s = sample->agentRadius;
+		glColor4ub(0, 0, 0, 128);
+		glLineWidth(2.0f);
+		glBegin(GL_LINES);
+		glVertex3f(hitPos[0] - s, hitPos[1] + 0.1f, hitPos[2]);
+		glVertex3f(hitPos[0] + s, hitPos[1] + 0.1f, hitPos[2]);
+		glVertex3f(hitPos[0], hitPos[1] - s + 0.1f, hitPos[2]);
+		glVertex3f(hitPos[0], hitPos[1] + s + 0.1f, hitPos[2]);
+		glVertex3f(hitPos[0], hitPos[1] + 0.1f, hitPos[2] - s);
+		glVertex3f(hitPos[0], hitPos[1] + 0.1f, hitPos[2] + s);
+		glEnd();
+		glLineWidth(1.0f);
+	}
+
+	void drawOverlayUI() override
+	{
+		if (hitPosSet)
+		{
+			int tx = 0;
+			int ty = 0;
+			sample->getTilePos(hitPos, tx, ty);
+			char text[32];
+			snprintf(text, 32, "(%d,%d)", tx, ty);
+			DrawWorldspaceText(hitPos[0], hitPos[1], hitPos[2], IM_COL32(0, 0, 0, 220), text);
+		}
+
+		// Tool help
+		DrawScreenspaceText(280, 40, IM_COL32(255, 255, 255, 192), "LMB: Rebuild selected tile.  Shift+LMB: Clear tile selection.");
+	}
+};
+
+Sample_TileMesh::Sample_TileMesh()
+{
+	resetCommonSettings();
+	setTool(new NavMeshTileTool);
+}
+
+Sample_TileMesh::~Sample_TileMesh()
+{
+	cleanup();
+	dtFreeNavMesh(navMesh);
+	navMesh = 0;
+}
+
+void Sample_TileMesh::cleanup()
+{
+	delete[] triareas;
+	triareas = nullptr;
+	rcFreeHeightField(heightfield);
+	heightfield = nullptr;
+	rcFreeCompactHeightfield(compactHeightfield);
+	compactHeightfield = nullptr;
+	rcFreeContourSet(contourSet);
+	contourSet = nullptr;
+	rcFreePolyMesh(polyMesh);
+	polyMesh = nullptr;
+	rcFreePolyMeshDetail(detailPolyMesh);
+	detailPolyMesh = nullptr;
+}
+
+void Sample_TileMesh::drawSettingsUI()
+{
+	drawCommonSettingsUI();
+
+	ImGui::Checkbox("Build All Tiles", &buildAll);
+
+	ImGui::Text("Tiling");
+
+	if (ImGui::SliderInt("TileSize", &tileSize, 16, 1024))
+	{
+		// Snap to multiples of 16
+		tileSize = static_cast<int>(roundf(static_cast<float>(tileSize) / 16.0f)) * 16;
+	}
+
+	if (inputGeometry)
+	{
+		const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+		const float* navMeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+		int gridWidth = 0;
+		int gridHeight = 0;
+		rcCalcGridSize(navMeshBoundsMin, navMeshBoundsMax, cellSize, &gridWidth, &gridHeight);
+		const int tileWidth = (gridWidth + tileSize - 1) / tileSize;
+		const int tileHeight = (gridHeight + tileSize - 1) / tileSize;
+
+		ImGui::Text("Tiles  %d x %d", tileWidth, tileHeight);
+
+		// Max tiles and max polys affect how the tile IDs are calculated.
+		// There are 22 bits available for identifying a tile and a polygon.
+		int tileBits = rcMin(static_cast<int>(ilog2(nextPow2(tileWidth * tileHeight))), 14);
+		tileBits = rcMin(tileBits, 14);
+		int polyBits = 22 - tileBits;
+		maxTiles = 1 << tileBits;
+		maxPolysPerTile = 1 << polyBits;
+		ImGui::Text("Max Tiles  %d", maxTiles);
+		ImGui::Text("Max Polys  %d", maxPolysPerTile);
+	}
+	else
+	{
+		maxTiles = 0;
+		maxPolysPerTile = 0;
+	}
+
+	ImGui::Separator();
+
+	if (ImGui::Button("Save"))
+	{
+		Sample::saveAll("all_tiles_navmesh.bin", navMesh);
+	}
+
+	ImGui::SameLine();
+
+	if (ImGui::Button("Load"))
+	{
+		dtFreeNavMesh(navMesh);
+		navMesh = Sample::loadAll("all_tiles_navmesh.bin");
+		navQuery->init(navMesh, 2048);
+	}
+
+	ImGui::Text("Build Time: %.1fms", totalBuildTimeMs);
+
+	ImGui::Separator();
+}
+
+void Sample_TileMesh::drawToolsUI()
+{
+	ImGui::SeparatorText("Tool Selection");
+	const SampleToolType currentType = !tool ? SampleToolType::NONE : tool->type();
+#define TOOL(toolType, toolClass)                                      \
+	if (ImGui::RadioButton(                                            \
+			toolNames[static_cast<uint8_t>(SampleToolType::toolType)], \
+			currentType == SampleToolType::toolType))                  \
+	{                                                                  \
+		setTool(new (toolClass){});                                    \
+	}
+	TOOL(NAVMESH_TESTER, NavMeshTesterTool)
+	TOOL(NAVMESH_PRUNE, NavMeshPruneTool)
+	TOOL(TILE_EDIT, NavMeshTileTool)
+	TOOL(OFFMESH_CONNECTION, OffMeshConnectionTool)
+	TOOL(CONVEX_VOLUME, ConvexVolumeTool)
+	TOOL(CROWD, CrowdTool)
+#undef TOOL
+
+	ImGui::SeparatorText("Tool Settings");
+
+	if (tool)
+	{
+		tool->drawMenuUI();
+	}
+}
+
+void Sample_TileMesh::UI_DrawModeOption(DrawMode drawMode, bool enabled)
+{
+	ImGui::BeginDisabled(!enabled);
+	if (ImGui::Selectable(drawModeNames[static_cast<int>(drawMode)], currentDrawMode == drawMode))
+	{
+		currentDrawMode = drawMode;
+	}
+
+	// Set the initial focus when opening the combo (scrolling + keyboard navigation focus)
+	if (currentDrawMode == drawMode)
+	{
+		ImGui::SetItemDefaultFocus();
+	}
+	ImGui::EndDisabled();
+}
+
+void Sample_TileMesh::drawDebugUI()
+{
+	ImGui::Text("Draw");
+	if (ImGui::BeginCombo("##drawMode", drawModeNames[static_cast<int>(this->currentDrawMode)], 0))
+	{
+		UI_DrawModeOption(DrawMode::MESH, true);
+		UI_DrawModeOption(DrawMode::NAVMESH, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_INVIS, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_TRANS, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_BVTREE, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_NODES, navQuery != nullptr);
+		UI_DrawModeOption(DrawMode::NAVMESH_PORTALS, navMesh != nullptr);
+		UI_DrawModeOption(DrawMode::VOXELS, heightfield != nullptr);
+		UI_DrawModeOption(DrawMode::VOXELS_WALKABLE, heightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT_DISTANCE, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::COMPACT_REGIONS, compactHeightfield != nullptr);
+		UI_DrawModeOption(DrawMode::REGION_CONNECTIONS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::RAW_CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::BOTH_CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::CONTOURS, contourSet != nullptr);
+		UI_DrawModeOption(DrawMode::POLYMESH, polyMesh != nullptr);
+		UI_DrawModeOption(DrawMode::POLYMESH_DETAIL, detailPolyMesh != nullptr);
+		ImGui::EndCombo();
+	}
+}
+
+void Sample_TileMesh::render()
+{
+	if (!inputGeometry || inputGeometry->mesh.getVertCount() == 0)
+	{
+		return;
+	}
+
+	const float texScale = 1.0f / (cellSize * 10.0f);
+
+	// Draw mesh
+	if (currentDrawMode != DrawMode::NAVMESH_TRANS)
+	{
+		// Draw mesh
+		duDebugDrawTriMeshSlope(
+			&debugDraw,
+			inputGeometry->mesh.verts.data(),
+			inputGeometry->mesh.getVertCount(),
+			inputGeometry->mesh.tris.data(),
+			inputGeometry->mesh.normals.data(),
+			inputGeometry->mesh.getTriCount(),
+			agentMaxSlope,
+			texScale);
+		inputGeometry->drawOffMeshConnections(&debugDraw);
+	}
+
+	glDepthMask(GL_FALSE);
+
+	// Draw bounds
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navMeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+	duDebugDrawBoxWire(
+		&debugDraw,
+		navMeshBoundsMin[0],
+		navMeshBoundsMin[1],
+		navMeshBoundsMin[2],
+		navMeshBoundsMax[0],
+		navMeshBoundsMax[1],
+		navMeshBoundsMax[2],
+		duRGBA(255, 255, 255, 128),
+		1.0f);
+
+	// Tiling grid.
+	int gridWith = 0;
+	int gridHeight = 0;
+	rcCalcGridSize(navMeshBoundsMin, navMeshBoundsMax, cellSize, &gridWith, &gridHeight);
+	const int tileWidth = (gridWith + tileSize - 1) / tileSize;
+	const int tileHeight = (gridHeight + tileSize - 1) / tileSize;
+	const float size = static_cast<float>(tileSize) * cellSize;
+	duDebugDrawGridXZ(
+		&debugDraw,
+		navMeshBoundsMin[0],
+		navMeshBoundsMin[1],
+		navMeshBoundsMin[2],
+		tileWidth,
+		tileHeight,
+		size,
+		duRGBA(0, 0, 0, 64),
+		1.0f);
+
+	// Draw active tile
+	duDebugDrawBoxWire(
+		&debugDraw,
+		lastBuiltTileBoundsMin[0],
+		lastBuiltTileBoundsMin[1],
+		lastBuiltTileBoundsMin[2],
+		lastBuiltTileBoundsMax[0],
+		lastBuiltTileBoundsMax[1],
+		lastBuiltTileBoundsMax[2],
+		tileColor,
+		1.0f);
+
+	if (navMesh && navQuery &&
+	    (currentDrawMode == DrawMode::NAVMESH || currentDrawMode == DrawMode::NAVMESH_TRANS || currentDrawMode == DrawMode::NAVMESH_BVTREE ||
+	     currentDrawMode == DrawMode::NAVMESH_NODES || currentDrawMode == DrawMode::NAVMESH_PORTALS || currentDrawMode == DrawMode::NAVMESH_INVIS))
+	{
+		if (currentDrawMode != DrawMode::NAVMESH_INVIS)
+		{
+			duDebugDrawNavMeshWithClosedList(&debugDraw, *navMesh, *navQuery, navMeshDrawFlags);
+		}
+		if (currentDrawMode == DrawMode::NAVMESH_BVTREE)
+		{
+			duDebugDrawNavMeshBVTree(&debugDraw, *navMesh);
+		}
+		if (currentDrawMode == DrawMode::NAVMESH_PORTALS)
+		{
+			duDebugDrawNavMeshPortals(&debugDraw, *navMesh);
+		}
+		if (currentDrawMode == DrawMode::NAVMESH_NODES)
+		{
+			duDebugDrawNavMeshNodes(&debugDraw, *navQuery);
+		}
+		duDebugDrawNavMeshPolysWithFlags(&debugDraw, *navMesh, SAMPLE_POLYFLAGS_DISABLED, duRGBA(0, 0, 0, 128));
+	}
+
+	glDepthMask(GL_TRUE);
+
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT)
+	{
+		duDebugDrawCompactHeightfieldSolid(&debugDraw, *compactHeightfield);
+	}
+
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT_DISTANCE)
+	{
+		duDebugDrawCompactHeightfieldDistance(&debugDraw, *compactHeightfield);
+	}
+	if (compactHeightfield && currentDrawMode == DrawMode::COMPACT_REGIONS)
+	{
+		duDebugDrawCompactHeightfieldRegions(&debugDraw, *compactHeightfield);
+	}
+	if (heightfield && currentDrawMode == DrawMode::VOXELS)
+	{
+		glEnable(GL_FOG);
+		duDebugDrawHeightfieldSolid(&debugDraw, *heightfield);
+		glDisable(GL_FOG);
+	}
+	if (heightfield && currentDrawMode == DrawMode::VOXELS_WALKABLE)
+	{
+		glEnable(GL_FOG);
+		duDebugDrawHeightfieldWalkable(&debugDraw, *heightfield);
+		glDisable(GL_FOG);
+	}
+
+	if (contourSet && currentDrawMode == DrawMode::RAW_CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawRawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+
+	if (contourSet && currentDrawMode == DrawMode::BOTH_CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawRawContours(&debugDraw, *contourSet, 0.5f);
+		duDebugDrawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (contourSet && currentDrawMode == DrawMode::CONTOURS)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawContours(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (compactHeightfield && contourSet && currentDrawMode == DrawMode::REGION_CONNECTIONS)
+	{
+		duDebugDrawCompactHeightfieldRegions(&debugDraw, *compactHeightfield);
+
+		glDepthMask(GL_FALSE);
+		duDebugDrawRegionConnections(&debugDraw, *contourSet);
+		glDepthMask(GL_TRUE);
+	}
+	if (polyMesh && currentDrawMode == DrawMode::POLYMESH)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawPolyMesh(&debugDraw, *polyMesh);
+		glDepthMask(GL_TRUE);
+	}
+	if (detailPolyMesh && currentDrawMode == DrawMode::POLYMESH_DETAIL)
+	{
+		glDepthMask(GL_FALSE);
+		duDebugDrawPolyMeshDetail(&debugDraw, *detailPolyMesh);
+		glDepthMask(GL_TRUE);
+	}
+
+	inputGeometry->drawConvexVolumes(&debugDraw);
+
+	if (tool)
+	{
+		tool->render();
+	}
+	renderToolStates();
+
+	glDepthMask(GL_TRUE);
+}
+
+void Sample_TileMesh::renderOverlay()
+{
+	// Draw start and end point labels
+	if (tileBuildTime > 0.0f)
+	{
+		char text[64];
+		snprintf(text, 64, "%.3fms / %dTris / %.1fkB", tileBuildTime, tileTriCount, tileMemUsage);
+		DrawWorldspaceText(
+			(lastBuiltTileBoundsMin[0] + lastBuiltTileBoundsMax[0]) / 2,
+			(lastBuiltTileBoundsMin[1] + lastBuiltTileBoundsMax[1]) / 2,
+			(lastBuiltTileBoundsMin[2] + lastBuiltTileBoundsMax[2]) / 2,
+			IM_COL32(0, 0, 0, 220),
+			text);
+	}
+
+	if (tool)
+	{
+		tool->drawOverlayUI();
+	}
+	renderOverlayToolStates();
+}
+
+void Sample_TileMesh::onMeshChanged(InputGeom* geom)
+{
+	Sample::onMeshChanged(geom);
+
+	const BuildSettings* buildSettings = geom->getBuildSettings();
+	if (buildSettings && buildSettings->tileSize > 0)
+	{
+		tileSize = static_cast<int>(buildSettings->tileSize);
+	}
+
+	cleanup();
+
+	dtFreeNavMesh(navMesh);
+	navMesh = nullptr;
+
+	if (tool)
+	{
+		tool->reset();
+		tool->init(this);
+	}
+	resetToolStates();
+	initToolStates(this);
+}
+
+bool Sample_TileMesh::build()
+{
+	if (!inputGeometry || inputGeometry->mesh.getVertCount() == 0)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildTiledNavigation: No vertices and triangles.");
 		return false;
 	}
 
-	// Compute intersection t value of pq with plane of triangle. A ray
-	// intersects iff 0 <= t. Segment intersects iff 0 <= t <= 1. Delay
-	// dividing by d until intersection has been found to pierce triangle
-	float ap[3];
-	rcVsub(ap, sp, a);
-	t = rcVdot(ap, norm);
-	if (t < 0.0f)
-	{
-		return false;
-	}
-	if (t > d)
-	{
-		return false;
-	}  // For segment; exclude this code line for a ray test
+	dtFreeNavMesh(navMesh);
 
-	// Compute barycentric coordinate components and test if within bounds
-	float e[3];
-	rcVcross(e, qp, ap);
-	float v = rcVdot(ac, e);
-	if (v < 0.0f || v > d)
+	navMesh = dtAllocNavMesh();
+	if (!navMesh)
 	{
-		return false;
-	}
-	float w = -rcVdot(ab, e);
-	if (w < 0.0f || v + w > d)
-	{
+		buildContext->log(RC_LOG_ERROR, "buildTiledNavigation: Could not allocate navmesh.");
 		return false;
 	}
 
-	// Segment/ray intersects triangle. Perform delayed division
-	t /= d;
+	dtNavMeshParams params;
+	rcVcopy(params.orig, inputGeometry->getNavMeshBoundsMin());
+	params.tileWidth = static_cast<float>(tileSize) * cellSize;
+	params.tileHeight = static_cast<float>(tileSize) * cellSize;
+	params.maxTiles = maxTiles;
+	params.maxPolys = maxPolysPerTile;
+
+	dtStatus status = navMesh->init(&params);
+	if (dtStatusFailed(status))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildTiledNavigation: Could not init navmesh.");
+		return false;
+	}
+
+	status = navQuery->init(navMesh, 2048);
+	if (dtStatusFailed(status))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildTiledNavigation: Could not init Detour navmesh query");
+		return false;
+	}
+
+	if (buildAll)
+	{
+		buildAllTiles();
+	}
+
+	if (tool)
+	{
+		tool->init(this);
+	}
+	initToolStates(this);
 
 	return true;
 }
 
-bool isectSegAABB(const float* sp, const float* sq, const float* amin, const float* amax, float& tmin, float& tmax)
+void Sample_TileMesh::collectSettings(BuildSettings& settings)
 {
-	static constexpr float EPS = 1e-6f;
+	Sample::collectSettings(settings);
 
-	float d[3];
-	rcVsub(d, sq, sp);
-	tmin = 0.0;
-	tmax = 1.0f;
+	settings.tileSize = static_cast<float>(tileSize);
+}
 
-	for (int i = 0; i < 3; i++)
+void Sample_TileMesh::buildTile(const float* pos)
+{
+	if (!inputGeometry)
 	{
-		if (fabsf(d[i]) < EPS)
+		return;
+	}
+	if (!navMesh)
+	{
+		return;
+	}
+
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navMeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+
+	const float tileWorldSize = static_cast<float>(tileSize) * cellSize;
+	const int tileX = static_cast<int>((pos[0] - navMeshBoundsMin[0]) / tileWorldSize);
+	const int tileY = static_cast<int>((pos[2] - navMeshBoundsMin[2]) / tileWorldSize);
+
+	lastBuiltTileBoundsMin[0] = navMeshBoundsMin[0] + static_cast<float>(tileX) * tileWorldSize;
+	lastBuiltTileBoundsMin[1] = navMeshBoundsMin[1];
+	lastBuiltTileBoundsMin[2] = navMeshBoundsMin[2] + static_cast<float>(tileY) * tileWorldSize;
+
+	lastBuiltTileBoundsMax[0] = navMeshBoundsMin[0] + static_cast<float>(tileX + 1) * tileWorldSize;
+	lastBuiltTileBoundsMax[1] = navMeshBoundsMax[1];
+	lastBuiltTileBoundsMax[2] = navMeshBoundsMin[2] + static_cast<float>(tileY + 1) * tileWorldSize;
+
+	tileColor = duRGBA(255, 255, 255, 64);
+
+	buildContext->resetLog();
+
+	int tileMeshDataSize = 0;
+	unsigned char* tileMeshData = buildTileMesh(tileX, tileY, lastBuiltTileBoundsMin, lastBuiltTileBoundsMax, tileMeshDataSize);
+
+	// Remove any previous data (navmesh owns and deletes the data).
+	navMesh->removeTile(navMesh->getTileRefAt(tileX, tileY, 0), 0, 0);
+
+	// Add tile, or leave the location empty.
+	if (tileMeshData)
+	{
+		// Let the navmesh own the data.
+		const dtStatus status = navMesh->addTile(tileMeshData, tileMeshDataSize, DT_TILE_FREE_DATA, 0, 0);
+		if (dtStatusFailed(status))
 		{
-			if (sp[i] < amin[i] || sp[i] > amax[i])
-			{
-				return false;
-			}
-		}
-		else
-		{
-			const float ood = 1.0f / d[i];
-			float t1 = (amin[i] - sp[i]) * ood;
-			float t2 = (amax[i] - sp[i]) * ood;
-			if (t1 > t2)
-			{
-				float tmp = t1;
-				t1 = t2;
-				t2 = tmp;
-			}
-			tmin = std::max(t1, tmin);
-			tmax = std::min(t2, tmax);
-			if (tmin > tmax)
-			{
-				return false;
-			}
+			dtFree(tileMeshData);
 		}
 	}
 
-	return true;
+	buildContext->dumpLog("Build Tile (%d,%d):", tileX, tileY);
 }
 
-char* parseRow(char* buf, char* bufEnd, char* row, int len)
+void Sample_TileMesh::getTilePos(const float* pos, int& outTileX, int& outTileY) const
 {
-	bool start = true;
-	bool done = false;
-	int n = 0;
-	while (!done && buf < bufEnd)
+	if (!inputGeometry)
 	{
-		char c = *buf;
-		buf++;
-		// multirow
-		switch (c)
-		{
-		case '\n':
-			if (start)
-			{
-				break;
-			}
-			done = true;
-			break;
-		case '\r':
-			break;
-		case '\t':
-		case ' ':
-			if (start)
-			{
-				break;
-			}
-			// else falls through
-		default:
-			start = false;
-			row[n++] = c;
-			if (n >= len - 1)
-			{
-				done = true;
-			}
-			break;
-		}
-	}
-	row[n] = '\0';
-	return buf;
-}
-
-char* readRow(char* buf, char* bufEnd, char* row, int len)
-{
-	// skip leading whitespace
-	for (; buf < bufEnd; ++buf)
-	{
-		char c = *buf;
-		if (c != '\\' && c != '\r' && c != '\n' && c != '\t' && c != ' ')
-		{
-			break;
-		}
+		return;
 	}
 
-	int n = 0;
-	for (; buf < bufEnd; ++buf)
-	{
-		char c = *buf;
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
 
-		if (c == '\n')
-		{
-			break;
-		}
-
-		if (c == '\\' || c == '\r')
-		{
-			// skip
-			continue;
-		}
-
-		// Copy character
-		row[n++] = c;
-		if (n >= len - 1)
-		{
-			break;
-		}
-	}
-	row[n] = '\0';
-	return buf;
+	const float tileWorldSize = static_cast<float>(tileSize) * cellSize;
+	outTileX = static_cast<int>((pos[0] - navMeshBoundsMin[0]) / tileWorldSize);
+	outTileY = static_cast<int>((pos[2] - navMeshBoundsMin[2]) / tileWorldSize);
 }
 
-int readFace(char* row, int* data, int maxDataLen, int vertCount)
+void Sample_TileMesh::removeTile(const float* pos)
 {
-	int numVertices = 0;
-	while (*row != '\0')
+	if (!inputGeometry)
 	{
-		// Skip initial white space
-		while (*row != '\0' && (*row == ' ' || *row == '\t'))
-		{
-			row++;
-		}
+		return;
+	}
+	if (!navMesh)
+	{
+		return;
+	}
 
-		char* s = row;
-		// Find vertex delimiter and terminate the string there for conversion.
-		while (*row != '\0' && *row != ' ' && *row != '\t')
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navmeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+
+	const float tileWorldSize = static_cast<float>(tileSize) * cellSize;
+	const int tileX = static_cast<int>((pos[0] - navMeshBoundsMin[0]) / tileWorldSize);
+	const int tileY = static_cast<int>((pos[2] - navMeshBoundsMin[2]) / tileWorldSize);
+
+	lastBuiltTileBoundsMin[0] = navMeshBoundsMin[0] + static_cast<float>(tileX) * tileWorldSize;
+	lastBuiltTileBoundsMin[1] = navMeshBoundsMin[1];
+	lastBuiltTileBoundsMin[2] = navMeshBoundsMin[2] + static_cast<float>(tileY) * tileWorldSize;
+
+	lastBuiltTileBoundsMax[0] = navMeshBoundsMin[0] + static_cast<float>(tileX + 1) * tileWorldSize;
+	lastBuiltTileBoundsMax[1] = navmeshBoundsMax[1];
+	lastBuiltTileBoundsMax[2] = navMeshBoundsMin[2] + static_cast<float>(tileY + 1) * tileWorldSize;
+
+	tileColor = duRGBA(128, 32, 16, 64);
+
+	navMesh->removeTile(navMesh->getTileRefAt(tileX, tileY, 0), 0, 0);
+}
+
+void Sample_TileMesh::buildAllTiles()
+{
+	if (!inputGeometry)
+	{
+		return;
+	}
+	if (!navMesh)
+	{
+		return;
+	}
+
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navMeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+	int gridWidth = 0;
+	int gridHeight = 0;
+	rcCalcGridSize(navMeshBoundsMin, navMeshBoundsMax, cellSize, &gridWidth, &gridHeight);
+	const int tileWidth = (gridWidth + tileSize - 1) / tileSize;
+	const int tileHeight = (gridHeight + tileSize - 1) / tileSize;
+	const float tileCellSize = static_cast<float>(tileSize) * cellSize;
+
+	// Start the build process.
+	buildContext->startTimer(RC_TIMER_TEMP);
+
+	for (int y = 0; y < tileHeight; ++y)
+	{
+		for (int x = 0; x < tileWidth; ++x)
 		{
-			if (*row == '/')
+			lastBuiltTileBoundsMin[0] = navMeshBoundsMin[0] + static_cast<float>(x) * tileCellSize;
+			lastBuiltTileBoundsMin[1] = navMeshBoundsMin[1];
+			lastBuiltTileBoundsMin[2] = navMeshBoundsMin[2] + static_cast<float>(y) * tileCellSize;
+
+			lastBuiltTileBoundsMax[0] = navMeshBoundsMin[0] + static_cast<float>(x + 1) * tileCellSize;
+			lastBuiltTileBoundsMax[1] = navMeshBoundsMax[1];
+			lastBuiltTileBoundsMax[2] = navMeshBoundsMin[2] + static_cast<float>(y + 1) * tileCellSize;
+
+			int tileMeshDataSize = 0;
+			unsigned char* tileMeshData = buildTileMesh(x, y, lastBuiltTileBoundsMin, lastBuiltTileBoundsMax, tileMeshDataSize);
+			if (!tileMeshData)
 			{
-				*row = '\0';
+				continue;
 			}
-			row++;
-		}
 
-		if (*s == '\0')
-		{
-			continue;
-		}
-
-		int vertexIndex = atoi(s);
-		data[numVertices++] = vertexIndex < 0 ? vertexIndex + vertCount : vertexIndex - 1;
-		if (numVertices >= maxDataLen)
-		{
-			break;
-		}
-	}
-	return numVertices;
-}
-}
-
-void Mesh::readFromObj(char* buf, size_t bufLen)
-{
-	char* src = buf;
-	char* srcEnd = buf + bufLen;
-	char row[512];
-	int face[32];
-	float x, y, z;
-	int numVertices;
-
-	while (src < srcEnd)
-	{
-		// Parse one row
-		row[0] = '\0';
-		src = readRow(src, srcEnd, row, sizeof(row) / sizeof(row[0]));
-
-		if (row[0] == '#')
-		{
-			// Comment
-			continue;
-		}
-		if (row[0] == 'v' && row[1] != 'n' && row[1] != 't')
-		{
-			// Vertex pos
-			sscanf(row + 1, "%f %f %f", &x, &y, &z);
-			verts.push_back(x);
-			verts.push_back(y);
-			verts.push_back(z);
-		}
-		if (row[0] == 'f')
-		{
-			// Face
-			const int vertCount = static_cast<int>(verts.size()) / 3;
-			numVertices = readFace(row + 1, face, sizeof(face) / sizeof(face[0]), vertCount);
-			for (int i = 2; i < numVertices; ++i)
+			// Remove any previous data (navmesh owns and deletes the data).
+			navMesh->removeTile(navMesh->getTileRefAt(x, y, 0), 0, 0);
+			// Let the navmesh own the data.
+			const dtStatus status = navMesh->addTile(tileMeshData, tileMeshDataSize, DT_TILE_FREE_DATA, 0, 0);
+			if (dtStatusFailed(status))
 			{
-				const int a = face[0];
-				const int b = face[i - 1];
-				const int c = face[i];
-				if (a < 0 || a >= vertCount || b < 0 || b >= vertCount || c < 0 || c >= vertCount)
-				{
-					continue;
-				}
-
-				tris.push_back(a);
-				tris.push_back(b);
-				tris.push_back(c);
+				dtFree(tileMeshData);
 			}
 		}
 	}
 
-	// Calculate face normals.
-	normals.resize(tris.size());
-	for (int i = 0; i < static_cast<int>(tris.size()); i += 3)
+	// Record the total build time.
+	buildContext->stopTimer(RC_TIMER_TEMP);
+	totalBuildTimeMs = static_cast<float>(buildContext->getAccumulatedTime(RC_TIMER_TEMP)) / 1000.0f;
+}
+
+void Sample_TileMesh::removeAllTiles() const
+{
+	if (inputGeometry == nullptr)
 	{
-		const float* vertex0 = &verts[tris[i + 0] * 3];
-		const float* vertex1 = &verts[tris[i + 1] * 3];
-		const float* vertex2 = &verts[tris[i + 2] * 3];
+		return;
+	}
+	if (navMesh == nullptr)
+	{
+		return;
+	}
 
-		// Construct two triangle edges
-		float edge0[3];
-		float edge1[3];
-		for (int j = 0; j < 3; ++j)
+	const float* navMeshBoundsMin = inputGeometry->getNavMeshBoundsMin();
+	const float* navMeshBoundsMax = inputGeometry->getNavMeshBoundsMax();
+	int gridWidth = 0;
+	int gridHeight = 0;
+	rcCalcGridSize(navMeshBoundsMin, navMeshBoundsMax, cellSize, &gridWidth, &gridHeight);
+	const int tileWidth = (gridWidth + tileSize - 1) / tileSize;
+	const int tileHeight = (gridHeight + tileSize - 1) / tileSize;
+
+	for (int tileY = 0; tileY < tileHeight; ++tileY)
+	{
+		for (int tileX = 0; tileX < tileWidth; ++tileX)
 		{
-			edge0[j] = vertex1[j] - vertex0[j];
-			edge1[j] = vertex2[j] - vertex0[j];
-		}
-
-		float* normal = &normals[i];
-
-		// Cross product
-		normal[0] = edge0[1] * edge1[2] - edge0[2] * edge1[1];
-		normal[1] = edge0[2] * edge1[0] - edge0[0] * edge1[2];
-		normal[2] = edge0[0] * edge1[1] - edge0[1] * edge1[0];
-
-		// Normalize
-		float normalLength = sqrtf(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-		if (normalLength > 0)
-		{
-			normalLength = 1.0f / normalLength;
-			normal[0] *= normalLength;
-			normal[1] *= normalLength;
-			normal[2] *= normalLength;
+			navMesh->removeTile(navMesh->getTileRefAt(tileX, tileY, 0), 0, 0);
 		}
 	}
 }
 
-bool InputGeom::loadMesh(rcContext* ctx, const std::string& filepath)
+unsigned char* Sample_TileMesh::buildTileMesh(
+	const int tileX,
+	const int tileY,
+	const float* boundsMin,
+	const float* boundsMax,
+	int& outDataSize)
 {
-	FileIO file;
-	if (!file.openForRead(filepath.c_str()))
+	if (!inputGeometry || inputGeometry->mesh.getVertCount() == 0 || inputGeometry->partitionedMesh.tris.empty())
 	{
-		ctx->log(RC_LOG_ERROR, "buildTiledNavigation: Could not load '%s'", filepath.c_str());
-		return false;
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Input mesh is not specified.");
+		return 0;
 	}
 
-	size_t bufferLen = file.getFileSize();
-	char* buffer = new char[bufferLen];
+	tileMemUsage = 0;
+	tileBuildTime = 0;
 
-	if (!file.read(buffer, bufferLen))
+	cleanup();
+
+	const float* verts = inputGeometry->mesh.verts.data();
+	const int numVerts = inputGeometry->mesh.getVertCount();
+	const int numTris = inputGeometry->mesh.getTriCount();
+	const PartitionedMesh& partitionedMesh = inputGeometry->partitionedMesh;
+
+	// Init build configuration from GUI
+	memset(&config, 0, sizeof(config));
+	config.cs = cellSize;
+	config.ch = cellHeight;
+	config.walkableSlopeAngle = agentMaxSlope;
+	config.walkableHeight = static_cast<int>(ceilf(agentHeight / config.ch));
+	config.walkableClimb = static_cast<int>(floorf(agentMaxClimb / config.ch));
+	config.walkableRadius = static_cast<int>(ceilf(agentRadius / config.cs));
+	config.maxEdgeLen = static_cast<int>(edgeMaxLen / cellSize);
+	config.maxSimplificationError = edgeMaxError;
+	config.minRegionArea = static_cast<int>(rcSqr(regionMinSize));      // Note: area = size*size
+	config.mergeRegionArea = static_cast<int>(rcSqr(regionMergeSize));  // Note: area = size*size
+	config.maxVertsPerPoly = static_cast<int>(vertsPerPoly);
+	config.tileSize = tileSize;
+	config.borderSize = config.walkableRadius + 3;  // Reserve enough padding.
+	config.width = config.tileSize + config.borderSize * 2;
+	config.height = config.tileSize + config.borderSize * 2;
+	config.detailSampleDist = detailSampleDist < 0.9f ? 0 : cellSize * detailSampleDist;
+	config.detailSampleMaxError = cellHeight * detailSampleMaxError;
+
+	// Expand the heightfield bounding box by border size to find the extents of geometry we need to build this tile.
+	//
+	// This is done in order to make sure that the navmesh tiles connect correctly at the borders,
+	// and the obstacles close to the border work correctly with the dilation process.
+	// No polygons (or contours) will be created on the border area.
+	//
+	// IMPORTANT!
+	//
+	//   :''''''''':
+	//   : +-----+ :
+	//   : |     | :
+	//   : |     |<--- tile to build
+	//   : |     | :
+	//   : +-----+ :<-- geometry needed
+	//   :.........:
+	//
+	// You should use this bounding box to query your input geometry.
+	//
+	// For example if you build a navmesh for terrain, and want the navmesh tiles to match the terrain tile size
+	// you will need to pass in data from neighbor terrain tiles too! In a simple case, just pass in all the 8 neighbors,
+	// or use the bounding box below to only pass in a sliver of each of the 8 neighbors.
+	rcVcopy(config.bmin, boundsMin);
+	rcVcopy(config.bmax, boundsMax);
+	config.bmin[0] -= static_cast<float>(config.borderSize) * config.cs;
+	config.bmin[2] -= static_cast<float>(config.borderSize) * config.cs;
+	config.bmax[0] += static_cast<float>(config.borderSize) * config.cs;
+	config.bmax[2] += static_cast<float>(config.borderSize) * config.cs;
+
+	// Reset build times gathering.
+	buildContext->resetTimers();
+
+	// Start the build process.
+	buildContext->startTimer(RC_TIMER_TOTAL);
+
+	buildContext->log(RC_LOG_PROGRESS, "Building navigation:");
+	buildContext->log(RC_LOG_PROGRESS, " - %d x %d cells", config.width, config.height);
+	buildContext->log(
+		RC_LOG_PROGRESS,
+		" - %.1fK verts, %.1fK tris",
+		static_cast<float>(numVerts) / 1000.0f,
+		static_cast<float>(numTris) / 1000.0f);
+
+	// Allocate voxel heightfield where we rasterize our input data to.
+	heightfield = rcAllocHeightfield();
+	if (!heightfield)
 	{
-		ctx->log(RC_LOG_ERROR, "buildTiledNavigation: Could not load '%s'", filepath.c_str());
-		return false;
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'solid'.");
+		return 0;
+	}
+	if (!rcCreateHeightfield(
+			buildContext,
+			*heightfield,
+			config.width,
+			config.height,
+			config.bmin,
+			config.bmax,
+			config.cs,
+			config.ch))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not create solid heightfield.");
+		return 0;
 	}
 
-	filename = filepath;
-	clearOffMeshConnections();
-
-	convexVolumes.clear();
-
-	mesh.reset();
-	mesh.readFromObj(buffer, bufferLen);
-	rcCalcBounds(mesh.verts.data(), mesh.getVertCount(), meshBoundsMin, meshBoundsMax);
-
-	partitionedMesh = {}; // Reset the partitioned mesh
-	partitionedMesh.PartitionMesh(mesh.verts.data(), mesh.tris.data(), mesh.getTriCount(), 256);
-	return true;
-}
-
-bool InputGeom::loadGeomSet(rcContext* ctx, const std::string& filepath)
-{
-	FileIO file;
-	if (!file.openForRead(filepath.c_str()))
+	// Allocate array that can hold triangle flags.
+	// If you have multiple meshes you need to process, allocate
+	// and array which can hold the max number of triangles you need to process.
+	triareas = new unsigned char[partitionedMesh.maxTrisPerChunk];
+	if (!triareas)
 	{
-		ctx->log(RC_LOG_ERROR, "buildTiledNavigation: Could not load '%s'", filepath.c_str());
-		return false;
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'triareas' (%d).", partitionedMesh.maxTrisPerChunk);
+		return 0;
 	}
 
-	size_t bufferLen = file.getFileSize();
-	char* buffer = new char[bufferLen];
-
-	if (!file.read(buffer, bufferLen))
-	{
-		ctx->log(RC_LOG_ERROR, "buildTiledNavigation: Could not load '%s'", filepath.c_str());
-		return false;
-	}
-
-	bool result = loadGeomSet(ctx, buffer, bufferLen);
-
-	delete[] buffer;
-	return result;
-}
-
-bool InputGeom::loadGeomSet(rcContext* ctx, char* buffer, size_t bufferLen)
-{
-	clearOffMeshConnections();
-	convexVolumes.clear();
-
-	char* src = buffer;
-	char* srcEnd = buffer + bufferLen;
-	char row[512];
-	while (src < srcEnd)
-	{
-		// Parse one row
-		row[0] = '\0';
-		src = parseRow(src, srcEnd, row, sizeof(row) / sizeof(char));
-
-		if (row[0] == 'f')
-		{
-			// File name.
-			const char* name = row + 1;
-			// Skip white spaces
-			for (; *name && isspace(*name); ++name)
-			{
-			}
-			if (*name)
-			{
-				if (!loadMesh(ctx, name))
-				{
-					return false;
-				}
-			}
-		}
-		else if (row[0] == 'c')
-		{
-			// Off-mesh connection
-			float startPos[3];
-			float endPos[3];
-			int bidir;
-			int area;
-			int flags;
-			float rad;
-			sscanf(
-				row + 1,
-				"%f %f %f  %f %f %f %f %d %d %d",
-				&startPos[0],
-				&startPos[1],
-				&startPos[2],
-				&endPos[0],
-				&endPos[1],
-				&endPos[2],
-				&rad,
-				&bidir,
-				&area,
-				&flags);
-			addOffMeshConnection(
-				startPos,
-				endPos,
-				rad,
-				static_cast<unsigned char>(bidir),
-				static_cast<unsigned char>(area),
-				static_cast<unsigned short>(flags));
-		}
-		else if (row[0] == 'v')
-		{
-			// Convex volumes
-			ConvexVolume& vol = convexVolumes.emplace_back();
-			sscanf(row + 1, "%d %d %f %f", &vol.nverts, &vol.area, &vol.hmin, &vol.hmax);
-			for (int i = 0; i < vol.nverts; ++i)
-			{
-				row[0] = '\0';
-				src = parseRow(src, srcEnd, row, sizeof(row) / sizeof(char));
-				sscanf(row, "%f %f %f", &vol.verts[i * 3 + 0], &vol.verts[i * 3 + 1], &vol.verts[i * 3 + 2]);
-			}
-		}
-		else if (row[0] == 's')
-		{
-			// Settings
-			hasBuildSettings = true;
-			sscanf(
-				row + 1,
-				"%f %f %f %f %f %f %f %f %f %f %d %f %f %d %f %f %f %f %f %f %f",
-				&buildSettings.cellSize,
-				&buildSettings.cellHeight,
-				&buildSettings.agentHeight,
-				&buildSettings.agentRadius,
-				&buildSettings.agentMaxClimb,
-				&buildSettings.agentMaxSlope,
-				&buildSettings.regionMinSize,
-				&buildSettings.regionMergeSize,
-				&buildSettings.edgeMaxLen,
-				&buildSettings.edgeMaxError,
-				&buildSettings.vertsPerPoly,
-				&buildSettings.detailSampleDist,
-				&buildSettings.detailSampleMaxError,
-				&buildSettings.partitionType,
-				&buildSettings.navMeshBMin[0],
-				&buildSettings.navMeshBMin[1],
-				&buildSettings.navMeshBMin[2],
-				&buildSettings.navMeshBMax[0],
-				&buildSettings.navMeshBMax[1],
-				&buildSettings.navMeshBMax[2],
-				&buildSettings.tileSize);
-		}
-	}
-	return true;
-}
-
-bool InputGeom::load(rcContext* ctx, const std::string& filepath)
-{
-	size_t extensionPos = filepath.find_last_of('.');
-	if (extensionPos == std::string::npos)
-	{
-		return false;
-	}
-
-	std::string extension = filepath.substr(extensionPos);
-	std::transform(extension.begin(), extension.end(), extension.begin(), tolower);
-
-	if (extension == ".gset")
-	{
-		return loadGeomSet(ctx, filepath);
-	}
-	if (extension == ".obj")
-	{
-		return loadMesh(ctx, filepath);
-	}
-
-	return false;
-}
-
-bool InputGeom::saveGeomSet(const BuildSettings* settings)
-{
-	if (mesh.verts.empty())
-	{
-		return false;
-	}
-
-	// Change extension
-	std::string filepath = filename;
-	size_t extPos = filepath.find_last_of('.');
-	if (extPos != std::string::npos)
-	{
-		filepath = filepath.substr(0, extPos);
-	}
-	filepath += ".gset";
-
-	FILE* fp = fopen(filepath.c_str(), "w");
-	if (!fp)
-	{
-		return false;
-	}
-
-	// Store mesh filename.
-	fprintf(fp, "f %s\n", filename.c_str());
-
-	// Store settings if any
-	if (settings)
-	{
-		fprintf(
-			fp,
-			"s %f %f %f %f %f %f %f %f %f %f %d %f %f %d %f %f %f %f %f %f %f\n",
-			settings->cellSize,
-			settings->cellHeight,
-			settings->agentHeight,
-			settings->agentRadius,
-			settings->agentMaxClimb,
-			settings->agentMaxSlope,
-			settings->regionMinSize,
-			settings->regionMergeSize,
-			settings->edgeMaxLen,
-			settings->edgeMaxError,
-			settings->vertsPerPoly,
-			settings->detailSampleDist,
-			settings->detailSampleMaxError,
-			settings->partitionType,
-			settings->navMeshBMin[0],
-			settings->navMeshBMin[1],
-			settings->navMeshBMin[2],
-			settings->navMeshBMax[0],
-			settings->navMeshBMax[1],
-			settings->navMeshBMax[2],
-			settings->tileSize);
-	}
-
-	// Store off-mesh links.
-	int offMeshConCount = static_cast<int>(offmeshConnId.size());
-	for (int i = 0; i < offMeshConCount; ++i)
-	{
-		const float* v = &offmeshConnVerts[i * 3 * 2];
-		const float rad = offmeshConnRadius[i];
-		const int bidir = offmeshConnBidirectional[i];
-		const int area = offmeshConnArea[i];
-		const int flags = offmeshConnFlags[i];
-		fprintf(fp, "c %f %f %f  %f %f %f  %f %d %d %d\n", v[0], v[1], v[2], v[3], v[4], v[5], rad, bidir, area, flags);
-	}
-
-	// Convex volumes
-	for (ConvexVolume& vol : convexVolumes)
-	{
-		fprintf(fp, "v %d %d %f %f\n", vol.nverts, vol.area, vol.hmin, vol.hmax);
-		for (int j = 0; j < vol.nverts; ++j)
-		{
-			fprintf(fp, "%f %f %f\n", vol.verts[j * 3 + 0], vol.verts[j * 3 + 1], vol.verts[j * 3 + 2]);
-		}
-	}
-
-	fclose(fp);
-
-	return true;
-}
-
-bool InputGeom::raycastMesh(float* src, float* dst, float& tmin) const
-{
-	// Prune hit ray.
-	float btmin;
-	float btmax;
-	if (!isectSegAABB(src, dst, meshBoundsMin, meshBoundsMax, btmin, btmax))
-	{
-		return false;
-	}
-
-	float p[]{p[0] = src[0] + (dst[0] - src[0]) * btmin, p[1] = src[2] + (dst[2] - src[2]) * btmin};
-	float q[]{src[0] + (dst[0] - src[0]) * btmax, src[2] + (dst[2] - src[2]) * btmax};
-
+	float tileBoundsMin[2];
+	float tileBoundsMax[2];
+	tileBoundsMin[0] = config.bmin[0];
+	tileBoundsMin[1] = config.bmin[2];
+	tileBoundsMax[0] = config.bmax[0];
+	tileBoundsMax[1] = config.bmax[2];
 	std::vector<int> overlappingNodes;
-	partitionedMesh.GetNodesOverlappingSegment(p, q, overlappingNodes);
+	partitionedMesh.GetNodesOverlappingRect(tileBoundsMin, tileBoundsMax, overlappingNodes);
 	if (overlappingNodes.empty())
 	{
-		return false;
+		return 0;
 	}
 
-	tmin = 1.0f;
-	bool hit = false;
+	tileTriCount = 0;
 
 	for (int nodeIndex : overlappingNodes)
 	{
 		const PartitionedMesh::Node& node = partitionedMesh.nodes[nodeIndex];
-		const int* tris = &partitionedMesh.tris[node.triIndex * 3];
-		const int ntris = node.numTris;
+		const int* nodeTris = &partitionedMesh.tris[static_cast<size_t>(node.triIndex) * 3];
+		const int numNodeTris = node.numTris;
 
-		for (int j = 0; j < ntris * 3; j += 3)
+		tileTriCount += numNodeTris;
+
+		memset(triareas, 0, numNodeTris * sizeof(unsigned char));
+		rcMarkWalkableTriangles(buildContext, config.walkableSlopeAngle, verts, numVerts, nodeTris, numNodeTris, triareas);
+
+		if (!rcRasterizeTriangles(
+				buildContext,
+				verts,
+				numVerts,
+				nodeTris,
+				triareas,
+				numNodeTris,
+				*heightfield,
+				config.walkableClimb))
 		{
-			float t = 1;
-			if (intersectSegmentTriangle(
-					src,
-					dst,
-					&mesh.verts[tris[j] * 3],
-					&mesh.verts[tris[j + 1] * 3],
-					&mesh.verts[tris[j + 2] * 3],
-					t))
+			return 0;
+		}
+	}
+
+	// Once all geometry is rasterized, we do initial pass of filtering to
+	// remove unwanted overhangs caused by the conservative rasterization
+	// as well as filter spans where the character cannot possibly stand.
+	if (filterLowHangingObstacles)
+	{
+		rcFilterLowHangingWalkableObstacles(buildContext, config.walkableClimb, *heightfield);
+	}
+	if (filterLedgeSpans)
+	{
+		rcFilterLedgeSpans(buildContext, config.walkableHeight, config.walkableClimb, *heightfield);
+	}
+	if (filterWalkableLowHeightSpans)
+	{
+		rcFilterWalkableLowHeightSpans(buildContext, config.walkableHeight, *heightfield);
+	}
+
+	// Compact the heightfield so that it is faster to handle from now on.
+	// This will result more cache coherent data as well as the neighbours
+	// between walkable cells will be calculated.
+	compactHeightfield = rcAllocCompactHeightfield();
+	if (!compactHeightfield)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'chf'.");
+		return 0;
+	}
+	if (!rcBuildCompactHeightfield(
+			buildContext,
+			config.walkableHeight,
+			config.walkableClimb,
+			*heightfield,
+			*compactHeightfield))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build compact data.");
+		return 0;
+	}
+
+	// Erode the walkable area by agent radius.
+	if (!rcErodeWalkableArea(buildContext, config.walkableRadius, *compactHeightfield))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not erode.");
+		return 0;
+	}
+
+	// (Optional) Mark areas.
+	for (ConvexVolume& vol : inputGeometry->convexVolumes)
+	{
+		rcMarkConvexPolyArea(
+			buildContext,
+			vol.verts,
+			vol.nverts,
+			vol.hmin,
+			vol.hmax,
+			static_cast<unsigned char>(vol.area),
+			*compactHeightfield);
+	}
+
+	// Partition the heightfield so that we can use simple algorithm later to triangulate the walkable areas.
+	// There are 3 martitioning methods, each with some pros and cons:
+	// 1) Watershed partitioning
+	//   - the classic Recast partitioning
+	//   - creates the nicest tessellation
+	//   - usually slowest
+	//   - partitions the heightfield into nice regions without holes or overlaps
+	//   - the are some corner cases where this method creates produces holes and overlaps
+	//      - holes may appear when a small obstacles is close to large open area (triangulation can handle this)
+	//      - overlaps may occur if you have narrow spiral corridors (i.e stairs), this make triangulation to fail
+	//   * generally the best choice if you precompute the nacmesh, use this if you have large open areas
+	// 2) Monotone partioning
+	//   - fastest
+	//   - partitions the heightfield into regions without holes and overlaps (guaranteed)
+	//   - creates long thin polygons, which sometimes causes paths with detours
+	//   * use this if you want fast navmesh generation
+	// 3) Layer partitoining
+	//   - quite fast
+	//   - partitions the heighfield into non-overlapping regions
+	//   - relies on the triangulation code to cope with holes (thus slower than monotone partitioning)
+	//   - produces better triangles than monotone partitioning
+	//   - does not have the corner cases of watershed partitioning
+	//   - can be slow and create a bit ugly tessellation (still better than monotone)
+	//     if you have large open areas with small obstacles (not a problem if you use tiles)
+	//   * good choice to use for tiled navmesh with medium and small sized tiles
+
+	if (partitionType == SamplePartitionType::WATERSHED)
+	{
+		// Prepare for region partitioning, by calculating distance field along the walkable surface.
+		if (!rcBuildDistanceField(buildContext, *compactHeightfield))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build distance field.");
+			return 0;
+		}
+
+		// Partition the walkable surface into simple regions without holes.
+		if (!rcBuildRegions(buildContext, *compactHeightfield, config.borderSize, config.minRegionArea, config.mergeRegionArea))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build watershed regions.");
+			return 0;
+		}
+	}
+	else if (partitionType == SamplePartitionType::MONOTONE)
+	{
+		// Partition the walkable surface into simple regions without holes.
+		// Monotone partitioning does not need distancefield.
+		if (!rcBuildRegionsMonotone(
+				buildContext,
+				*compactHeightfield,
+				config.borderSize,
+				config.minRegionArea,
+				config.mergeRegionArea))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build monotone regions.");
+			return 0;
+		}
+	}
+	else  // SamplePartitionType::LAYERS
+	{
+		// Partition the walkable surface into simple regions without holes.
+		if (!rcBuildLayerRegions(buildContext, *compactHeightfield, config.borderSize, config.minRegionArea))
+		{
+			buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not build layer regions.");
+			return 0;
+		}
+	}
+
+	// Create contours.
+	contourSet = rcAllocContourSet();
+	if (!contourSet)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'cset'.");
+		return 0;
+	}
+	if (!rcBuildContours(buildContext, *compactHeightfield, config.maxSimplificationError, config.maxEdgeLen, *contourSet))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not create contours.");
+		return 0;
+	}
+
+	if (contourSet->nconts == 0)
+	{
+		return 0;
+	}
+
+	// Build polygon navmesh from the contours.
+	polyMesh = rcAllocPolyMesh();
+	if (!polyMesh)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'pmesh'.");
+		return 0;
+	}
+	if (!rcBuildPolyMesh(buildContext, *contourSet, config.maxVertsPerPoly, *polyMesh))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could not triangulate contours.");
+		return 0;
+	}
+
+	// Build detail mesh.
+	detailPolyMesh = rcAllocPolyMeshDetail();
+	if (!detailPolyMesh)
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Out of memory 'dmesh'.");
+		return 0;
+	}
+
+	if (!rcBuildPolyMeshDetail(
+			buildContext,
+			*polyMesh,
+			*compactHeightfield,
+			config.detailSampleDist,
+			config.detailSampleMaxError,
+			*detailPolyMesh))
+	{
+		buildContext->log(RC_LOG_ERROR, "buildNavigation: Could build polymesh detail.");
+		return 0;
+	}
+
+	unsigned char* navData = 0;
+	int navDataSize = 0;
+	if (config.maxVertsPerPoly <= DT_VERTS_PER_POLYGON)
+	{
+		if (polyMesh->nverts >= 0xffff)
+		{
+			// The vertex indices are ushorts, and cannot point to more than 0xffff vertices.
+			buildContext->log(RC_LOG_ERROR, "Too many vertices per tile %d (max: %d).", polyMesh->nverts, 0xffff);
+			return 0;
+		}
+
+		// Update poly flags from areas.
+		for (int i = 0; i < polyMesh->npolys; ++i)
+		{
+			if (polyMesh->areas[i] == RC_WALKABLE_AREA)
 			{
-				tmin = std::min(t, tmin);
-				hit = true;
+				polyMesh->areas[i] = SAMPLE_POLYAREA_GROUND;
+			}
+
+			if (polyMesh->areas[i] == SAMPLE_POLYAREA_GROUND || polyMesh->areas[i] == SAMPLE_POLYAREA_GRASS ||
+			    polyMesh->areas[i] == SAMPLE_POLYAREA_ROAD)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_WALK;
+			}
+			else if (polyMesh->areas[i] == SAMPLE_POLYAREA_WATER)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_SWIM;
+			}
+			else if (polyMesh->areas[i] == SAMPLE_POLYAREA_DOOR)
+			{
+				polyMesh->flags[i] = SAMPLE_POLYFLAGS_WALK | SAMPLE_POLYFLAGS_DOOR;
 			}
 		}
-	}
 
-	return hit;
-}
+		dtNavMeshCreateParams params = {};
+		params.verts = polyMesh->verts;
+		params.vertCount = polyMesh->nverts;
+		params.polys = polyMesh->polys;
+		params.polyAreas = polyMesh->areas;
+		params.polyFlags = polyMesh->flags;
+		params.polyCount = polyMesh->npolys;
+		params.nvp = polyMesh->nvp;
+		params.detailMeshes = detailPolyMesh->meshes;
+		params.detailVerts = detailPolyMesh->verts;
+		params.detailVertsCount = detailPolyMesh->nverts;
+		params.detailTris = detailPolyMesh->tris;
+		params.detailTriCount = detailPolyMesh->ntris;
+		params.offMeshConVerts = inputGeometry->offmeshConnVerts.data();
+		params.offMeshConRad = inputGeometry->offmeshConnRadius.data();
+		params.offMeshConDir = inputGeometry->offmeshConnBidirectional.data();
+		params.offMeshConAreas = inputGeometry->offmeshConnArea.data();
+		params.offMeshConFlags = inputGeometry->offmeshConnFlags.data();
+		params.offMeshConUserID = inputGeometry->offmeshConnId.data();
+		params.offMeshConCount = static_cast<int>(inputGeometry->offmeshConnArea.size());
+		params.walkableHeight = agentHeight;
+		params.walkableRadius = agentRadius;
+		params.walkableClimb = agentMaxClimb;
+		params.tileX = tileX;
+		params.tileY = tileY;
+		params.tileLayer = 0;
+		rcVcopy(params.bmin, polyMesh->bmin);
+		rcVcopy(params.bmax, polyMesh->bmax);
+		params.cs = config.cs;
+		params.ch = config.ch;
+		params.buildBvTree = true;
 
-void InputGeom::addOffMeshConnection(
-	const float* startPos,
-	const float* endPos,
-	const float radius,
-	unsigned char bidirectional,
-	unsigned char area,
-	unsigned short flags)
-{
-	offmeshConnVerts.resize(offmeshConnVerts.size() + 3 * 2);
-	float* v = &offmeshConnVerts[offmeshConnVerts.size() - 3 * 2];
-	rcVcopy(&v[0], startPos);
-	rcVcopy(&v[3], endPos);
-	offmeshConnRadius.emplace_back(radius);
-	offmeshConnBidirectional.emplace_back(bidirectional);
-	offmeshConnArea.emplace_back(area);
-	offmeshConnFlags.emplace_back(flags);
-	offmeshConnId.emplace_back(1000 + (static_cast<unsigned int>(offmeshConnArea.size()) - 1));
-}
-
-void InputGeom::deleteOffMeshConnection(int i)
-{
-	offmeshConnVerts.erase(offmeshConnVerts.begin() + 3 * 2 * i);
-	offmeshConnRadius.erase(offmeshConnRadius.begin() + i);
-	offmeshConnBidirectional.erase(offmeshConnBidirectional.begin() + i);
-	offmeshConnArea.erase(offmeshConnArea.begin() + i);
-	offmeshConnFlags.erase(offmeshConnFlags.begin() + i);
-	offmeshConnId.erase(offmeshConnId.begin() + i);
-}
-
-void InputGeom::drawOffMeshConnections(duDebugDraw* dd, bool highlight)
-{
-	unsigned int conColor = duRGBA(192, 0, 128, 192);
-	unsigned int baseColor = duRGBA(0, 0, 0, 64);
-	dd->depthMask(false);
-
-	dd->begin(DU_DRAW_LINES, 2.0f);
-	int offMeshConCount = static_cast<int>(offmeshConnId.size());
-	for (int i = 0; i < offMeshConCount; ++i)
-	{
-		float* v = &offmeshConnVerts[i * 3 * 2];
-
-		dd->vertex(v[0], v[1], v[2], baseColor);
-		dd->vertex(v[0], v[1] + 0.2f, v[2], baseColor);
-
-		dd->vertex(v[3], v[4], v[5], baseColor);
-		dd->vertex(v[3], v[4] + 0.2f, v[5], baseColor);
-
-		duAppendCircle(dd, v[0], v[1] + 0.1f, v[2], offmeshConnRadius[i], baseColor);
-		duAppendCircle(dd, v[3], v[4] + 0.1f, v[5], offmeshConnRadius[i], baseColor);
-
-		if (highlight)
+		if (!dtCreateNavMeshData(&params, &navData, &navDataSize))
 		{
-			duAppendArc(
-				dd,
-				v[0],
-				v[1],
-				v[2],
-				v[3],
-				v[4],
-				v[5],
-				0.25f,
-				(offmeshConnBidirectional[i] & 1) ? 0.6f : 0.0f,
-				0.6f,
-				conColor);
+			buildContext->log(RC_LOG_ERROR, "Could not build Detour navmesh.");
+			return 0;
 		}
 	}
-	dd->end();
-	dd->depthMask(true);
-}
+	tileMemUsage = static_cast<float>(navDataSize) / 1024.0f;
 
-void InputGeom::addConvexVolume(const float* verts, const int nverts, const float minh, const float maxh, unsigned char area)
-{
-	ConvexVolume vol;
-	memcpy(vol.verts, verts, sizeof(float) * 3 * nverts);
-	vol.hmin = minh;
-	vol.hmax = maxh;
-	vol.nverts = nverts;
-	vol.area = area;
-	convexVolumes.emplace_back(std::move(vol));
-}
+	buildContext->stopTimer(RC_TIMER_TOTAL);
 
-void InputGeom::deleteConvexVolume(int i)
-{
-	convexVolumes.erase(convexVolumes.begin() + i);
-}
+	// Show performance stats.
+	duLogBuildTimes(*buildContext, buildContext->getAccumulatedTime(RC_TIMER_TOTAL));
+	buildContext->log(RC_LOG_PROGRESS, ">> Polymesh: %d vertices  %d polygons", polyMesh->nverts, polyMesh->npolys);
 
-void InputGeom::drawConvexVolumes(struct duDebugDraw* dd)
-{
-	dd->depthMask(false);
-	dd->begin(DU_DRAW_TRIS);
+	tileBuildTime = static_cast<float>(buildContext->getAccumulatedTime(RC_TIMER_TOTAL)) / 1000.0f;
 
-	for (const ConvexVolume& vol : convexVolumes)
-	{
-		unsigned int col = duTransCol(dd->areaToCol(vol.area), 32);
-		for (int j = 0, k = vol.nverts - 1; j < vol.nverts; k = j++)
-		{
-			const float* va = &vol.verts[k * 3];
-			const float* vb = &vol.verts[j * 3];
-
-			dd->vertex(vol.verts[0], vol.hmax, vol.verts[2], col);
-			dd->vertex(vb[0], vol.hmax, vb[2], col);
-			dd->vertex(va[0], vol.hmax, va[2], col);
-
-			dd->vertex(va[0], vol.hmin, va[2], duDarkenCol(col));
-			dd->vertex(va[0], vol.hmax, va[2], col);
-			dd->vertex(vb[0], vol.hmax, vb[2], col);
-
-			dd->vertex(va[0], vol.hmin, va[2], duDarkenCol(col));
-			dd->vertex(vb[0], vol.hmax, vb[2], col);
-			dd->vertex(vb[0], vol.hmin, vb[2], duDarkenCol(col));
-		}
-	}
-
-	dd->end();
-
-	dd->begin(DU_DRAW_LINES, 2.0f);
-	for (const ConvexVolume& vol : convexVolumes)
-	{
-		unsigned int col = duTransCol(dd->areaToCol(vol.area), 220);
-		for (int j = 0, k = vol.nverts - 1; j < vol.nverts; k = j++)
-		{
-			const float* va = &vol.verts[k * 3];
-			const float* vb = &vol.verts[j * 3];
-			dd->vertex(va[0], vol.hmin, va[2], duDarkenCol(col));
-			dd->vertex(vb[0], vol.hmin, vb[2], duDarkenCol(col));
-			dd->vertex(va[0], vol.hmax, va[2], col);
-			dd->vertex(vb[0], vol.hmax, vb[2], col);
-			dd->vertex(va[0], vol.hmin, va[2], duDarkenCol(col));
-			dd->vertex(va[0], vol.hmax, va[2], col);
-		}
-	}
-	dd->end();
-
-	dd->begin(DU_DRAW_POINTS, 3.0f);
-	for (const ConvexVolume& vol : convexVolumes)
-	{
-		unsigned int col = duDarkenCol(duTransCol(dd->areaToCol(vol.area), 220));
-		for (int j = 0; j < vol.nverts; ++j)
-		{
-			dd->vertex(vol.verts[j * 3 + 0], vol.verts[j * 3 + 1] + 0.1f, vol.verts[j * 3 + 2], col);
-			dd->vertex(vol.verts[j * 3 + 0], vol.hmin, vol.verts[j * 3 + 2], col);
-			dd->vertex(vol.verts[j * 3 + 0], vol.hmax, vol.verts[j * 3 + 2], col);
-		}
-	}
-	dd->end();
-	dd->depthMask(true);
+	outDataSize = navDataSize;
+	return navData;
 }

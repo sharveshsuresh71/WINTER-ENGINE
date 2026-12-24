@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://l06i8g7p2msv"
-path="res://.godot/imported/caret-down-solid.svg-b4d9f42bb77b5f046534db9fb6ce3529.ctex"
+uid="uid://dpwhekui78xl1"
+path="res://.godot/imported/paintbrush-solid.svg-45fae2590479fea3f32802be20a762e4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://addons/SunshineClouds2/Dock/Icons/caret-down-solid.svg"
-dest_files=["res://.godot/imported/caret-down-solid.svg-b4d9f42bb77b5f046534db9fb6ce3529.ctex"]
+source_file="res://addons/SunshineClouds2/Dock/Icons/paintbrush-solid.svg"
+dest_files=["res://.godot/imported/paintbrush-solid.svg-45fae2590479fea3f32802be20a762e4.ctex"]
 
 [params]
 

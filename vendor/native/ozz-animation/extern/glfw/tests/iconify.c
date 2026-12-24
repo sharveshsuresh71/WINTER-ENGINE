@@ -1,5 +1,5 @@
 //========================================================================
-// Iconify/restore test program
+// Joystick input test
 // Copyright (c) Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
@@ -23,8 +23,8 @@
 //
 //========================================================================
 //
-// This program is used to test the iconify/restore functionality for
-// both full screen and windowed mode windows
+// This test displays the state of every button and axis of every connected
+// joystick and/or gamepad
 //
 //========================================================================
 
@@ -33,159 +33,159 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
+#define NK_IMPLEMENTATION
+#define NK_INCLUDE_FIXED_TYPES
+#define NK_INCLUDE_FONT_BAKING
+#define NK_INCLUDE_DEFAULT_FONT
+#define NK_INCLUDE_DEFAULT_ALLOCATOR
+#define NK_INCLUDE_VERTEX_BUFFER_OUTPUT
+#define NK_INCLUDE_STANDARD_VARARGS
+#define NK_BUTTON_TRIGGER_ON_RELEASE
+#include <nuklear.h>
+
+#define NK_GLFW_GL2_IMPLEMENTATION
+#include <nuklear_glfw_gl2.h>
+
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 
-#include "getopt.h"
+#ifdef _MSC_VER
+#define strdup(x) _strdup(x)
+#endif
 
-static int windowed_xpos, windowed_ypos, windowed_width = 640, windowed_height = 480;
-
-static void usage(void)
-{
-    printf("Usage: iconify [-h] [-f [-a] [-n]]\n");
-    printf("Options:\n");
-    printf("  -a create windows for all monitors\n");
-    printf("  -f create full screen window(s)\n");
-    printf("  -h show this help\n");
-}
+static GLFWwindow* window;
+static int joysticks[GLFW_JOYSTICK_LAST + 1];
+static int joystick_count = 0;
 
 static void error_callback(int error, const char* description)
 {
     fprintf(stderr, "Error: %s\n", description);
 }
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
+static void joystick_callback(int jid, int event)
 {
-    printf("%0.2f Key %s\n",
-           glfwGetTime(),
-           action == GLFW_PRESS ? "pressed" : "released");
+    if (event == GLFW_CONNECTED)
+        joysticks[joystick_count++] = jid;
+    else if (event == GLFW_DISCONNECTED)
+    {
+        int i;
 
-    if (action != GLFW_PRESS)
+        for (i = 0;  i < joystick_count;  i++)
+        {
+            if (joysticks[i] == jid)
+                break;
+        }
+
+        for (i = i + 1;  i < joystick_count;  i++)
+            joysticks[i - 1] = joysticks[i];
+
+        joystick_count--;
+    }
+
+    if (!glfwGetWindowAttrib(window, GLFW_FOCUSED))
+        glfwRequestWindowAttention(window);
+}
+
+static void drop_callback(GLFWwindow* window, int count, const char* paths[])
+{
+    int i;
+
+    for (i = 0;  i < count;  i++)
+    {
+        long size;
+        char* text;
+        FILE* stream = fopen(paths[i], "rb");
+        if (!stream)
+            continue;
+
+        fseek(stream, 0, SEEK_END);
+        size = ftell(stream);
+        fseek(stream, 0, SEEK_SET);
+
+        text = malloc(size + 1);
+        text[size] = '\0';
+        if (fread(text, 1, size, stream) == size)
+            glfwUpdateGamepadMappings(text);
+
+        free(text);
+        fclose(stream);
+    }
+}
+
+static const char* joystick_label(int jid)
+{
+    static char label[1024];
+    snprintf(label, sizeof(label), "%i: %s", jid + 1, glfwGetJoystickName(jid));
+    return label;
+}
+
+static void hat_widget(struct nk_context* nk, unsigned char state)
+{
+    float radius;
+    struct nk_rect area;
+    struct nk_vec2 center;
+
+    if (nk_widget(&area, nk) == NK_WIDGET_INVALID)
         return;
 
-    switch (key)
+    center = nk_vec2(area.x + area.w / 2.f, area.y + area.h / 2.f);
+    radius = NK_MIN(area.w, area.h) / 2.f;
+
+    nk_stroke_circle(nk_window_get_canvas(nk),
+                     nk_rect(center.x - radius,
+                             center.y - radius,
+                             radius * 2.f,
+                             radius * 2.f),
+                     1.f,
+                     nk_rgb(175, 175, 175));
+
+    if (state)
     {
-        case GLFW_KEY_I:
-            glfwIconifyWindow(window);
-            break;
-        case GLFW_KEY_M:
-            glfwMaximizeWindow(window);
-            break;
-        case GLFW_KEY_R:
-            glfwRestoreWindow(window);
-            break;
-        case GLFW_KEY_ESCAPE:
-            glfwSetWindowShouldClose(window, GLFW_TRUE);
-            break;
-        case GLFW_KEY_A:
-            glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, !glfwGetWindowAttrib(window, GLFW_AUTO_ICONIFY));
-            break;
-        case GLFW_KEY_B:
-            glfwSetWindowAttrib(window, GLFW_RESIZABLE, !glfwGetWindowAttrib(window, GLFW_RESIZABLE));
-            break;
-        case GLFW_KEY_D:
-            glfwSetWindowAttrib(window, GLFW_DECORATED, !glfwGetWindowAttrib(window, GLFW_DECORATED));
-            break;
-        case GLFW_KEY_F:
-            glfwSetWindowAttrib(window, GLFW_FLOATING, !glfwGetWindowAttrib(window, GLFW_FLOATING));
-            break;
-        case GLFW_KEY_F11:
-        case GLFW_KEY_ENTER:
+        const float angles[] =
         {
-            if (mods != GLFW_MOD_ALT)
-                return;
+            0.f,           0.f,
+            NK_PI * 1.5f,  NK_PI * 1.75f,
+            NK_PI,         0.f,
+            NK_PI * 1.25f, 0.f,
+            NK_PI * 0.5f,  NK_PI * 0.25f,
+            0.f,           0.f,
+            NK_PI * 0.75f, 0.f,
+        };
+        const float cosa = nk_cos(angles[state]);
+        const float sina = nk_sin(angles[state]);
+        const struct nk_vec2 p0 = nk_vec2(0.f, -radius);
+        const struct nk_vec2 p1 = nk_vec2( radius / 2.f, -radius / 3.f);
+        const struct nk_vec2 p2 = nk_vec2(-radius / 2.f, -radius / 3.f);
 
-            if (glfwGetWindowMonitor(window))
-            {
-                glfwSetWindowMonitor(window, NULL,
-                                     windowed_xpos, windowed_ypos,
-                                     windowed_width, windowed_height,
-                                     0);
-            }
-            else
-            {
-                GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-                if (monitor)
-                {
-                    const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-                    glfwGetWindowPos(window, &windowed_xpos, &windowed_ypos);
-                    glfwGetWindowSize(window, &windowed_width, &windowed_height);
-                    glfwSetWindowMonitor(window, monitor,
-                                         0, 0, mode->width, mode->height,
-                                         mode->refreshRate);
-                }
-            }
-
-            break;
-        }
+        nk_fill_triangle(nk_window_get_canvas(nk),
+                         center.x + cosa * p0.x + sina * p0.y,
+                         center.y + cosa * p0.y - sina * p0.x,
+                         center.x + cosa * p1.x + sina * p1.y,
+                         center.y + cosa * p1.y - sina * p1.x,
+                         center.x + cosa * p2.x + sina * p2.y,
+                         center.y + cosa * p2.y - sina * p2.x,
+                         nk_rgb(175, 175, 175));
     }
 }
 
-static void window_size_callback(GLFWwindow* window, int width, int height)
+int main(void)
 {
-    printf("%0.2f Window resized to %ix%i\n", glfwGetTime(), width, height);
-}
+    int jid, hat_buttons = GLFW_FALSE;
+    struct nk_context* nk;
+    struct nk_font_atlas* atlas;
 
-static void framebuffer_size_callback(GLFWwindow* window, int width, int height)
-{
-    printf("%0.2f Framebuffer resized to %ix%i\n", glfwGetTime(), width, height);
-}
+    memset(joysticks, 0, sizeof(joysticks));
 
-static void window_focus_callback(GLFWwindow* window, int focused)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           focused ? "focused" : "defocused");
-}
+    glfwSetErrorCallback(error_callback);
 
-static void window_iconify_callback(GLFWwindow* window, int iconified)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           iconified ? "iconified" : "uniconified");
-}
+    if (!glfwInit())
+        exit(EXIT_FAILURE);
 
-static void window_maximize_callback(GLFWwindow* window, int maximized)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           maximized ? "maximized" : "unmaximized");
-}
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+    glfwWindowHint(GLFW_WIN32_KEYBOARD_MENU, GLFW_TRUE);
 
-static void window_refresh_callback(GLFWwindow* window)
-{
-    printf("%0.2f Window refresh\n", glfwGetTime());
-
-    glfwMakeContextCurrent(window);
-
-    glClear(GL_COLOR_BUFFER_BIT);
-    glfwSwapBuffers(window);
-}
-
-static GLFWwindow* create_window(GLFWmonitor* monitor)
-{
-    int width, height;
-    GLFWwindow* window;
-
-    if (monitor)
-    {
-        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-
-        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
-        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-
-        width = mode->width;
-        height = mode->height;
-    }
-    else
-    {
-        width = windowed_width;
-        height = windowed_height;
-    }
-
-    window = glfwCreateWindow(width, height, "Iconify", monitor, NULL);
+    window = glfwCreateWindow(800, 600, "Joystick Test", NULL, NULL);
     if (!window)
     {
         glfwTerminate();
@@ -194,102 +194,150 @@ static GLFWwindow* create_window(GLFWmonitor* monitor)
 
     glfwMakeContextCurrent(window);
     gladLoadGL(glfwGetProcAddress);
+    glfwSwapInterval(1);
 
-    return window;
-}
+    nk = nk_glfw3_init(window, NK_GLFW3_INSTALL_CALLBACKS);
+    nk_glfw3_font_stash_begin(&atlas);
+    nk_glfw3_font_stash_end();
 
-int main(int argc, char** argv)
-{
-    int ch, i, window_count;
-    int fullscreen = GLFW_FALSE, all_monitors = GLFW_FALSE;
-    GLFWwindow** windows;
-
-    while ((ch = getopt(argc, argv, "afhn")) != -1)
+    for (jid = GLFW_JOYSTICK_1;  jid <= GLFW_JOYSTICK_LAST;  jid++)
     {
-        switch (ch)
+        if (glfwJoystickPresent(jid))
+            joysticks[joystick_count++] = jid;
+    }
+
+    glfwSetJoystickCallback(joystick_callback);
+    glfwSetDropCallback(window, drop_callback);
+
+    while (!glfwWindowShouldClose(window))
+    {
+        int i, width, height;
+
+        glfwGetWindowSize(window, &width, &height);
+
+        glClear(GL_COLOR_BUFFER_BIT);
+        nk_glfw3_new_frame();
+
+        if (nk_begin(nk,
+                     "Joysticks",
+                     nk_rect(width - 200.f, 0.f, 200.f, (float) height),
+                     NK_WINDOW_MINIMIZABLE |
+                     NK_WINDOW_TITLE))
         {
-            case 'a':
-                all_monitors = GLFW_TRUE;
-                break;
+            nk_layout_row_dynamic(nk, 30, 1);
 
-            case 'h':
-                usage();
-                exit(EXIT_SUCCESS);
+            nk_checkbox_label(nk, "Hat buttons", &hat_buttons);
 
-            case 'f':
-                fullscreen = GLFW_TRUE;
-                break;
-
-            default:
-                usage();
-                exit(EXIT_FAILURE);
-        }
-    }
-
-    glfwSetErrorCallback(error_callback);
-
-    if (!glfwInit())
-        exit(EXIT_FAILURE);
-
-    if (fullscreen && all_monitors)
-    {
-        int monitor_count;
-        GLFWmonitor** monitors = glfwGetMonitors(&monitor_count);
-
-        window_count = monitor_count;
-        windows = calloc(window_count, sizeof(GLFWwindow*));
-
-        for (i = 0;  i < monitor_count;  i++)
-        {
-            windows[i] = create_window(monitors[i]);
-            if (!windows[i])
-                break;
-        }
-    }
-    else
-    {
-        GLFWmonitor* monitor = NULL;
-
-        if (fullscreen)
-            monitor = glfwGetPrimaryMonitor();
-
-        window_count = 1;
-        windows = calloc(window_count, sizeof(GLFWwindow*));
-        windows[0] = create_window(monitor);
-    }
-
-    for (i = 0;  i < window_count;  i++)
-    {
-        glfwSetKeyCallback(windows[i], key_callback);
-        glfwSetFramebufferSizeCallback(windows[i], framebuffer_size_callback);
-        glfwSetWindowSizeCallback(windows[i], window_size_callback);
-        glfwSetWindowFocusCallback(windows[i], window_focus_callback);
-        glfwSetWindowIconifyCallback(windows[i], window_iconify_callback);
-        glfwSetWindowMaximizeCallback(windows[i], window_maximize_callback);
-        glfwSetWindowRefreshCallback(windows[i], window_refresh_callback);
-
-        window_refresh_callback(windows[i]);
-
-        printf("Window is %s and %s\n",
-            glfwGetWindowAttrib(windows[i], GLFW_ICONIFIED) ? "iconified" : "restored",
-            glfwGetWindowAttrib(windows[i], GLFW_FOCUSED) ? "focused" : "defocused");
-    }
-
-    for (;;)
-    {
-        glfwWaitEvents();
-
-        for (i = 0;  i < window_count;  i++)
-        {
-            if (glfwWindowShouldClose(windows[i]))
-                break;
+            if (joystick_count)
+            {
+                for (i = 0;  i < joystick_count;  i++)
+                {
+                    if (nk_button_label(nk, joystick_label(joysticks[i])))
+                        nk_window_set_focus(nk, joystick_label(joysticks[i]));
+                }
+            }
+            else
+                nk_label(nk, "No joysticks connected", NK_TEXT_LEFT);
         }
 
-        if (i < window_count)
-            break;
+        nk_end(nk);
 
-        // Workaround for an issue with msvcrt and mintty
-        fflush(stdout);
+        for (i = 0;  i < joystick_count;  i++)
+        {
+            if (nk_begin(nk,
+                         joystick_label(joysticks[i]),
+                         nk_rect(i * 20.f, i * 20.f, 550.f, 570.f),
+                         NK_WINDOW_BORDER |
+                         NK_WINDOW_MOVABLE |
+                         NK_WINDOW_SCALABLE |
+                         NK_WINDOW_MINIMIZABLE |
+                         NK_WINDOW_TITLE))
+            {
+                int j, axis_count, button_count, hat_count;
+                const float* axes;
+                const unsigned char* buttons;
+                const unsigned char* hats;
+                GLFWgamepadstate state;
+
+                nk_layout_row_dynamic(nk, 30, 1);
+                nk_labelf(nk, NK_TEXT_LEFT, "Hardware GUID %s",
+                          glfwGetJoystickGUID(joysticks[i]));
+                nk_label(nk, "Joystick state", NK_TEXT_LEFT);
+
+                axes = glfwGetJoystickAxes(joysticks[i], &axis_count);
+                buttons = glfwGetJoystickButtons(joysticks[i], &button_count);
+                hats = glfwGetJoystickHats(joysticks[i], &hat_count);
+
+                if (!hat_buttons)
+                    button_count -= hat_count * 4;
+
+                for (j = 0;  j < axis_count;  j++)
+                    nk_slide_float(nk, -1.f, axes[j], 1.f, 0.1f);
+
+                nk_layout_row_dynamic(nk, 30, 12);
+
+                for (j = 0;  j < button_count;  j++)
+                {
+                    char name[16];
+                    snprintf(name, sizeof(name), "%i", j + 1);
+                    nk_select_label(nk, name, NK_TEXT_CENTERED, buttons[j]);
+                }
+
+                nk_layout_row_dynamic(nk, 30, 8);
+
+                for (j = 0;  j < hat_count;  j++)
+                    hat_widget(nk, hats[j]);
+
+                nk_layout_row_dynamic(nk, 30, 1);
+
+                if (glfwGetGamepadState(joysticks[i], &state))
+                {
+                    int hat = 0;
+                    const char* names[GLFW_GAMEPAD_BUTTON_LAST + 1 - 4] =
+                    {
+                        "A", "B", "X", "Y",
+                        "LB", "RB",
+                        "Back", "Start", "Guide",
+                        "LT", "RT",
+                    };
+
+                    nk_labelf(nk, NK_TEXT_LEFT,
+                              "Gamepad state: %s",
+                              glfwGetGamepadName(joysticks[i]));
+
+                    nk_layout_row_dynamic(nk, 30, 2);
+
+                    for (j = 0;  j <= GLFW_GAMEPAD_AXIS_LAST;  j++)
+                        nk_slide_float(nk, -1.f, state.axes[j], 1.f, 0.1f);
+
+                    nk_layout_row_dynamic(nk, 30, GLFW_GAMEPAD_BUTTON_LAST + 1 - 4);
+
+                    for (j = 0;  j <= GLFW_GAMEPAD_BUTTON_LAST - 4;  j++)
+                        nk_select_label(nk, names[j], NK_TEXT_CENTERED, state.buttons[j]);
+
+                    if (state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP])
+                        hat |= GLFW_HAT_UP;
+                    if (state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT])
+                        hat |= GLFW_HAT_RIGHT;
+                    if (state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN])
+                        hat |= GLFW_HAT_DOWN;
+                    if (state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT])
+                        hat |= GLFW_HAT_LEFT;
+
+                    nk_layout_row_dynamic(nk, 30, 8);
+                    hat_widget(nk, hat);
+                }
+                else
+                    nk_label(nk, "Joystick has no gamepad mapping", NK_TEXT_LEFT);
+            }
+
+            nk_end(nk);
+        }
+
+        nk_glfw3_render(NK_ANTI_ALIASING_ON);
+
+        glfwSwapBuffers(window);
+        glfwPollEvents();
     }
 
     glfwTerminate();

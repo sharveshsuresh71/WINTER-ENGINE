@@ -1,56 +1,27 @@
+# Ozz-animation sample: Animation user channels
 
-add_custom_command(
-  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
-          "${CMAKE_CURRENT_LIST_DIR}/README.md"
-          "${ozz_media_directory}/bin/robot_skeleton.ozz"
-          "${ozz_media_directory}/bin/robot_animation.ozz"
-          "${ozz_media_directory}/bin/robot_track_grasp.ozz"
-  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/track.ozz"
-  COMMAND ${CMAKE_COMMAND} -E make_directory media
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/robot_skeleton.ozz" "./media/skeleton.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/robot_animation.ozz" "./media/animation.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/robot_track_grasp.ozz" "./media/track.ozz")
+## Description
 
-add_executable(sample_user_channel
-  sample_user_channel.cc
-  config.json
-  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/track.ozz")
-target_link_libraries(sample_user_channel
-  sample_framework)
-target_copy_shared_libraries(sample_user_channel)
+The samples uses a user channel track to drive attachment state of a box manipulated by a robot's arm. The track was edited in a DCC tool as a custom property, and imported along side the animation using fbx2ozz.
 
-set_target_properties(sample_user_channel
-  PROPERTIES FOLDER "samples")
+## Concept
 
-if(EMSCRIPTEN)
-  # Resource files are embedded to the output file with emscripten
-  set_target_properties(sample_user_channel
-    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
+User-channels are the way to animate data that aren't joint transformations: float, bool... In this sample the user-data is the boolean attachment state of the box with the robot's finger. The sample attaches the box (see attachment sample) to the robot's finger when the boolean becomes true, and detaches it when it's getting false.
+The user-channel track was edited in a DCC tool as a custom property and saved in the fbx file alongside the animation. fbx2ozz is used to extract this track using "animations[].tracks[].properties[]" parameter of fbx2ozz json configuration. See [config.json](config.json).
 
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_user_channel.html
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_user_channel.js
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_user_channel.wasm
-    DESTINATION bin/samples/user_channel)
-else()
-  install(TARGETS sample_user_channel DESTINATION bin/samples/user_channel)
-  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/user_channel)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/user_channel)
-endif(EMSCRIPTEN)
+The sample demonstrates two ways to use the user-channel track, based on ozz API:
+1. Sampling: Using `ozz::animation::TrackSamplingJob`, the samples queries the track value each keyframe. It will get true or false depending on if the box should be attached or detached for current frame time. If the box is detached, its position remains unchanged. If it is attached, the sample computes box position as transformed by the finger joint. The relative transformation of the box to the finger is stored when attachment state switches from off to on. Because the frame time isn't exactly the time when the state has changed, a transformation error is accumulated.
+2. Edge triggering: Using `ozz::animation::TrackTriggeringJob`, the samples iterates all state changes that happened since the last update. This allows to compute the box relative transformation for each state change, at the exact state change time. This prevents accumulating transformation error. It even supports jumping to any point in time, because all state changes (attach / detach) are be processed. 
 
-add_test(NAME sample_user_channel COMMAND sample_user_channel "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_user_channel_path1 COMMAND sample_user_channel "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_user_channel_invalid_skeleton_path COMMAND sample_user_channel "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_user_channel_invalid_skeleton_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_user_channel_invalid_animation_path COMMAND sample_user_channel "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_user_channel_invalid_animation_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_user_channel_invalid_track_path COMMAND sample_user_channel "--track=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_user_channel_invalid_track_path PROPERTIES WILL_FAIL true)
+## Sample usage
 
+The sample exposes usual animation playback settings. It also exposes options to choose to from sampling or edge triggering technique (default option).
+
+## Implementation
+
+1. Loading of data is based on animation playback sample, including the user-channel track.
+2. Box attachment and transformation is based on attachment sample.
+3. When attachment state switches from off to on, the relative transformation of the box to the finger joint is computed (inverse wolrd-space joint matrix * box world-space matrix).
+4. The sample uses 2 techniques to detect attachment state changes:  
+  1. Sampling, based on `ozz::animation::TrackSamplingJob`. User-channel track is sampled at the same time t as the animation, which gives attachment state for the current frame. State changes are thus detected depending on application frame rate.
+  2. Edge triggering, based on `ozz::animation::TrackTriggeringJob`. TrackTriggeringJob computes rising and falling edges for a given period of time. The sample thus queries all edges from the previous frame time to the current one. The exact edge time (aka when the track crosses threshold value) is used to compute finger joint transformation, instead of current frame time (as with sampling case). This make the algorithm frame rate independent.

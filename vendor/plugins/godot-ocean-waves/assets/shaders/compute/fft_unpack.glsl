@@ -1,70 +1,60 @@
 #[compute]
 #version 460
 /** 
- * Unpacks the IFFT outputs from the modulation stage and creates
- * the output displacement and normal maps.
+ * A coalesced decimation-in-time Stockham FFT kernel. 
+ * Source: http://wwwa.pikara.ne.jp/okojisan/otfft-en/stockham3.html
  */
 
-#define TILE_SIZE   (16U)
-#define NUM_SPECTRA (4U)
+#define PI           (3.141592653589793)
+#define MAX_MAP_SIZE (1024U)
+#define NUM_SPECTRA  (4U)
 
-layout(local_size_x = TILE_SIZE, local_size_y = TILE_SIZE, local_size_z = 2) in;
+layout(local_size_x = MAX_MAP_SIZE, local_size_y = 1, local_size_z = 1) in;
 
-layout(rgba16f, set = 0, binding = 0) restrict writeonly uniform image2DArray displacement_map;
-layout(rgba16f, set = 0, binding = 1) restrict uniform image2DArray normal_map;
+layout(std430, set = 0, binding = 0) restrict readonly buffer ButterflyFactorBuffer {
+	vec4 butterfly[]; // log2(map_size) x map_size
+};
 
-layout(std430, set = 1, binding = 0) restrict buffer FFTBuffer {
+layout(std430, set = 0, binding = 1) restrict buffer FFTBuffer {
 	vec2 data[]; // map_size x map_size x num_spectra x 2 * num_cascades
 };
 
 layout(push_constant) restrict readonly uniform PushConstants {
 	uint cascade_index;
-	float whitecap;
-	float foam_grow_rate;
-	float foam_decay_rate;
 };
 
-// Tiling doesn't provide much of a benefit here (but it does a *little*)
-shared vec2 tile[NUM_SPECTRA][TILE_SIZE][TILE_SIZE];
+shared vec2 row_shared[2 * MAX_MAP_SIZE]; // "Ping-pong" shared buffer for a single row
 
-// Note: There is an assumption that the FFT does not transpose a second time. Thus,
-//       we access the FFT buffer at an offset of NUM_LAYERS*map_size*map_size
-#define FFT_DATA(id, layer) (data[(id.z)*map_size*map_size*NUM_SPECTRA*2 + NUM_SPECTRA*map_size*map_size + (layer)*map_size*map_size + (id).y*map_size + (id).x])
+/** Returns (a0 + j*a1)(b0 + j*b1) */
+vec2 mul_complex(in vec2 a, in vec2 b) {
+	return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x);
+}
+
+#define ROW_SHARED(col, pingpong) (row_shared[(pingpong)*MAX_MAP_SIZE + (col)])
+#define BUTTERFLY(col, stage)     (butterfly[(stage)*map_size + (col)])
+#define DATA_IN(id, layer)  (data[(id.z)*map_size*map_size*NUM_SPECTRA*2 +                             0 + (layer)*map_size*map_size + (id.y)*map_size + (id.x)])
+#define DATA_OUT(id, layer) (data[(id.z)*map_size*map_size*NUM_SPECTRA*2 + NUM_SPECTRA*map_size*map_size + (layer)*map_size*map_size + (id.y)*map_size + (id.x)])
 void main() {
-	const uint map_size = gl_NumWorkGroups.x * gl_WorkGroupSize.x;
-	const uvec3 id_local = gl_LocalInvocationID;
-	const ivec3 id = ivec3(gl_GlobalInvocationID.xy, cascade_index);
-	// Multiplying output of inverse FFT by below factor is equivalent to ifftshift()
-	const float sign_shift = -2*((id.x & 1) ^ (id.y & 1)) + 1; // Equivalent: (-1^id.x)(-1^id.y)
+	const uint map_size = gl_NumWorkGroups.y * gl_WorkGroupSize.y;
+	const uint num_stages = findMSB(map_size); // Equivalent: log2(map_size) (assuming map_size is a power of 2)
+	const uvec3 id = uvec3(gl_GlobalInvocationID.xy, cascade_index); // col, row, cascade
+	const uint col = id.x;
+	const uint spectrum = gl_GlobalInvocationID.z; // The spectrum in the buffer to perform FFT on.
+	
+	if (gl_LocalInvocationID.x >= map_size) return;
 
-	tile[id_local.z*2][id_local.y][id_local.x] = FFT_DATA(id, id_local.z*2);
-	tile[id_local.z*2 + 1][id_local.y][id_local.x] = FFT_DATA(id, id_local.z*2 + 1);
-	barrier();
+	ROW_SHARED(col, 0) = DATA_IN(id, spectrum);
+	for (uint stage = 0U; stage < num_stages; ++stage) {
+		barrier();
+		uvec2 buf_idx = uvec2(stage % 2, (stage + 1) % 2); // x=read index, y=write index
+		vec4 butterfly_data = BUTTERFLY(col, stage);
 
-	// Half of all threads writes to displacement map while other half writes to normal map.
-	switch (id_local.z) {
-		case 0:
-			float hx = tile[0][id_local.y][id_local.x].x;
-			float hy = tile[0][id_local.y][id_local.x].y;
-			float hz = tile[1][id_local.y][id_local.x].x;
-			imageStore(displacement_map, id, vec4(hx, hy, hz, 0) * sign_shift);
-			break;
-		case 1:
-			float dhy_dx = tile[1][id_local.y][id_local.x].y * sign_shift;
-			float dhy_dz = tile[2][id_local.y][id_local.x].x * sign_shift;
-			float dhx_dx = tile[2][id_local.y][id_local.x].y * sign_shift;
-			float dhz_dz = tile[3][id_local.y][id_local.x].x * sign_shift;
-			float dhz_dx = tile[3][id_local.y][id_local.x].y * sign_shift;
+		uvec2 read_indices = uvec2(floatBitsToUint(butterfly_data.xy));
+		vec2 twiddle_factor = butterfly_data.zw;
 
-			float jacobian = (1.0 + dhx_dx) * (1.0 + dhz_dz) - dhz_dx*dhz_dx;
-			float foam_factor = -min(0, jacobian - whitecap);
-			float foam = imageLoad(normal_map, id).a;
-			foam *= exp(-foam_decay_rate);
-			foam += foam_factor * foam_grow_rate;
-			foam = clamp(foam, 0.0, 1.0);
-
-			vec2 gradient = vec2(dhy_dx, dhy_dz) / (1.0 + abs(vec2(dhx_dx, dhz_dz)));
-			imageStore(normal_map, id, vec4(gradient, dhx_dx, foam));
-			break;
+		vec2 upper = ROW_SHARED(read_indices[0], buf_idx[0]);
+		vec2 lower = ROW_SHARED(read_indices[1], buf_idx[0]);
+		ROW_SHARED(col, buf_idx[1]) = upper + mul_complex(lower, twiddle_factor);
 	}
+	DATA_OUT(id, spectrum) = ROW_SHARED(col, num_stages % 2);
 }

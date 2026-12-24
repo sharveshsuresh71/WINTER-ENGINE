@@ -25,46 +25,39 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/base/maths/simd_math_archive.h"
-
-#include <cassert>
-
-#include "ozz/base/io/archive.h"
+#include "ozz/base/maths/simd_math.h"
 
 namespace ozz {
-namespace io {
-void Extern<math::SimdFloat4>::Save(OArchive& _archive,
-                                    const math::SimdFloat4* _values,
-                                    size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(_values), 4 * _count);
-}
-void Extern<math::SimdFloat4>::Load(IArchive& _archive,
-                                    math::SimdFloat4* _values, size_t _count,
-                                    uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(_values), 4 * _count);
-}
+namespace math {
 
-void Extern<math::SimdInt4>::Save(OArchive& _archive,
-                                  const math::SimdInt4* _values,
-                                  size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const int*>(_values), 4 * _count);
-}
-void Extern<math::SimdInt4>::Load(IArchive& _archive, math::SimdInt4* _values,
-                                  size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<int*>(_values), 4 * _count);
-}
+// Select compile time name of the simd implementation
+#if defined(OZZ_SIMD_AVX2) && defined(OZZ_SIMD_FMA)
+#define _OZZ_SIMD_IMPLEMENTATION "AVX2-FMA"
+#elif defined(OZZ_SIMD_AVX2)
+#define _OZZ_SIMD_IMPLEMENTATION "AVX2"
+#elif defined(OZZ_SIMD_AVX)
+#define _OZZ_SIMD_IMPLEMENTATION "AVX"
+#elif defined(OZZ_SIMD_SSE4_2)
+#define _OZZ_SIMD_IMPLEMENTATION "SSE4.2"
+#elif defined(OZZ_SIMD_SSE4_1)
+#define _OZZ_SIMD_IMPLEMENTATION "SSE4.1"
+#elif defined(OZZ_SIMD_SSSE3)
+#define _OZZ_SIMD_IMPLEMENTATION "SSSE3"
+#elif defined(OZZ_SIMD_SSE3)
+#define _OZZ_SIMD_IMPLEMENTATION "SSE3"
+#elif defined(OZZ_SIMD_SSEx)
+#define _OZZ_SIMD_IMPLEMENTATION "SSE2"
+#elif defined(OZZ_SIMD_ARM_NEON)
+#define _OZZ_SIMD_IMPLEMENTATION "ARM NEON"
+#elif defined(OZZ_SIMD_REF)
+#define _OZZ_SIMD_IMPLEMENTATION "Reference (scalar)"
+#else
+// Not defined
+#endif
 
-void Extern<math::Float4x4>::Save(OArchive& _archive,
-                                  const math::Float4x4* _values,
-                                  size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(_values), 16 * _count);
-}
-void Extern<math::Float4x4>::Load(IArchive& _archive, math::Float4x4* _values,
-                                  size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(_values), 16 * _count);
-}
-}  // namespace io
+#pragma message("Ozz libraries were built with " _OZZ_SIMD_IMPLEMENTATION \
+                " math implementation")
+
+const char* SimdImplementationName() { return _OZZ_SIMD_IMPLEMENTATION; }
+}  // namespace math
 }  // namespace ozz

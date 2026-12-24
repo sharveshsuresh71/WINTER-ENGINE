@@ -1,89 +1,130 @@
-using System.Linq;
-using Godot;
-using Godot.Collections;
+﻿using Godot;
 
-namespace PhantomCamera.TweenDirector;
+namespace PhantomCamera.Noise;
 
-public enum Type {
-    PhantomCameras  = 0,
-    TweenResources  = 1,
-    Any             = 2,
-}
-
-public class TweenDirectorResource(Resource resource)
+public class PhantomCameraNoise3D(Resource resource)
 {
     public readonly Resource Resource = resource;
 
-    public PhantomCameraTween TweenResource
+    public float Amplitude
     {
-        get => new((Resource)Resource.Call(MethodName.GetTweenResource));
-        set => Resource.Call(MethodName.SetTweenResource, (GodotObject)value.Resource);
+        get => (float)Resource.Call(MethodName.GetAmplitude);
+        set => Resource.Call(MethodName.SetAmplitude, value);
     }
 
-    public Type FromType
+    public float Frequency
     {
-        get => (Type)(int)Resource.Call(MethodName.GetFromType);
-        set => Resource.Call(MethodName.SetFromType, (int)value);
+        get => (float)Resource.Call(MethodName.GetFrequency);
+        set => Resource.Call(MethodName.SetFrequency, value);
     }
 
-    public NodePath[] FromPhantomCameras
+    public bool RandomizeNoiseSeed
     {
-        get => Resource.Call(MethodName.GetFromPhantomCameras).AsGodotArray<NodePath>().ToArray();
-        set => Resource.Call(MethodName.SetFromPhantomCameras, new Array<NodePath>(value));
+        get => (bool)Resource.Call(MethodName.GetRandomizeNoiseSeed);
+        set => Resource.Call(MethodName.SetRandomizeNoiseSeed, value);
     }
 
-    public Resource[] FromTweenResources
+    public int NoiseSeed
     {
-        get => Resource.Call(MethodName.GetFromTweenResources).AsGodotArray<Resource>().ToArray();
-        set => Resource.Call(MethodName.SetFromTweenResources, new Array<Resource>(value));
+        get => (int)Resource.Call(MethodName.GetNoiseSeed);
+        set => Resource.Call(MethodName.SetNoiseSeed, value);
     }
 
-    public Type ToType
+    public bool RotationalNoise
     {
-        get => (Type)(int)Resource.Call(MethodName.GetToType);
-        set => Resource.Call(MethodName.SetToType, (int)value);
+        get => (bool)Resource.Call(MethodName.GetRotationalNoise);
+        set => Resource.Call(MethodName.SetRotationalNoise, value);
     }
 
-    public NodePath[] ToPhantomCameras
+    public bool PositionalNoise
     {
-        get => (NodePath[])Resource.Call(MethodName.GetToPhantomCameras);
-        set => Resource.Call(MethodName.SetToPhantomCameras, value);
+        get => (bool)Resource.Call(MethodName.GetPositionalNoise);
+        set => Resource.Call(MethodName.SetPositionalNoise, value);
     }
 
-    public Resource[] ToTweenResources
+    public float RotationalMultiplierX
     {
-        get => Resource.Call(MethodName.GetToTweenResources).AsGodotArray<Resource>().ToArray();
-        set => Resource.Call(MethodName.SetToTweenResources, new Array<Resource>(value));
+        get => (float)Resource.Call(MethodName.GetRotationalMultiplierX);
+        set => Resource.Call(MethodName.SetRotationalMultiplierX, value);
     }
 
-    public static TweenDirectorResource New()
+    public float RotationalMultiplierY
+    {
+        get => (float)Resource.Call(MethodName.GetRotationalMultiplierY);
+        set => Resource.Call(MethodName.SetRotationalMultiplierY, value);
+    }
+
+    public float RotationalMultiplierZ
+    {
+        get => (float)Resource.Call(MethodName.GetRotationalMultiplierZ);
+        set => Resource.Call(MethodName.SetRotationalMultiplierZ, value);
+    }
+
+    public float PositionalMultiplierX
+    {
+        get => (float)Resource.Call(MethodName.GetPositionalMultiplierX);
+        set => Resource.Call(MethodName.SetPositionalMultiplierX, value);
+    }
+
+    public float PositionalMultiplierY
+    {
+        get => (float)Resource.Call(MethodName.GetPositionalMultiplierY);
+        set => Resource.Call(MethodName.SetPositionalMultiplierY, value);
+    }
+
+    public float PositionalMultiplierZ
+    {
+        get => (float)Resource.Call(MethodName.GetPositionalMultiplierZ);
+        set => Resource.Call(MethodName.SetPositionalMultiplierZ, value);
+    }
+    
+    public static PhantomCameraNoise3D New()
     {
         Resource resource = new();
-        resource.SetScript(GD.Load<GDScript>("uid://2au3qse3jc5t"));
-        return new TweenDirectorResource(resource);
+#if GODOT4_4_OR_GREATER
+        resource.SetScript(GD.Load<GDScript>("uid://cuffvge5ad4aa"));
+#else
+        resource.SetScript(GD.Load<GDScript>("res://addons/phantom_camera/scripts/resources/phantom_camera_noise_3d.gd"));
+#endif
+        return new PhantomCameraNoise3D(resource);
     }
 
     public static class MethodName
     {
-        public static readonly StringName GetTweenResource = new("get_tween_resource");
-        public static readonly StringName SetTweenResource = new("set_tween_resource");
+        public static readonly StringName GetAmplitude = new("get_amplitude");
+        public static readonly StringName SetAmplitude = new("set_amplitude");
 
-        public static readonly StringName GetFromType = new("get_from_type");
-        public static readonly StringName SetFromType = new("set_from_type");
+        public static readonly StringName GetFrequency = new("get_frequency");
+        public static readonly StringName SetFrequency = new("set_frequency");
 
-        public static readonly StringName GetFromPhantomCameras = new("get_from_phantom_cameras");
-        public static readonly StringName SetFromPhantomCameras = new("set_from_phantom_cameras");
+        public static readonly StringName GetRandomizeNoiseSeed = new("get_randomize_noise_seed");
+        public static readonly StringName SetRandomizeNoiseSeed = new("set_randomize_noise_seed");
 
-        public static readonly StringName GetFromTweenResources = new("get_from_tween_resources");
-        public static readonly StringName SetFromTweenResources = new("set_from_tween_resources");
+        public static readonly StringName GetNoiseSeed = new("get_noise_seed");
+        public static readonly StringName SetNoiseSeed = new("set_noise_seed");
 
-        public static readonly StringName GetToType = new("get_to_type");
-        public static readonly StringName SetToType = new("set_to_type");
+        public static readonly StringName GetRotationalNoise = new("get_rotational_noise");
+        public static readonly StringName SetRotationalNoise = new("set_rotational_noise");
 
-        public static readonly StringName GetToPhantomCameras = new("get_to_phantom_cameras");
-        public static readonly StringName SetToPhantomCameras = new("set_to_phantom_cameras");
+        public static readonly StringName GetPositionalNoise = new("get_positional_noise");
+        public static readonly StringName SetPositionalNoise = new("set_positional_noise");
 
-        public static readonly StringName GetToTweenResources = new("get_to_tween_resources");
-        public static readonly StringName SetToTweenResources = new("set_to_tween_resources");
+        public static readonly StringName GetRotationalMultiplierX = new("get_rotational_multiplier_x");
+        public static readonly StringName SetRotationalMultiplierX = new("set_rotational_multiplier_x");
+
+        public static readonly StringName GetRotationalMultiplierY = new("get_rotational_multiplier_y");
+        public static readonly StringName SetRotationalMultiplierY = new("set_rotational_multiplier_y");
+
+        public static readonly StringName GetRotationalMultiplierZ = new("get_rotational_multiplier_z");
+        public static readonly StringName SetRotationalMultiplierZ = new("set_rotational_multiplier_z");
+
+        public static readonly StringName GetPositionalMultiplierX = new("get_positional_multiplier_x");
+        public static readonly StringName SetPositionalMultiplierX = new("set_positional_multiplier_x");
+
+        public static readonly StringName GetPositionalMultiplierY = new("get_positional_multiplier_y");
+        public static readonly StringName SetPositionalMultiplierY = new("set_positional_multiplier_y");
+
+        public static readonly StringName GetPositionalMultiplierZ = new("get_positional_multiplier_z");
+        public static readonly StringName SetPositionalMultiplierZ = new("set_positional_multiplier_z");
     }
 }

@@ -25,61 +25,93 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_RUNTIME_TRACK_H_
-#define OZZ_OZZ_ANIMATION_RUNTIME_TRACK_H_
+#ifndef OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_
+#define OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_
 
 #include "ozz/animation/runtime/export.h"
 #include "ozz/base/io/archive_traits.h"
-#include "ozz/base/maths/quaternion.h"
-#include "ozz/base/maths/vec_float.h"
 #include "ozz/base/platform.h"
 #include "ozz/base/span.h"
 
 namespace ozz {
+namespace io {
+class IArchive;
+class OArchive;
+}  // namespace io
+namespace math {
+struct SoaTransform;
+}
 namespace animation {
 
-// Forward declares the TrackBuilder, used to instantiate a Track.
+// Forward declaration of SkeletonBuilder, used to instantiate a skeleton.
 namespace offline {
-class TrackBuilder;
+class SkeletonBuilder;
 }
 
-namespace internal {
-// Runtime user-channel track internal implementation.
-// The runtime track data structure exists for 1 to 4 float types (FloatTrack,
-// ..., Float4Track) and quaternions (QuaternionTrack). See RawTrack for more
-// details on track content. The runtime track data structure is optimized for
-// the processing of ozz::animation::TrackSamplingJob and
-// ozz::animation::TrackTriggeringJob. Keyframe ratios, values and interpolation
-// mode are all store as separate buffers in order to access the cache
-// coherently. Ratios are usually accessed/read alone from the jobs that all
-// start by looking up the keyframes to interpolate indeed.
-template <typename _ValueType>
-class OZZ_ANIMATION_DLL Track {
+// This runtime skeleton data structure provides a const-only access to joint
+// hierarchy, joint names and rest-pose. This structure is filled by the
+// SkeletonBuilder and can be serialize/deserialized.
+// Joint names, rest-poses and hierarchy information are all stored in separate
+// arrays of data (as opposed to joint structures for the RawSkeleton), in order
+// to closely match with the way runtime algorithms use them. Joint hierarchy is
+// packed as an array of parent jont indices (16 bits), stored in depth-first
+// order. This is enough to traverse the whole joint hierarchy. See
+// IterateJointsDF() from skeleton_utils.h that implements a depth-first
+// traversal utility.
+class OZZ_ANIMATION_DLL Skeleton {
  public:
-  typedef _ValueType ValueType;
+  // Defines Skeleton constant values.
+  enum Constants {
 
-  Track();
+    // Defines the maximum number of joints.
+    // This is limited in order to control the number of bits required to store
+    // a joint index. Limiting the number of joints also helps handling worst
+    // size cases, like when it is required to allocate an array of joints on
+    // the stack.
+    kMaxJoints = 1024,
+
+    // Defines the maximum number of SoA elements required to store the maximum
+    // number of joints.
+    kMaxSoAJoints = (kMaxJoints + 3) / 4,
+
+    // Defines the index of the parent of the root joint (which has no parent in
+    // fact).
+    kNoParent = -1,
+  };
+
+  // Builds a default skeleton.
+  Skeleton() = default;
 
   // Allow move.
-  Track(Track&& _other);
-  Track& operator=(Track&& _other);
+  Skeleton(Skeleton&&);
+  Skeleton& operator=(Skeleton&&);
 
   // Disables copy and assignation.
-  Track(Track const&) = delete;
-  void operator=(Track const&) = delete;
+  Skeleton(Skeleton const&) = delete;
+  Skeleton& operator=(Skeleton const&) = delete;
 
-  ~Track();
+  // Declares the public non-virtual destructor.
+  ~Skeleton();
 
-  // Keyframe accessors.
-  span<const float> ratios() const { return ratios_; }
-  span<const _ValueType> values() const { return values_; }
-  span<const uint8_t> steps() const { return steps_; }
+  // Returns the number of joints of *this skeleton.
+  int num_joints() const { return static_cast<int>(joint_parents_.size()); }
 
-  // Get the estimated track's size in bytes.
-  size_t size() const;
+  // Returns the number of soa elements matching the number of joints of *this
+  // skeleton. This value is useful to allocate SoA runtime data structures.
+  int num_soa_joints() const { return (num_joints() + 3) / 4; }
 
-  // Get track name.
-  const char* name() const { return name_ ? name_ : ""; }
+  // Returns joint's rest poses. Rest poses are stored in soa format.
+  span<const math::SoaTransform> joint_rest_poses() const {
+    return joint_rest_poses_;
+  }
+
+  // Returns joint's parent indices range.
+  span<const int16_t> joint_parents() const { return joint_parents_; }
+
+  // Returns joint's name collection.
+  span<const char* const> joint_names() const {
+    return span<const char* const>(joint_names_.begin(), joint_names_.end());
+  }
 
   // Serialization functions.
   // Should not be called directly but through io::Archive << and >> operators.
@@ -87,92 +119,34 @@ class OZZ_ANIMATION_DLL Track {
   void Load(ozz::io::IArchive& _archive, uint32_t _version);
 
  private:
-  // TrackBuilder class is allowed to allocate a Track.
-  friend class offline::TrackBuilder;
-
-  // Internal destruction function.
-  void Allocate(size_t _keys_count, size_t _name_len);
+  // Internal allocation/deallocation function.
+  // Allocate returns the beginning of the contiguous buffer of names.
+  char* Allocate(size_t _char_count, size_t _num_joints);
   void Deallocate();
 
-  // Allocation for the whole track.
+  // SkeletonBuilder class is allowed to instantiate an Skeleton.
+  friend class offline::SkeletonBuilder;
+
+  // Allocation for the whole skeleton.
   void* allocation_ = nullptr;
 
-  // Keyframe ratios (0 is the beginning of the track, 1 is the end).
-  span<float> ratios_;
+  // Buffers below store joint informations in joing depth first order. Their
+  // size is equal to the number of joints of the skeleton.
 
-  // Keyframe values.
-  span<_ValueType> values_;
+  // Rest pose of every joint in local space.
+  span<math::SoaTransform> joint_rest_poses_;
 
-  // Keyframe modes (1 bit per key): 1 for step, 0 for linear.
-  span<uint8_t> steps_;
+  // Array of joint parent indexes.
+  span<int16_t> joint_parents_;
 
-  // Track name.
-  char* name_ = nullptr;
+  // Stores the name of every joint in an array of c-strings.
+  span<char*> joint_names_;
 };
-
-// Definition of operations policies per track value type.
-template <typename _ValueType>
-struct TrackPolicy {
-  inline static _ValueType Lerp(const _ValueType& _a, const _ValueType& _b,
-                                float _alpha) {
-    return math::Lerp(_a, _b, _alpha);
-  }
-  inline static float Distance(const _ValueType& _a, const _ValueType& _b) {
-    return math::Length(_a - _b);
-  }
-  inline static _ValueType identity() { return _ValueType(0.f); }
-};
-
-// Specialization for float policy.
-template <>
-inline float TrackPolicy<float>::Distance(const float& _a, const float& _b) {
-  return std::abs(_a - _b);
-}
-
-// Specialization for quaternions policy.
-template <>
-inline math::Quaternion TrackPolicy<math::Quaternion>::Lerp(
-    const math::Quaternion& _a, const math::Quaternion& _b, float _alpha) {
-  // Uses NLerp to favor speed. This same function is used when optimizing the
-  // curve (key frame reduction), so "constant speed" interpolation can still be
-  // approximated with a lower tolerance value if it matters.
-  return math::NLerp(_a, _b, _alpha);
-}
-template <>
-inline float TrackPolicy<math::Quaternion>::Distance(
-    const math::Quaternion& _a, const math::Quaternion& _b) {
-  const float cos_half_angle =
-      _a.x * _b.x + _a.y * _b.y + _a.z * _b.z + _a.w * _b.w;
-  // Return value is 1 - half cosine, so the closer the quaternions, the closer
-  // to 0.
-  return 1.f - math::Min(1.f, std::abs(cos_half_angle));
-}
-template <>
-inline math::Quaternion TrackPolicy<math::Quaternion>::identity() {
-  return math::Quaternion::identity();
-}
-}  // namespace internal
-
-// Runtime track data structure instantiation.
-class OZZ_ANIMATION_DLL FloatTrack : public internal::Track<float> {};
-class OZZ_ANIMATION_DLL Float2Track : public internal::Track<math::Float2> {};
-class OZZ_ANIMATION_DLL Float3Track : public internal::Track<math::Float3> {};
-class OZZ_ANIMATION_DLL Float4Track : public internal::Track<math::Float4> {};
-class OZZ_ANIMATION_DLL QuaternionTrack
-    : public internal::Track<math::Quaternion> {};
-
 }  // namespace animation
+
 namespace io {
-OZZ_IO_TYPE_VERSION(1, animation::FloatTrack)
-OZZ_IO_TYPE_TAG("ozz-float_track", animation::FloatTrack)
-OZZ_IO_TYPE_VERSION(1, animation::Float2Track)
-OZZ_IO_TYPE_TAG("ozz-float2_track", animation::Float2Track)
-OZZ_IO_TYPE_VERSION(1, animation::Float3Track)
-OZZ_IO_TYPE_TAG("ozz-float3_track", animation::Float3Track)
-OZZ_IO_TYPE_VERSION(1, animation::Float4Track)
-OZZ_IO_TYPE_TAG("ozz-float4_track", animation::Float4Track)
-OZZ_IO_TYPE_VERSION(1, animation::QuaternionTrack)
-OZZ_IO_TYPE_TAG("ozz-quat_track", animation::QuaternionTrack)
+OZZ_IO_TYPE_VERSION(2, animation::Skeleton)
+OZZ_IO_TYPE_TAG("ozz-skeleton", animation::Skeleton)
 }  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_RUNTIME_TRACK_H_
+#endif  // OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_

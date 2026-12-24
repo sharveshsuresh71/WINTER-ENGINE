@@ -1,49 +1,22 @@
+# Ozz-animation sample: Attachment to animated skeleton joints
 
-add_custom_command(
-  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
-          "${CMAKE_CURRENT_LIST_DIR}/README.md"
-          "${ozz_media_directory}/bin/quaternius/skeleton.ozz"
-          "${ozz_media_directory}/bin/quaternius/Rig_Sword_Attack_RM.ozz"
-  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
-  COMMAND ${CMAKE_COMMAND} -E make_directory media
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/skeleton.ozz" "./media/skeleton.ozz"
-  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/Rig_Sword_Attack_RM.ozz" "./media/animation.ozz"
-  VERBATIM)
+## Description
 
-add_executable(sample_attach
-  sample_attach.cc
-  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
-  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz")
+Demonstrates how to attach an object to an animated skeleton's joint. This feature allows for example to render a sword in the hand of a character. This could also be used to attach an animated skeleton to a joint of an other animated object.
 
-target_link_libraries(sample_attach
-  sample_framework)
-target_copy_shared_libraries(sample_attach)
-set_target_properties(sample_attach
-  PROPERTIES FOLDER "samples")
+## Concept
 
-if(EMSCRIPTEN)
-  # Resource files are embedded to the output file with emscripten
-  set_target_properties(sample_attach
-    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
+The idea is to get the joint matrix from the model-space matrices array (for the selected "hand" joint), and use this matrix to build transformation matrix of the attached object (the "sword").
+Model-space matrices are outputted by LocalToModelJob. An offset (from the joint) can be applied to the joint transformation by concatenating an offset matrix to joint matrix.
 
-  install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_attach.html
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_attach.js
-    ${CMAKE_CURRENT_BINARY_DIR}/sample_attach.wasm
-    DESTINATION bin/samples/attach)
-else()
-  install(TARGETS sample_attach DESTINATION bin/samples/attach)
-  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/attach)
-  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/attach)
-endif(EMSCRIPTEN)
+## Sample usage
 
-add_test(NAME sample_attach COMMAND sample_attach "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_attach_load_path COMMAND sample_attach "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-add_test(NAME sample_attach_load_invalid_skeleton_path COMMAND sample_attach "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_attach_load_invalid_skeleton_path PROPERTIES WILL_FAIL true)
-add_test(NAME sample_attach_load_invalid_animation_path COMMAND sample_attach "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
-set_tests_properties(sample_attach_load_invalid_animation_path PROPERTIES WILL_FAIL true)
+Some parameters can be tuned from sample UI to move the attached object from a join to an other, or change the offset from that joint:
+- Select the joint where the object must be attached: "Select joint" slider.
+- Offset of the attached object from the joint: "Attachment offset" x/y/z sliders.
+
+## Implementation
+
+1. Load animation and skeleton, sample animation to get local-space transformations, optionally blend with other animations, and finally convert local-space transformations to model-space matrices. See Playback sample for more details about these steps.
+2. Concatenate object offset transformation (offset relative to the joint) with joint model-space matrix to compute final model-space transformation of the "attached object".  
+3. Use resulting transformation matrix to render "attached object" or update the scene graph.

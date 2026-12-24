@@ -1,158 +1,75 @@
-add_executable(test_animation_builder
-  animation_builder_tests.cc)
-target_link_libraries(test_animation_builder
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_animation_builder)
-set_target_properties(test_animation_builder PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_animation_builder COMMAND test_animation_builder)
+//----------------------------------------------------------------------------//
+//                                                                            //
+// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
+// and distributed under the MIT License (MIT).                               //
+//                                                                            //
+// Copyright (c) Guillaume Blanc                                              //
+//                                                                            //
+// Permission is hereby granted, free of charge, to any person obtaining a    //
+// copy of this software and associated documentation files (the "Software"), //
+// to deal in the Software without restriction, including without limitation  //
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
+// and/or sell copies of the Software, and to permit persons to whom the      //
+// Software is furnished to do so, subject to the following conditions:       //
+//                                                                            //
+// The above copyright notice and this permission notice shall be included in //
+// all copies or substantial portions of the Software.                        //
+//                                                                            //
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
+// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
+// DEALINGS IN THE SOFTWARE.                                                  //
+//                                                                            //
+//----------------------------------------------------------------------------//
 
-add_executable(test_animation_optimizer
-  animation_optimizer_tests.cc)
-target_link_libraries(test_animation_optimizer
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_animation_optimizer)
-set_target_properties(test_animation_optimizer PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_animation_optimizer COMMAND test_animation_optimizer)
+#include "ozz/animation/offline/raw_skeleton.h"
 
-add_executable(test_motion_extractor
-  motion_extractor_tests.cc)
-target_link_libraries(test_motion_extractor
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_motion_extractor)
-set_target_properties(test_motion_extractor PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_motion_extractor COMMAND test_motion_extractor)
+#include "gtest/gtest.h"
 
-add_executable(test_raw_animation_utils
-  raw_animation_utils_tests.cc)
-target_link_libraries(test_raw_animation_utils
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_raw_animation_utils)
-set_target_properties(test_raw_animation_utils PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_raw_animation_utils COMMAND test_raw_animation_utils)
+#include "ozz/base/io/archive.h"
+#include "ozz/base/io/stream.h"
 
-add_executable(test_additive_animation_builder
-  additive_animation_builder_tests.cc)
-target_link_libraries(test_additive_animation_builder
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_additive_animation_builder)
-set_target_properties(test_additive_animation_builder PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_additive_animation_builder COMMAND test_additive_animation_builder)
+#include "ozz/base/log.h"
+#include "ozz/options/options.h"
 
-add_executable(test_skeleton_builder
-  skeleton_builder_tests.cc)
-target_link_libraries(test_skeleton_builder
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_skeleton_builder)
-set_target_properties(test_skeleton_builder PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_skeleton_builder COMMAND test_skeleton_builder)
+OZZ_OPTIONS_DECLARE_STRING(file, "Specifies input file", "", true)
+OZZ_OPTIONS_DECLARE_INT(joints, "Number of joints", 0, true)
+OZZ_OPTIONS_DECLARE_STRING(root_name, "Name of the root joint", "", true)
 
-add_executable(test_raw_skeleton_archive
-  raw_skeleton_archive_tests.cc)
-target_link_libraries(test_raw_skeleton_archive
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_raw_skeleton_archive)
-set_target_properties(test_raw_skeleton_archive PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_raw_skeleton_archive COMMAND test_raw_skeleton_archive)
+int main(int _argc, char** _argv) {
+  // Parses arguments.
+  testing::InitGoogleTest(&_argc, _argv);
+  ozz::options::ParseResult parse_result = ozz::options::ParseCommandLine(
+      _argc, _argv, "1.0",
+      "Test RawSkeleton archive versioning retrocompatibility");
+  if (parse_result != ozz::options::kSuccess) {
+    return parse_result == ozz::options::kExitSuccess ? EXIT_SUCCESS
+                                                      : EXIT_FAILURE;
+  }
 
-add_executable(test_track_builder
-  track_builder_tests.cc)
-target_link_libraries(test_track_builder
-  ozz_animation_offline
-  ozz_animation
-  ozz_base
-  gtest)
-target_copy_shared_libraries(test_track_builder)
-set_target_properties(test_track_builder PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_track_builder COMMAND test_track_builder)
+  return RUN_ALL_TESTS();
+}
 
-add_executable(test_track_optimizer
-  track_optimizer_tests.cc)
-target_link_libraries(test_track_optimizer
-  ozz_animation_offline
-  ozz_animation
-  ozz_base
-  gtest)
-target_copy_shared_libraries(test_track_optimizer)
-set_target_properties(test_track_optimizer PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_track_optimizer COMMAND test_track_optimizer)
+TEST(Versioning, RawSkeletonSerialize) {
+  // Open the file.
+  const char* filename = OPTIONS_file;
+  ozz::io::File file(filename, "rb");
+  ASSERT_TRUE(file.opened());
 
-add_executable(test_raw_skeleton_archive_versioning
-  raw_skeleton_archive_versioning_tests.cc)
-target_link_libraries(test_raw_skeleton_archive_versioning
-  ozz_animation_offline
-  ozz_options
-  gtest)
-target_copy_shared_libraries(test_raw_skeleton_archive_versioning)
-set_target_properties(test_raw_skeleton_archive_versioning PROPERTIES FOLDER "ozz/tests/animation_offline")
+  // Open archive and test object tag.
+  ozz::io::IArchive archive(&file);
+  ASSERT_TRUE(archive.TestTag<ozz::animation::offline::RawSkeleton>());
 
-add_test(NAME test_raw_skeleton_archive_versioning_le COMMAND test_raw_skeleton_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_skeleton_v1_le.ozz" "--joints=67" "--root_name=Hips")
-add_test(NAME test_raw_skeleton_archive_versioning_be COMMAND test_raw_skeleton_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_skeleton_v1_be.ozz" "--joints=67" "--root_name=Hips")
+  // Read the object.
+  ozz::animation::offline::RawSkeleton skeleton;
+  archive >> skeleton;
 
-add_executable(test_raw_animation_archive
-  raw_animation_archive_tests.cc)
-target_link_libraries(test_raw_animation_archive
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_raw_animation_archive)
-set_target_properties(test_raw_animation_archive PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_raw_animation_archive COMMAND test_raw_animation_archive)
-
-add_executable(test_raw_animation_archive_versioning
-  raw_animation_archive_versioning_tests.cc)
-target_link_libraries(test_raw_animation_archive_versioning
-  ozz_animation_offline
-  ozz_options
-  gtest)
-target_copy_shared_libraries(test_raw_animation_archive_versioning)
-set_target_properties(test_raw_animation_archive_versioning PROPERTIES FOLDER "ozz/tests/animation_offline")
-
-add_test(NAME test_raw_animation_archive_versioning_le COMMAND test_raw_animation_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_animation_v3_le.ozz" "--tracks=67" "--duration=.66666667" "--name=run")
-add_test(NAME test_raw_animation_archive_versioning_be COMMAND test_raw_animation_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_animation_v3_be.ozz" "--tracks=67" "--duration=.66666667" "--name=run")
-
-# Previous incompatbile versions.
-add_test(NAME test_raw_animation_archive_versioning_le_older2 COMMAND test_raw_animation_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_animation_v2_le.ozz" "--tracks=0" "--duration=1" "--name=")
-add_test(NAME test_raw_animation_archive_versioning_le_older1 COMMAND test_raw_animation_archive_versioning "--file=${ozz_media_directory}/bin/versioning/raw_animation_v1_le.ozz" "--tracks=0" "--duration=1" "--name=")
-
-# RawTrack
-add_executable(test_raw_track_archive
-  raw_track_archive_tests.cc)
-target_link_libraries(test_raw_track_archive
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_raw_track_archive)
-set_target_properties(test_raw_track_archive PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_raw_track_archive COMMAND test_raw_track_archive)
-
-add_executable(test_raw_track_utils
-  raw_track_utils_tests.cc)
-target_link_libraries(test_raw_track_utils
-  ozz_animation_offline
-  gtest)
-target_copy_shared_libraries(test_raw_track_utils)
-set_target_properties(test_raw_track_utils PROPERTIES FOLDER "ozz/tests/animation_offline")
-add_test(NAME test_raw_track_utils COMMAND test_raw_track_utils)
-
-# ozz_animation_offline fuse tests
-set_source_files_properties(${PROJECT_BINARY_DIR}/src_fused/ozz_animation_offline.cc PROPERTIES GENERATED 1)
-add_executable(test_fuse_animation_offline
-  animation_optimizer_tests.cc
-  ${PROJECT_BINARY_DIR}/src_fused/ozz_animation_offline.cc)
-add_dependencies(test_fuse_animation_offline BUILD_FUSE_ozz_animation_offline)
-target_link_libraries(test_fuse_animation_offline
-  ozz_animation
-  gtest)
-#target_copy_shared_libraries(test_fuse_animation_offline)
-add_test(NAME test_fuse_animation_offline COMMAND test_fuse_animation_offline)
-set_target_properties(test_fuse_animation_offline PROPERTIES FOLDER "ozz/tests/animation_offline")
-target_compile_definitions(test_fuse_animation_offline PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_ANIMOFFLINE_LIB>)
-
-add_subdirectory(fbx)
-add_subdirectory(gltf)
-add_subdirectory(tools)
+  // More testing
+  EXPECT_EQ(skeleton.num_joints(), OPTIONS_joints);
+  if (skeleton.num_joints()) {
+    EXPECT_STREQ(skeleton.roots[0].name.c_str(), OPTIONS_root_name);
+  }
+}

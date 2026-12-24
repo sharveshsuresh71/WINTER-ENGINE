@@ -26,580 +26,1002 @@
 //----------------------------------------------------------------------------//
 
 #include "gtest/gtest.h"
-#include "ozz/animation/runtime/ik_aim_job.h"
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/offline/skeleton_builder.h"
+#include "ozz/animation/runtime/local_to_model_job.h"
+#include "ozz/animation/runtime/skeleton.h"
 #include "ozz/base/maths/gtest_math_helper.h"
-#include "ozz/base/maths/quaternion.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/simd_quaternion.h"
+#include "ozz/base/maths/soa_transform.h"
+#include "ozz/base/memory/unique_ptr.h"
 
-TEST(JobValidity, IKAimJob) {
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  ozz::math::SimdQuaternion quat;
+using ozz::animation::LocalToModelJob;
+using ozz::animation::Skeleton;
+using ozz::animation::offline::RawSkeleton;
+using ozz::animation::offline::SkeletonBuilder;
 
-  {  // Default is invalid
-    ozz::animation::IKAimJob job;
+TEST(JobValidity, LocalToModel) {
+  RawSkeleton raw_skeleton;
+  SkeletonBuilder builder;
+
+  // Empty skeleton.
+  ozz::unique_ptr<Skeleton> empty_skeleton(builder(raw_skeleton));
+  ASSERT_TRUE(empty_skeleton);
+
+  // Adds 2 joints.
+  raw_skeleton.roots.resize(1);
+  RawSkeleton::Joint& root = raw_skeleton.roots[0];
+  root.name = "root";
+  root.children.resize(1);
+
+  ozz::unique_ptr<Skeleton> skeleton(builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
+
+  ozz::math::SoaTransform input[2];
+  ozz::math::Float4x4 output[5];
+
+  // Default job
+  {
+    LocalToModelJob job;
     EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
   }
 
-  {  // Invalid joint matrix
-    ozz::animation::IKAimJob job;
-    job.joint = &joint;
+  // nullptr output
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = {input, input + 1};
     EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
   }
-
-  {  // Invalid output
-    ozz::animation::IKAimJob job;
-    job.joint_correction = &quat;
+  // nullptr input
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.output = {output, output + 2};
     EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
   }
-
-  {  // Invalid non normalized forward vector.
-    ozz::animation::IKAimJob job;
-    job.forward = ozz::math::simd_float4::Load(.5f, 0.f, 0.f, 0.f);
+  // Null skeleton.
+  {
+    LocalToModelJob job;
+    job.input = {input, input + 1};
+    job.output = {output, output + 4};
     EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
   }
-
-  {  // Valid
-    ozz::animation::IKAimJob job;
-    job.joint = &joint;
-    job.joint_correction = &quat;
+  // Invalid output range: end < begin.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = {input, input + 1};
+    job.output = {output, output + 1};
+    EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
+  }
+  // Invalid output range: too small.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = {input, input + 1};
+    job.output = {output, output + 1};
+    EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
+  }
+  // Invalid input range: too small.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = {input, input + 0};
+    job.output = output;
+    EXPECT_FALSE(job.Validate());
+    EXPECT_FALSE(job.Run());
+  }
+  // Valid job.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid job with root matrix.
+  {
+    LocalToModelJob job;
+    const ozz::math::SimdFloat4 v =
+        ozz::math::simd_float4::Load(4.f, 3.f, 2.f, 1.f);
+    ozz::math::Float4x4 world = ozz::math::Float4x4::Translation(v);
+    job.skeleton = skeleton.get();
+    job.root = &world;
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid out-of-bound from.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 93;
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid out-of-bound from.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = -93;
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid out-of-bound to.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 93;
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid out-of-bound to.
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = -93;
+    job.input = input;
+    job.output = {output, output + 2};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid job with empty skeleton.
+  {
+    LocalToModelJob job;
+    job.skeleton = empty_skeleton.get();
+    job.input = {input, input + 0};
+    job.output = {output, output + 0};
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+  // Valid job. Bigger input & output
+  {
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = input;
+    job.output = output;
     EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
   }
 }
 
-TEST(Correction, IKAimJob) {
-  ozz::math::SimdQuaternion quat;
+TEST(Transformation, LocalToModel) {
+  // Builds the skeleton
+  /*
+   6 joints
+     j0
+    /  \
+   j1  j3
+    |  / \
+   j2 j4 j5
+  */
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(1);
+  RawSkeleton::Joint& root = raw_skeleton.roots[0];
+  root.name = "j0";
 
-  ozz::animation::IKAimJob job;
-  job.joint_correction = &quat;
+  root.children.resize(2);
+  root.children[0].name = "j1";
+  root.children[1].name = "j3";
 
-  // Test will be executed with different root transformations
-  const ozz::math::Float4x4 parents[] = {
-      ozz::math::Float4x4::identity(),  // No root transformation
-      ozz::math::Float4x4::Translation(ozz::math::simd_float4::y_axis()),  // Up
-      ozz::math::Float4x4::FromEuler(ozz::math::simd_float4::Load(
-          ozz::math::kPi / 3.f, 0.f, 0.f, 0.f)),  // Rotated
-      ozz::math::Float4x4::Scaling(ozz::math::simd_float4::Load(
-          2.f, 2.f, 2.f, 0.f)),  // Uniformly scaled
-      ozz::math::Float4x4::Scaling(ozz::math::simd_float4::Load(
-          1.f, 2.f, 1.f, 0.f)),  // Non-uniformly scaled
-      ozz::math::Float4x4::Scaling(
-          ozz::math::simd_float4::Load(-3.f, -3.f, -3.f, 0.f))  // Mirrored
-  };
+  root.children[0].children.resize(1);
+  root.children[0].children[0].name = "j2";
 
-  for (size_t i = 0; i < OZZ_ARRAY_SIZE(parents); ++i) {
-    const ozz::math::Float4x4& parent = parents[i];
-    job.joint = &parent;
+  root.children[1].children.resize(2);
+  root.children[1].children[0].name = "j4";
+  root.children[1].children[1].name = "j5";
 
-    // These are in joint local-space
-    job.forward = ozz::math::simd_float4::x_axis();
-    job.up = ozz::math::simd_float4::y_axis();
+  EXPECT_TRUE(raw_skeleton.Validate());
+  EXPECT_EQ(raw_skeleton.num_joints(), 6);
 
-    // Pole vector is in model space
-    job.pole_vector = TransformVector(parent, ozz::math::simd_float4::y_axis());
+  SkeletonBuilder builder;
+  ozz::unique_ptr<Skeleton> skeleton(builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
 
-    {  // x
-      job.target = TransformPoint(parent, ozz::math::simd_float4::x_axis());
-      EXPECT_TRUE(job.Run());
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-    }
+  // Initializes an input transformation.
+  ozz::math::SoaTransform input[2] = {
+      // Stores up to 8 inputs, needs 6.
+      {{ozz::math::simd_float4::Load(2.f, 0.f, 1.f, -2.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, 2.f, -2.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, 4.f, -2.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, .70710677f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, .70710677f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 10.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 10.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 10.f)}},
+      {{ozz::math::simd_float4::Load(12.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(46.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(-12.f, 0.f, 0.f, 0.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f)}}};
 
-    {  // -x
-      job.target = TransformPoint(parent, -ozz::math::simd_float4::x_axis());
-      EXPECT_TRUE(job.Run());
-      const ozz::math::Quaternion y_Pi = ozz::math::Quaternion::FromAxisAngle(
-          ozz::math::Float3::y_axis(), ozz::math::kPi);
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_Pi.x, y_Pi.y, y_Pi.z, y_Pi.w, 2e-3f);
-    }
+  {
+    // Prepares the job with root == nullptr (default identity matrix)
+    ozz::math::Float4x4 output[6];
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 6.f, 4.f, 1.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 10.f, 0.f, 0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 0.f,
+                       0.f, 10.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 10.f, 0.f, 0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 0.f,
+                       0.f, 10.f, 0.f, 120.f, 460.f, -120.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f,
+                       0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
 
-    {  // z
-      job.target = TransformPoint(parent, ozz::math::simd_float4::z_axis());
-      EXPECT_TRUE(job.Run());
-      const ozz::math::Quaternion y_mPi_2 =
-          ozz::math::Quaternion::FromAxisAngle(ozz::math::Float3::y_axis(),
-                                               -ozz::math::kPi_2);
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_mPi_2.x, y_mPi_2.y, y_mPi_2.z,
-                                   y_mPi_2.w, 2e-3f);
-    }
-
-    {  // -z
-      job.target = TransformPoint(parent, -ozz::math::simd_float4::z_axis());
-      EXPECT_TRUE(job.Run());
-      const ozz::math::Quaternion y_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-          ozz::math::Float3::y_axis(), ozz::math::kPi_2);
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_Pi_2.x, y_Pi_2.y, y_Pi_2.z, y_Pi_2.w,
-                                   2e-3f);
-    }
-
-    {  // 45 up y
-      job.target = TransformPoint(
-          parent, ozz::math::simd_float4::Load(1.f, 1.f, 0.f, 0.f));
-      EXPECT_TRUE(job.Run());
-      const ozz::math::Quaternion z_Pi_4 = ozz::math::Quaternion::FromAxisAngle(
-          ozz::math::Float3::z_axis(), ozz::math::kPi_4);
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_4.x, z_Pi_4.y, z_Pi_4.z, z_Pi_4.w,
-                                   2e-3f);
-    }
-
-    {  // 45 up y, further
-      job.target = TransformPoint(
-          parent, ozz::math::simd_float4::Load(2.f, 2.f, 0.f, 0.f));
-      EXPECT_TRUE(job.Run());
-      const ozz::math::Quaternion z_Pi_4 = ozz::math::Quaternion::FromAxisAngle(
-          ozz::math::Float3::z_axis(), ozz::math::kPi_4);
-      EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_4.x, z_Pi_4.y, z_Pi_4.z, z_Pi_4.w,
-                                   2e-3f);
-    }
+  {
+    // Prepares the job with root == Translation(4,3,2,1)
+    ozz::math::Float4x4 output[6];
+    const ozz::math::SimdFloat4 v =
+        ozz::math::simd_float4::Load(4.f, 3.f, 2.f, 1.f);
+    ozz::math::Float4x4 world = ozz::math::Float4x4::Translation(v);
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.root = &world;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 5.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 6.f, 5.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 10.f, 7.f, 3.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 10.f, 0.f, 0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 0.f,
+                       0.f, 10.f, 0.f, 4.f, 3.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 10.f, 0.f, 0.f, 0.f, 0.f, 10.f, 0.f, 0.f, 0.f,
+                       0.f, 10.f, 0.f, 124.f, 463.f, -118.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -1.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f, 0.f,
+                       0.f, -1.f, 0.f, 4.f, 3.f, 2.f, 1.f);
   }
 }
 
-TEST(Forward, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
+TEST(TransformationFromTo, LocalToModel) {
+  // Builds the skeleton
+  /*
+   6 joints
+         *
+       /   \
+     j0    j7
+    /  \
+   j1  j3
+    |  / \
+   j2 j4 j6
+       |
+      j5
+  */
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(2);
+  RawSkeleton::Joint& j0 = raw_skeleton.roots[0];
+  j0.name = "j0";
+  RawSkeleton::Joint& j7 = raw_skeleton.roots[1];
+  j7.name = "j7";
 
-  job.target = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
+  j0.children.resize(2);
+  j0.children[0].name = "j1";
+  j0.children[1].name = "j3";
 
-  {  // forward x
-    job.forward = ozz::math::simd_float4::x_axis();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
+  j0.children[0].children.resize(1);
+  j0.children[0].children[0].name = "j2";
+
+  j0.children[1].children.resize(2);
+  j0.children[1].children[0].name = "j4";
+  j0.children[1].children[1].name = "j6";
+
+  j0.children[1].children[0].children.resize(1);
+  j0.children[1].children[0].children[0].name = "j5";
+
+  EXPECT_TRUE(raw_skeleton.Validate());
+  EXPECT_EQ(raw_skeleton.num_joints(), 8);
+
+  SkeletonBuilder builder;
+  ozz::unique_ptr<Skeleton> skeleton(builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
+
+  // Initializes an input transformation.
+  ozz::math::SoaTransform input[2] = {
+      // Stores up to 8 inputs, needs 7.
+      //                             j0   j1   j2    j3
+      {{ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 1.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 2.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 4.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, .70710677f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, .70710677f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f)}},
+      //                             j4    j5   j6   j7.
+      {{ozz::math::simd_float4::Load(12.f, 0.f, 3.f, 6.f),
+        ozz::math::simd_float4::Load(46.f, 0.f, 4.f, 7.f),
+        ozz::math::simd_float4::Load(-12.f, 0.f, 5.f, 8.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f)}}};
+
+  ozz::math::Float4x4 output[8];
+  LocalToModelJob job_full;
+  {  // Intialize whole hierarchy output
+    job_full.skeleton = skeleton.get();
+    job_full.from = ozz::animation::Skeleton::kNoParent;
+    job_full.input = input;
+    job_full.output = output;
+    EXPECT_TRUE(job_full.Validate());
+    EXPECT_TRUE(job_full.Run());
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 7.f, 8.f, 1.f);
   }
 
-  {  // forward -x
-    job.forward = -ozz::math::simd_float4::x_axis();
+  {  // Updates from j0, j7 shouldn't be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_Pi = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), -ozz::math::kPi);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_Pi.x, y_Pi.y, y_Pi.z, y_Pi.w, 2e-3f);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // forward z
-    job.forward = ozz::math::simd_float4::z_axis();
+  {  // Updates from j7, j0-6 shouldn't be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 7;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_Pi_2.x, y_Pi_2.y, y_Pi_2.z, y_Pi_2.w,
-                                 2e-3f);
-  }
-}
 
-TEST(Up, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.target = ozz::math::simd_float4::x_axis();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
-
-  {  // up y
-    job.up = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // up -y
-    job.up = -ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi.x, x_Pi.y, x_Pi.z, x_Pi.w, 2e-3f);
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 7.f, 8.f, 1.f);
   }
 
-  {  // up z
-    job.up = ozz::math::simd_float4::z_axis();
+  {  // Updates from j1, j1-2 should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[1] = output[2] = output[3] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 1;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_mPi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_mPi_2.x, x_mPi_2.y, x_mPi_2.z,
-                                 x_mPi_2.w, 2e-3f);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // up 2*z
-    job.up =
-        ozz::math::simd_float4::z_axis() * ozz::math::simd_float4::Load1(2.f);
+  {  // Updates from j3, j3-6 should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[1] = output[2] = output[3] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 3;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_mPi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_mPi_2.x, x_mPi_2.y, x_mPi_2.z,
-                                 x_mPi_2.w, 2e-3f);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // up very small z
-    job.up =
-        ozz::math::simd_float4::z_axis() * ozz::math::simd_float4::Load1(1e-9f);
+  {  // Updates from j5, j5 should only be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[1] = output[2] = output[3] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 5;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_mPi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_mPi_2.x, x_mPi_2.y, x_mPi_2.z,
-                                 x_mPi_2.w, 2e-3f);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // up is zero
-    job.up = ozz::math::simd_float4::zero();
+  {  // Updates from j6, j6 should only be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[1] = output[2] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 6;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-}
 
-TEST(Pole, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.target = ozz::math::simd_float4::x_axis();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-
-  {  // Pole y
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // Pole -y
-    job.pole_vector = -ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi.x, x_Pi.y, x_Pi.z, x_Pi.w, 2e-3f);
-  }
-
-  {  // Pole z
-    job.pole_vector = ozz::math::simd_float4::z_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi_2.x, x_Pi_2.y, x_Pi_2.z, x_Pi_2.w,
-                                 2e-3f);
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Pole 2*z
-    job.pole_vector =
-        ozz::math::simd_float4::z_axis() * ozz::math::simd_float4::Load1(2.f);
+  {  // Updates from j0 to j2,
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.to = 2;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi_2.x, x_Pi_2.y, x_Pi_2.z, x_Pi_2.w,
-                                 2e-3f);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Pole very small z
-    job.pole_vector =
-        ozz::math::simd_float4::z_axis() * ozz::math::simd_float4::Load1(1e-9f);
+  {  // Updates from j0 to j6, j7 shouldn't be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.to = 6;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi_2.x, x_Pi_2.y, x_Pi_2.z, x_Pi_2.w,
-                                 2e-3f);
-  }
-}
 
-TEST(Offset, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-  bool reached;
-  job.reached = &reached;
-
-  job.target = ozz::math::simd_float4::x_axis();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
-
-  {  // No offset
-    reached = false;
-    job.offset = ozz::math::simd_float4::zero();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-    EXPECT_TRUE(reached);
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Offset inside target sphere
-    reached = false;
-    job.offset =
-        ozz::math::simd_float4::Load(0.f, ozz::math::kSqrt2_2, 0.f, 0.f);
+  {  // Updates from j0 to past end, j7 shouldn't be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.to = 46;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_4 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi_4);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_4.x, z_Pi_4.y, z_Pi_4.z, z_Pi_4.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Offset inside target sphere
-    reached = false;
-    job.offset = ozz::math::simd_float4::Load(.5f, .5f, 0.f, 0.f);
+  {  // Updates from j0 to nowehere, nothing should be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.to = -99;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_6 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi / 6.f);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_6.x, z_Pi_6.y, z_Pi_6.z, z_Pi_6.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Offset inside target sphere
-    reached = false;
-    job.offset = ozz::math::simd_float4::Load(-.5f, .5f, 0.f, 0.f);
+  {  // Updates from out-of-range value, nothing should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 93;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
     EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_6 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi / 6.f);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_6.x, z_Pi_6.y, z_Pi_6.z, z_Pi_6.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
-  }
 
-  {  // Offset inside target sphere
-    reached = false;
-    job.offset = ozz::math::simd_float4::Load(.5f, 0.f, .5f, 0.f);
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_Pi_6 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), ozz::math::kPi / 6.f);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_Pi_6.x, y_Pi_6.y, y_Pi_6.z, y_Pi_6.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
-  }
-
-  {  // Offset on target sphere
-    reached = false;
-    job.offset = ozz::math::simd_float4::Load(0.f, 1.f, 0.f, 0.f);
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_2.x, z_Pi_2.y, z_Pi_2.z, z_Pi_2.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
-  }
-
-  {  // Offset outside of target sphere, unreachable
-    reached = true;
-    job.offset = ozz::math::simd_float4::Load(0.f, 2.f, 0.f, 0.f);
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-    EXPECT_FALSE(reached);
-  }
-
-  const ozz::math::Float4x4 translated_joint =
-      ozz::math::Float4x4::Translation(ozz::math::simd_float4::y_axis());
-  job.joint = &translated_joint;
-
-  {  // Offset inside of target sphere, unreachable
-    reached = false;
-    job.offset = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_2.x, z_Pi_2.y, z_Pi_2.z, z_Pi_2.w,
-                                 2e-3f);
-    EXPECT_TRUE(reached);
-  }
-}
-
-TEST(Twist, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.target = ozz::math::simd_float4::x_axis();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-
-  {  // Pole y, twist 0
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    job.twist_angle = 0.f;
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // Pole y, twist pi / 2
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    job.twist_angle = ozz::math::kPi_2;
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_Pi = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_Pi.x, x_Pi.y, x_Pi.z, x_Pi.w, 2e-3f);
-  }
-
-  {  // Pole y, twist -pi / 2
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    job.twist_angle = -ozz::math::kPi_2;
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion x_mPi = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::x_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, x_mPi.x, x_mPi.y, x_mPi.z, x_mPi.w,
-                                 2e-3f);
-  }
-}
-
-TEST(AlignedTargetUp, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
-
-  {  // Not aligned
-    job.target = ozz::math::simd_float4::x_axis();
-    job.up = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // Aligned y
-    job.target = ozz::math::simd_float4::y_axis();
-    job.up = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_2.x, z_Pi_2.y, z_Pi_2.z, z_Pi_2.w,
-                                 2e-3f);
-  }
-
-  {  // Aligned 2*y
-    job.target =
-        ozz::math::simd_float4::y_axis() * ozz::math::simd_float4::Load1(2.f);
-    job.up = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_2.x, z_Pi_2.y, z_Pi_2.z, z_Pi_2.w,
-                                 2e-3f);
-  }
-
-  {  // Aligned -2*y
-    job.target =
-        ozz::math::simd_float4::y_axis() * ozz::math::simd_float4::Load1(-2.f);
-    job.up = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_mPi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_mPi_2.x, z_mPi_2.y, z_mPi_2.z,
-                                 z_mPi_2.w, 2e-3f);
-  }
-}
-
-TEST(AlignedTargetPole, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-
-  {  // Not aligned
-    job.target = ozz::math::simd_float4::x_axis();
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // Aligned y
-    job.target = ozz::math::simd_float4::y_axis();
-    job.pole_vector = ozz::math::simd_float4::y_axis();
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion z_Pi_2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::z_axis(), ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, z_Pi_2.x, z_Pi_2.y, z_Pi_2.z, z_Pi_2.w,
-                                 2e-3f);
-  }
-}
-
-TEST(TargetTooClose, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.target = ozz::math::simd_float4::zero();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
-
-  EXPECT_TRUE(job.Run());
-  EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-}
-
-TEST(Weight, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint = ozz::math::Float4x4::identity();
-  job.joint = &joint;
-
-  job.target = ozz::math::simd_float4::z_axis();
-  job.forward = ozz::math::simd_float4::x_axis();
-  job.up = ozz::math::simd_float4::y_axis();
-  job.pole_vector = ozz::math::simd_float4::y_axis();
-
-  {  // Full weight
-    job.weight = 1.f;
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_mPi2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_mPi2.x, y_mPi2.y, y_mPi2.z, y_mPi2.w,
-                                 2e-3f);
-  }
-
-  {  // > 1
-    job.weight = 2.f;
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_mPi2 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), -ozz::math::kPi_2);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_mPi2.x, y_mPi2.y, y_mPi2.z, y_mPi2.w,
-                                 2e-3f);
-  }
-
-  {  // Half weight
-    job.weight = .5f;
-    EXPECT_TRUE(job.Run());
-    const ozz::math::Quaternion y_mPi4 = ozz::math::Quaternion::FromAxisAngle(
-        ozz::math::Float3::y_axis(), -ozz::math::kPi_4);
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, y_mPi4.x, y_mPi4.y, y_mPi4.z, y_mPi4.w,
-                                 2e-3f);
-  }
-
-  {  // Zero weight
-    job.weight = 0.f;
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
-  }
-
-  {  // < 0
-    job.weight = -.5f;
-    EXPECT_TRUE(job.Run());
-    EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
   }
 }
 
-TEST(ZeroScale, IKAimJob) {
-  ozz::animation::IKAimJob job;
-  ozz::math::SimdQuaternion quat;
-  job.joint_correction = &quat;
-  const ozz::math::Float4x4 joint =
-      ozz::math::Float4x4::Scaling(ozz::math::simd_float4::zero());
-  job.joint = &joint;
+TEST(TransformationFromToExclude, LocalToModel) {
+  // Builds the skeleton
+  /*
+   6 joints
+         *
+       /   \
+     j0    j7
+    /  \
+   j1  j3
+    |  / \
+   j2 j4 j6
+       |
+      j5
+  */
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(2);
+  RawSkeleton::Joint& j0 = raw_skeleton.roots[0];
+  j0.name = "j0";
+  RawSkeleton::Joint& j7 = raw_skeleton.roots[1];
+  j7.name = "j7";
 
-  EXPECT_TRUE(job.Run());
-  EXPECT_SIMDQUATERNION_EQ_TOL(quat, 0.f, 0.f, 0.f, 1.f, 2e-3f);
+  j0.children.resize(2);
+  j0.children[0].name = "j1";
+  j0.children[1].name = "j3";
+
+  j0.children[0].children.resize(1);
+  j0.children[0].children[0].name = "j2";
+
+  j0.children[1].children.resize(2);
+  j0.children[1].children[0].name = "j4";
+  j0.children[1].children[1].name = "j6";
+
+  j0.children[1].children[0].children.resize(1);
+  j0.children[1].children[0].children[0].name = "j5";
+
+  EXPECT_TRUE(raw_skeleton.Validate());
+  EXPECT_EQ(raw_skeleton.num_joints(), 8);
+
+  SkeletonBuilder builder;
+  ozz::unique_ptr<Skeleton> skeleton(builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
+
+  // Initializes an input transformation.
+  ozz::math::SoaTransform input[2] = {
+      // Stores up to 8 inputs, needs 7.
+      //                             j0   j1   j2    j3
+      {{ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 1.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 2.f),
+        ozz::math::simd_float4::Load(2.f, 0.f, -2.f, 4.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, .70710677f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, .70710677f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 10.f, 1.f)}},
+      //                             j4    j5   j6   j7.
+      {{ozz::math::simd_float4::Load(12.f, 0.f, 3.f, 6.f),
+        ozz::math::simd_float4::Load(46.f, 0.f, 4.f, 7.f),
+        ozz::math::simd_float4::Load(-12.f, 0.f, 5.f, 8.f)},
+       {ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(0.f, 0.f, 0.f, 0.f),
+        ozz::math::simd_float4::Load(1.f, 1.f, 1.f, 1.f)},
+       {ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f),
+        ozz::math::simd_float4::Load(1.f, -.1f, 1.f, 1.f)}}};
+
+  ozz::math::Float4x4 output[8];
+  LocalToModelJob job_full;
+  {  // Intialize whole hierarchy output
+    job_full.skeleton = skeleton.get();
+    job_full.from = ozz::animation::Skeleton::kNoParent;
+    job_full.from_excluded = true;
+    job_full.input = input;
+    job_full.output = output;
+    EXPECT_TRUE(job_full.Validate());
+    EXPECT_TRUE(job_full.Run());
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -1.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f,
+                       0.f, 0.f, 0.f, 2.f, 2.f, 2.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -10.f, 0.f, 0.f, 10.f, 0.f, 0.f,
+                       10.f, 0.f, 0.f, 0.f, 0.f, 0.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 3.f, 4.f, 6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.1f, 0.f, 0.f, 0.f, 0.f, -.1f, 0.f, 0.f, 0.f,
+                       0.f, -.1f, 0.f, 15.f, 50.f, -6.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 8.f, 11.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 6.f, 7.f, 8.f, 1.f);
+  }
+
+  {  // Updates from j0 excluded, j7 shouldn't be updated
+    output[0] = ozz::math::Float4x4::Scaling(
+        ozz::math::simd_float4::Load(2.f, 2.f, 2.f, 0.f));
+    output[1] = output[2] = output[3] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 0;
+    job.from_excluded = true;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+
+    EXPECT_FLOAT4x4_EQ(output[0], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 0.f, 0.f, -2.f, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f,
+                       0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 0.f, 0.f, -20.f, 0.f, 0.f, 20.f, 0.f, 0.f,
+                       20.f, 0.f, 0.f, 0.f, -4.f, -4.f, 4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 2.f, 4.f, 8.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 26.f, 96.f, -16.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], -.2f, 0.f, 0.f, 0.f, 0.f, -.2f, 0.f, 0.f, 0.f,
+                       0.f, -.2f, 0.f, 26.f, 96.f, -16.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 8.f, 12.f, 18.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
+
+  {  // Updates from j1 exclude, j2 should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[2] = output[3] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+    output[1] = ozz::math::Float4x4::Scaling(
+        ozz::math::simd_float4::Load(2.f, 2.f, 2.f, 0.f));
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 1;
+    job.from_excluded = true;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 20.f, 0.f, 0.f, 0.f, 0.f, 20.f, 0.f, 0.f, 0.f,
+                       0.f, 20.f, 0.f, -4.f, -4.f, -4.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
+
+  {  // Updates from j2 excluded, no joint should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[1] = output[3] = output[4] = output[5] = output[6] =
+        output[7] = ozz::math::Float4x4::identity();
+    output[2] = ozz::math::Float4x4::Scaling(
+        ozz::math::simd_float4::Load(2.f, 2.f, 2.f, 0.f));
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 2;
+    job.from_excluded = true;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
+
+  {  // Updates from j7 excluded, no joint should be updated
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[6] = ozz::math::Float4x4::identity();
+    output[7] = ozz::math::Float4x4::Scaling(
+        ozz::math::simd_float4::Load(2.f, 2.f, 2.f, 0.f));
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 7;
+    job.from_excluded = true;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
+
+  {  // Updates from j6 excluded, no joint should be updated
+    EXPECT_TRUE(job_full.Run());
+    output[0] = output[1] = output[2] = output[3] = output[4] = output[5] =
+        output[7] = ozz::math::Float4x4::identity();
+    output[6] = ozz::math::Float4x4::Scaling(
+        ozz::math::simd_float4::Load(2.f, 2.f, 2.f, 0.f));
+
+    LocalToModelJob job;
+    job.skeleton = skeleton.get();
+    job.from = 6;
+    job.from_excluded = true;
+    job.input = input;
+    job.output = output;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+
+    EXPECT_FLOAT4x4_EQ(output[0], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[1], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[2], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[3], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[4], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[5], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[6], 2.f, 0.f, 0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 0.f,
+                       0.f, 2.f, 0.f, 0.f, 0.f, 0, 1.f);
+    EXPECT_FLOAT4x4_EQ(output[7], 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f,
+                       0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+  }
+}
+
+TEST(Empty, LocalToModel) {
+  Skeleton skeleton;
+
+  {  // From root
+    LocalToModelJob job;
+    job.skeleton = &skeleton;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
+
+  {  // From joint 0
+    LocalToModelJob job;
+    job.from = 0;
+    job.skeleton = &skeleton;
+    EXPECT_TRUE(job.Validate());
+    EXPECT_TRUE(job.Run());
+  }
 }

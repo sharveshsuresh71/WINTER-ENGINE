@@ -1,26 +1,15 @@
-[remap]
+[gd_resource type="NoiseTexture2D" format=3 uid="uid://de2nsujnhdlg0"]
 
-importer="3d_texture"
-type="CompressedTexture3D"
-uid="uid://vqffslc1jg22"
-path="res://.godot/imported/curl_noise_packed.png-1f924e8248766874efc15bc188bf7381.ctex3d"
-metadata={
-"vram_texture": false
-}
+[sub_resource type="Gradient" id="Gradient_uclom"]
+colors = PackedColorArray(1, 1, 1, 0, 1, 1, 1, 1)
 
-[deps]
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_w4rkf"]
+frequency = 0.0039
 
-source_file="res://addons/SunshineClouds2/NoiseTextures/curl_noise_packed.png"
-dest_files=["res://.godot/imported/curl_noise_packed.png-1f924e8248766874efc15bc188bf7381.ctex3d"]
-
-[params]
-
-compress/mode=0
-compress/high_quality=false
-compress/lossy_quality=0.7
-compress/hdr_compression=1
-compress/channel_pack=0
-mipmaps/generate=false
-mipmaps/limit=-1
-slices/horizontal=128
-slices/vertical=1
+[resource]
+width = 1024
+height = 1024
+noise = SubResource("FastNoiseLite_w4rkf")
+color_ramp = SubResource("Gradient_uclom")
+seamless = true
+seamless_blend_skirt = 0.3

@@ -1,72 +1,76 @@
-# Winter Engine 0.3.0: Native 3D Rendering Integration (corrected)
+# Milestone 2 audit: GPU skinned character animation
 
-Winter Engine is its own engine. It is inspired by Godot in places, but it does not use Godot and has no Godot dependency.
+Scope: GLTF/GLB → skeleton → Ozz animation → joint matrices → GPU upload → vertex skinning → animated character.
 
-## Verified status (checked against the source in this repo)
+## Data flow found in the repository (before this milestone)
 
-- Tests: 26 pass, 0 fail, 0 skipped (`npm test`).
-- Raycast: fixed. The old call used a 2-argument `CastRay` that `jolt-physics` 1.1.2 only declares on `TransformedShape`, which crashed with "null function or function signature mismatch." It now uses the 7-argument `NarrowPhaseQuery.CastRay` with a closest-hit collector. Test enabled and passing.
-- Version: 0.3.0, read from `package.json` by the CLI and MCP server.
-- Terrain and grass modules: **not present.** `src/render/` and `src/game/` are empty, and no file in `src/`, `test/` or `bin/` mentions terrain or grass. Earlier notes describing them as existing were wrong. They must be written, not connected.
-- Renderer: basic WebGL 2 renderer present in `src/render/` (TypeScript). Verified by a browser test that draws a lit scene, checks pixels, culling and the texture cache. Shadows, LOD and post-processing are not built.
-- Bundled plugins: four source trees are copied into `plugins/` for each new project (see below). The runtime does not load them.
-
-## Bundled plugins
-
-`winter new` copies these into `plugins/` and records them in `winter.json`. They are source only. Winter's runtime cannot run any of them yet, and each needs a port or binding.
-
-| Plugin | Source language | What it needs in Winter |
+| Step | Code | Finding |
 |---|---|---|
-| Ocean Waves (FFT ocean) | GDScript + GLSL compute | A WebGL 2 port of the FFT pipeline and water shader |
-| Phantom Camera | GDScript | A port of the camera-blend and follow logic to Winter's camera system |
-| SunshineClouds2 | GDScript + GLSL compute | A port of the volumetric cloud pass. License: MIT per the Godot Asset Library listing, but the archive has no LICENSE file; confirm with the author before redistributing |
-| Recast Navigation | C++ | A WASM build and a JS binding, then navmesh queries in Winter |
+| Parse skinned glTF | `src/render/gltf.ts` | JOINTS_0/WEIGHTS_0 and skins loaded (previous milestone). Bind positions kept. |
+| Skeleton and clips | none | Animations were not read from glTF. |
+| Ozz runtime | `src/game/ozz/ozz.ts`, `assets/wasm/ozz.wasm` | Present and tested on a CesiumMan fixture. Returns model-space matrices in **Ozz joint order**. |
+| Ozz converter | `tools/bin/gltf2ozz` | Present. Its default keyframe optimizer is lossy (about 1e-2 pose error on CesiumMan). |
+| Palette | `OzzAnimator.palette()` | Computed `model * inverseBind` in **Ozz** order, while the mesh's JOINTS_0 use **glTF skin** order. Not connected. |
+| GPU skinning shader | `src/render/renderer.ts` | `uBones[48]`, `uUseSkin`, weighted sum of four joints. Present. |
+| Joint attributes | `src/render/gl.ts` | Integer joint buffer (location 4) and weights (location 5). Present. |
+| Upload of skin index | `src/render/model.ts` | **Bug**: `GpuPrimitive` dropped the skin index, so no primitive received a palette. Fixed. |
+| TS animation runtime | `src/game/runtime/animation.ts` | Sampler, mixer and palette builder. Used here only as the glTF reference for verification, not as a second runtime. |
+| Ancestor transforms | `src/render/gltf-animation.ts` (new) | **Bug**: the skeleton root dropped its static ancestors (`Z_UP`, `Armature`, both matrices). The character rendered lying on its side. Fixed. |
 
-Use `--no-plugins` to skip copying them.
+## Problems found and fixed in this milestone
 
-## Order of work
+1. **Joint order mismatch.** Ozz and glTF order joints differently on CesiumMan (permutation `[0,1,2,3,4,5,7,9,6,8,10,11,13,15,17,12,14,16,18]`). Fixed with `matchJointOrder`, which matches by pose and fails on ambiguous or missing matches.
+2. **Lossy keyframe optimization** in `gltf2ozz`. Fixed by building clips with `optimize: false` (`scripts/build-character-assets.mjs`). Residual error is Ozz's runtime quantization, about 3e-4.
+3. **Missing root transform.** Fixed by reading the static ancestors of the skeleton root into `SkinSkeleton.rootTransform` and applying them in the palette.
+4. **Skin index dropped at upload.** Fixed in `GpuPrimitive`.
+5. **Demo loop crashed on the first frame** (negative `dt` from the rAF timestamp). Fixed by clamping `dt` in the demo loop.
 
-### 1. WebGL 2 renderer: done (basic)
-- Done: context setup, vertex and index buffers, shader compile and link with error logs, depth test, perspective camera, texture load and cache, one directional light, frustum culling.
-- Verified: `npm run test:render` draws the demo in headless Chromium and checks the pixels.
-- Not done: shadows, multiple lights, materials beyond colour and one texture, instancing.
+## Matrix convention
 
-### 2. Terrain (new code, not yet written)
-- Heightfield generation and a tile mesh with normals.
-- LOD by camera distance, with crack prevention between neighbouring tiles.
-- Height sampling that matches the rendered geometry (tested).
+- Column-major 4x4 matrices throughout (WebGL layout).
+- Joint world at bind = product of TRS along the joint chain (`jointWorldMatrices`).
+- Inverse bind matrices from the file are the inverse of that chain. Checked: chain × IBM = identity to 6e-7 on CesiumMan.
+- Ozz returns model-space joint matrices relative to the skeleton root.
+- Skin palette, in glTF skin-joint order:
+  `palette_k = rootTransform × ozzModel_j × IBM_k`, where `j = ozzToSkin⁻¹(k)` and `rootTransform` is the product of static ancestors above the skeleton root.
+- Vertex skinning in the shader: `Σ_i weight_i × palette[joint_i] × v`, normalized by the sum of weights.
 
-### 3. Grass (new code, not yet written)
-- Instanced rendering, one draw call per batch.
-- Clumping and density variation.
-- Wind in the vertex shader.
-- Distance fade. Grass placed on the terrain surface.
+## GPU upload
 
-### 4. Third-person demo
-- Controllable character, follow camera with mouse look.
-- Procedural terrain at several elevations.
-- Instanced grass with visible wind.
-- Jolt collision and gravity.
+- Palette: `Float32Array`, 16 floats per joint, reused every frame (`CharacterPlayer.palette`).
+- Passed through `material.boneMatrices` to `renderer.drawMesh`, which uploads it with `uniformMatrix4fv` to `uBones`.
+- Joint limit: 48 (`MAX_SKIN_JOINTS`, equal to the shader array size). Larger skeletons throw. Nothing is truncated.
+- Joint indices and weights are validated at load (`checkSkinIndices`). Out-of-range indices throw; they are not clamped.
+- Per-frame allocation: `OzzSampler.sample()` returns a copy of the sampled pose (one array per frame). The palette itself is not reallocated.
 
-### 5. Verification
+## Character asset and clip
 
-| Check | Evidence required |
-|---|---|
-| Renderer | Screenshot of a lit 3D scene in a browser |
-| Terrain | Visible terrain; LOD switch seen; no cracks at tile edges |
-| Grass | Visible instances; wind animation visible |
-| Camera | Controls tested with input events |
-| Physics | Character stands on terrain (test) |
-| Performance | FPS and draw-call counts recorded |
-| Tests | Full suite passing, including regression tests |
-| Windows | Build and run verified on Windows (not yet done) |
+- Character: Khronos glTF-Sample-Assets, **CesiumMan** (`assets/characters/CesiumMan/CesiumMan.glb`, 438 KB). 19 joints, one animation of 2.0 s with 57 channels, LINEAR interpolation.
+- License: CC-BY 4.0 per the Khronos sample repository. Confirm the upstream license file before redistribution.
+- Ozz assets: `skeleton.ozz`, `clip_animation_0.ozz`, generated by `scripts/build-character-assets.mjs` from `tools/bin/gltf2ozz` with `optimize: false`.
 
-## Open items
+## Playback API (`src/game/ozz/playback.ts`)
 
-- Windows build: not verified in this sandbox. A GitHub Actions job (`.github/workflows/windows.yml`) runs the full suite on Windows; check its result.
-- SunshineClouds2 license: MIT per the Godot Asset Library listing; the archive has no LICENSE file. Get written confirmation from the author.
-- Plugin ports: none started.
+`CharacterPlayer`: `play()`, `pause()`, `stop()`, `seek(seconds)`, `update(dt)`, properties `time`, `speed`, `loop`, `playing`, `duration`, `palette`, and `dispose()`.
 
-## Recommendation
+Animation selection is by clip (one `OzzAnimator` per clip). Blending is not implemented on the Ozz path; the TS `AnimationMixer` supports blending but is not connected to Ozz.
 
-Build the renderer first, then write terrain and grass against it. Do not add more non-rendered features before the renderer draws a scene.
+## Verification
+
+| Level | What it shows | Evidence |
+|---|---|---|
+| Unit (Node) | Bind convention, hierarchy, joint match, palette against an independent TS reference at 8 times, playback, looping, speed, invalid input, joint limit, index validation, two characters, cleanup | `test/character.test.js`: 15 passing |
+| Browser WebGL2 (headless Chromium, SwiftShader) | Bind pose through the skinning shader equals the unskinned mesh (≤0.5% pixels differ); a shifted-palette negative control changes the image (>1%); pose changes between 0.6 s and 1.4 s (>1%); pause holds the clock; resume continues; loop wraps; real-time loop advances; figure upright | `test/character.browser.test.mjs`: passing |
+| Physical GPU | not measured | none; no GPU in this environment |
+
+Screenshots (inspected): `test-output/character-t0.png`, `character-t06.png`, `character-t14.png`. The figure is upright and in a different pose at each time.
+
+## Limitations
+
+- Only one skeleton root with a single shared ancestor chain is supported. Multiple roots with different ancestors throw.
+- Animated nodes above the skeleton root throw.
+- CUBICSPLINE animation sampling and morph targets are not supported.
+- Blending on the Ozz path is not implemented.
+- The browser demo animates one character. Independence of two characters is checked in Node only.
+- Ozz runtime quantization leaves about 3e-4 pose error versus the glTF reference.
+- Software WebGL only; no GPU performance claim.

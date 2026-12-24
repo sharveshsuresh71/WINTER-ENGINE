@@ -1,256 +1,156 @@
-#ifndef DETOURTILECACHE_H
-#define DETOURTILECACHE_H
+//
+// Copyright (c) 2009-2010 Mikko Mononen memon@inside.org
+//
+// This software is provided 'as-is', without any express or implied
+// warranty.  In no event will the authors be held liable for any damages
+// arising from the use of this software.
+// Permission is granted to anyone to use this software for any purpose,
+// including commercial applications, and to alter it and redistribute it
+// freely, subject to the following restrictions:
+// 1. The origin of this software must not be misrepresented; you must not
+//    claim that you wrote the original software. If you use this software
+//    in a product, an acknowledgment in the product documentation would be
+//    appreciated but is not required.
+// 2. Altered source versions must be plainly marked as such, and must not be
+//    misrepresented as being the original software.
+// 3. This notice may not be removed or altered from any source distribution.
+//
 
+#ifndef DETOURTILECACHEBUILDER_H
+#define DETOURTILECACHEBUILDER_H
+
+#include "DetourAlloc.h"
 #include "DetourStatus.h"
 
-typedef unsigned int dtObstacleRef;
-typedef unsigned int dtCompressedTileRef;
+static const int DT_TILECACHE_MAGIC = 'D'<<24 | 'T'<<16 | 'L'<<8 | 'R'; ///< 'DTLR';
+static const int DT_TILECACHE_VERSION = 1;
 
-/// Flags for addTile
-enum dtCompressedTileFlags
+static const unsigned char DT_TILECACHE_NULL_AREA = 0;
+static const unsigned char DT_TILECACHE_WALKABLE_AREA = 63;
+static const unsigned short DT_TILECACHE_NULL_IDX = 0xffff;
+
+struct dtTileCacheLayerHeader
 {
-	DT_COMPRESSEDTILE_FREE_DATA = 0x01	///< Navmesh owns the tile memory and should free it.
+	int magic;								///< Data magic
+	int version;							///< Data version
+	int tx,ty,tlayer;
+	float bmin[3], bmax[3];
+	unsigned short hmin, hmax;				///< Height min/max range
+	unsigned char width, height;			///< Dimension of the layer.
+	unsigned char minx, maxx, miny, maxy;	///< Usable sub-region.
 };
 
-struct dtCompressedTile
+struct dtTileCacheLayer
 {
-	unsigned int salt;						///< Counter describing modifications to the tile.
-	struct dtTileCacheLayerHeader* header;
-	unsigned char* compressed;
-	int compressedSize;
-	unsigned char* data;
-	int dataSize;
-	unsigned int flags;
-	dtCompressedTile* next;
+	dtTileCacheLayerHeader* header;
+	unsigned char regCount;					///< Region count.
+	unsigned char* heights;
+	unsigned char* areas;
+	unsigned char* cons;
+	unsigned char* regs;
 };
 
-enum ObstacleState
+struct dtTileCacheContour
 {
-	DT_OBSTACLE_EMPTY,
-	DT_OBSTACLE_PROCESSING,
-	DT_OBSTACLE_PROCESSED,
-	DT_OBSTACLE_REMOVING
+	int nverts;
+	unsigned char* verts;
+	unsigned char reg;
+	unsigned char area;
 };
 
-enum ObstacleType
+struct dtTileCacheContourSet
 {
-	DT_OBSTACLE_CYLINDER,
-	DT_OBSTACLE_BOX, // AABB
-	DT_OBSTACLE_ORIENTED_BOX // OBB
+	int nconts;
+	dtTileCacheContour* conts;
 };
 
-struct dtObstacleCylinder
+struct dtTileCachePolyMesh
 {
-	float pos[ 3 ];
-	float radius;
-	float height;
+	int nvp;
+	int nverts;				///< Number of vertices.
+	int npolys;				///< Number of polygons.
+	unsigned short* verts;	///< Vertices of the mesh, 3 elements per vertex.
+	unsigned short* polys;	///< Polygons of the mesh, nvp*2 elements per polygon.
+	unsigned short* flags;	///< Per polygon flags.
+	unsigned char* areas;	///< Area ID of polygons.
 };
 
-struct dtObstacleBox
-{
-	float bmin[ 3 ];
-	float bmax[ 3 ];
-};
 
-struct dtObstacleOrientedBox
+struct dtTileCacheAlloc
 {
-	float center[ 3 ];
-	float halfExtents[ 3 ];
-	float rotAux[ 2 ]; //{ cos(0.5f*angle)*sin(-0.5f*angle); cos(0.5f*angle)*cos(0.5f*angle) - 0.5 }
-};
+	virtual ~dtTileCacheAlloc();
 
-static const int DT_MAX_TOUCHED_TILES = 8;
-struct dtTileCacheObstacle
-{
-	union
+	virtual void reset() {}
+	
+	virtual void* alloc(const size_t size)
 	{
-		dtObstacleCylinder cylinder;
-		dtObstacleBox box;
-		dtObstacleOrientedBox orientedBox;
-	};
-
-	dtCompressedTileRef touched[DT_MAX_TOUCHED_TILES];
-	dtCompressedTileRef pending[DT_MAX_TOUCHED_TILES];
-	unsigned short salt;
-	unsigned char type;
-	unsigned char state;
-	unsigned char ntouched;
-	unsigned char npending;
-	dtTileCacheObstacle* next;
-};
-
-struct dtTileCacheParams
-{
-	float orig[3];
-	float cs, ch;
-	int width, height;
-	float walkableHeight;
-	float walkableRadius;
-	float walkableClimb;
-	float maxSimplificationError;
-	int maxTiles;
-	int maxObstacles;
-};
-
-struct dtTileCacheMeshProcess
-{
-	virtual ~dtTileCacheMeshProcess();
-	virtual void process(struct dtNavMeshCreateParams* params, unsigned char* polyAreas, unsigned short* polyFlags) = 0;
-};
-
-class dtTileCache
-{
-public:
-	dtTileCache();
-	~dtTileCache();
-	
-	struct dtTileCacheAlloc* getAlloc() { return m_talloc; }
-	struct dtTileCacheCompressor* getCompressor() { return m_tcomp; }
-	const dtTileCacheParams* getParams() const { return &m_params; }
-	
-	inline int getTileCount() const { return m_params.maxTiles; }
-	inline const dtCompressedTile* getTile(const int i) const { return &m_tiles[i]; }
-	
-	inline int getObstacleCount() const { return m_params.maxObstacles; }
-	inline const dtTileCacheObstacle* getObstacle(const int i) const { return &m_obstacles[i]; }
-	
-	const dtTileCacheObstacle* getObstacleByRef(dtObstacleRef ref);
-	
-	dtObstacleRef getObstacleRef(const dtTileCacheObstacle* obmin) const;
-	
-	dtStatus init(const dtTileCacheParams* params,
-				  struct dtTileCacheAlloc* talloc,
-				  struct dtTileCacheCompressor* tcomp,
-				  struct dtTileCacheMeshProcess* tmproc);
-	
-	int getTilesAt(const int tx, const int ty, dtCompressedTileRef* tiles, const int maxTiles) const ;
-	
-	dtCompressedTile* getTileAt(const int tx, const int ty, const int tlayer);
-	dtCompressedTileRef getTileRef(const dtCompressedTile* tile) const;
-	const dtCompressedTile* getTileByRef(dtCompressedTileRef ref) const;
-	
-	dtStatus addTile(unsigned char* data, const int dataSize, unsigned char flags, dtCompressedTileRef* result);
-	
-	dtStatus removeTile(dtCompressedTileRef ref, unsigned char** data, int* dataSize);
-	
-	// Cylinder obstacle.
-	dtStatus addObstacle(const float* pos, const float radius, const float height, dtObstacleRef* result);
-
-	// Aabb obstacle.
-	dtStatus addBoxObstacle(const float* bmin, const float* bmax, dtObstacleRef* result);
-
-	// Box obstacle: can be rotated in Y.
-	dtStatus addBoxObstacle(const float* center, const float* halfExtents, const float yRadians, dtObstacleRef* result);
-	
-	dtStatus removeObstacle(const dtObstacleRef ref);
-	
-	dtStatus queryTiles(const float* bmin, const float* bmax,
-						dtCompressedTileRef* results, int* resultCount, const int maxResults) const;
-	
-	/// Updates the tile cache by rebuilding tiles touched by unfinished obstacle requests.
-	///  @param[in]		dt			The time step size. Currently not used.
-	///  @param[in]		navmesh		The mesh to affect when rebuilding tiles.
-	///  @param[out]	upToDate	Whether the tile cache is fully up to date with obstacle requests and tile rebuilds.
-	///  							If the tile cache is up to date another (immediate) call to update will have no effect;
-	///  							otherwise another call will continue processing obstacle requests and tile rebuilds.
-	dtStatus update(const float dt, class dtNavMesh* navmesh, bool* upToDate = 0);
-	
-	dtStatus buildNavMeshTilesAt(const int tx, const int ty, class dtNavMesh* navmesh);
-	
-	dtStatus buildNavMeshTile(const dtCompressedTileRef ref, class dtNavMesh* navmesh);
-	
-	void calcTightTileBounds(const struct dtTileCacheLayerHeader* header, float* bmin, float* bmax) const;
-	
-	void getObstacleBounds(const struct dtTileCacheObstacle* ob, float* bmin, float* bmax) const;
-	
-
-	/// Encodes a tile id.
-	inline dtCompressedTileRef encodeTileId(unsigned int salt, unsigned int it) const
-	{
-		return ((dtCompressedTileRef)salt << m_tileBits) | (dtCompressedTileRef)it;
+		return dtAlloc(size, DT_ALLOC_TEMP);
 	}
 	
-	/// Decodes a tile salt.
-	inline unsigned int decodeTileIdSalt(dtCompressedTileRef ref) const
+	virtual void free(void* ptr)
 	{
-		const dtCompressedTileRef saltMask = ((dtCompressedTileRef)1<<m_saltBits)-1;
-		return (unsigned int)((ref >> m_tileBits) & saltMask);
+		dtFree(ptr);
 	}
-	
-	/// Decodes a tile id.
-	inline unsigned int decodeTileIdTile(dtCompressedTileRef ref) const
-	{
-		const dtCompressedTileRef tileMask = ((dtCompressedTileRef)1<<m_tileBits)-1;
-		return (unsigned int)(ref & tileMask);
-	}
-
-	/// Encodes an obstacle id.
-	inline dtObstacleRef encodeObstacleId(unsigned int salt, unsigned int it) const
-	{
-		return ((dtObstacleRef)salt << 16) | (dtObstacleRef)it;
-	}
-	
-	/// Decodes an obstacle salt.
-	inline unsigned int decodeObstacleIdSalt(dtObstacleRef ref) const
-	{
-		const dtObstacleRef saltMask = ((dtObstacleRef)1<<16)-1;
-		return (unsigned int)((ref >> 16) & saltMask);
-	}
-	
-	/// Decodes an obstacle id.
-	inline unsigned int decodeObstacleIdObstacle(dtObstacleRef ref) const
-	{
-		const dtObstacleRef tileMask = ((dtObstacleRef)1<<16)-1;
-		return (unsigned int)(ref & tileMask);
-	}
-	
-	
-private:
-	// Explicitly disabled copy constructor and copy assignment operator.
-	dtTileCache(const dtTileCache&);
-	dtTileCache& operator=(const dtTileCache&);
-
-	enum ObstacleRequestAction
-	{
-		REQUEST_ADD,
-		REQUEST_REMOVE
-	};
-	
-	struct ObstacleRequest
-	{
-		int action;
-		dtObstacleRef ref;
-	};
-	
-	int m_tileLutSize;						///< Tile hash lookup size (must be pot).
-	int m_tileLutMask;						///< Tile hash lookup mask.
-	
-	dtCompressedTile** m_posLookup;			///< Tile hash lookup.
-	dtCompressedTile* m_nextFreeTile;		///< Freelist of tiles.
-	dtCompressedTile* m_tiles;				///< List of tiles.
-	
-	unsigned int m_saltBits;				///< Number of salt bits in the tile ID.
-	unsigned int m_tileBits;				///< Number of tile bits in the tile ID.
-	
-	dtTileCacheParams m_params;
-	
-	dtTileCacheAlloc* m_talloc;
-	dtTileCacheCompressor* m_tcomp;
-	dtTileCacheMeshProcess* m_tmproc;
-	
-	dtTileCacheObstacle* m_obstacles;
-	dtTileCacheObstacle* m_nextFreeObstacle;
-	
-	static const int MAX_REQUESTS = 64;
-	ObstacleRequest m_reqs[MAX_REQUESTS];
-	int m_nreqs;
-	
-	static const int MAX_UPDATE = 64;
-	dtCompressedTileRef m_update[MAX_UPDATE];
-	int m_nupdate;
 };
 
-dtTileCache* dtAllocTileCache();
-void dtFreeTileCache(dtTileCache* tc);
+struct dtTileCacheCompressor
+{
+	virtual ~dtTileCacheCompressor();
 
-#endif
+	virtual int maxCompressedSize(const int bufferSize) = 0;
+	virtual dtStatus compress(const unsigned char* buffer, const int bufferSize,
+							  unsigned char* compressed, const int maxCompressedSize, int* compressedSize) = 0;
+	virtual dtStatus decompress(const unsigned char* compressed, const int compressedSize,
+								unsigned char* buffer, const int maxBufferSize, int* bufferSize) = 0;
+};
+
+
+dtStatus dtBuildTileCacheLayer(dtTileCacheCompressor* comp,
+							   dtTileCacheLayerHeader* header,
+							   const unsigned char* heights,
+							   const unsigned char* areas,
+							   const unsigned char* cons,
+							   unsigned char** outData, int* outDataSize);
+
+void dtFreeTileCacheLayer(dtTileCacheAlloc* alloc, dtTileCacheLayer* layer);
+
+dtStatus dtDecompressTileCacheLayer(dtTileCacheAlloc* alloc, dtTileCacheCompressor* comp,
+									unsigned char* compressed, const int compressedSize,
+									dtTileCacheLayer** layerOut);
+
+dtTileCacheContourSet* dtAllocTileCacheContourSet(dtTileCacheAlloc* alloc);
+void dtFreeTileCacheContourSet(dtTileCacheAlloc* alloc, dtTileCacheContourSet* cset);
+
+dtTileCachePolyMesh* dtAllocTileCachePolyMesh(dtTileCacheAlloc* alloc);
+void dtFreeTileCachePolyMesh(dtTileCacheAlloc* alloc, dtTileCachePolyMesh* lmesh);
+
+dtStatus dtMarkCylinderArea(dtTileCacheLayer& layer, const float* orig, const float cs, const float ch,
+							const float* pos, const float radius, const float height, const unsigned char areaId);
+
+dtStatus dtMarkBoxArea(dtTileCacheLayer& layer, const float* orig, const float cs, const float ch,
+					   const float* bmin, const float* bmax, const unsigned char areaId);
+
+dtStatus dtMarkBoxArea(dtTileCacheLayer& layer, const float* orig, const float cs, const float ch,
+					   const float* center, const float* halfExtents, const float* rotAux, const unsigned char areaId);
+
+dtStatus dtBuildTileCacheRegions(dtTileCacheAlloc* alloc,
+								 dtTileCacheLayer& layer,
+								 const int walkableClimb);
+
+dtStatus dtBuildTileCacheContours(dtTileCacheAlloc* alloc,
+								  dtTileCacheLayer& layer,
+								  const int walkableClimb, 	const float maxError,
+								  dtTileCacheContourSet& lcset);
+
+dtStatus dtBuildTileCachePolyMesh(dtTileCacheAlloc* alloc,
+								  dtTileCacheContourSet& lcset,
+								  dtTileCachePolyMesh& mesh);
+
+/// Swaps the endianness of the compressed tile data's header (#dtTileCacheLayerHeader).
+/// Tile layer data does not need endian swapping as it consist only of bytes.
+///  @param[in,out]	data		The tile data array.
+///  @param[in]		dataSize	The size of the data array.
+bool dtTileCacheHeaderSwapEndian(unsigned char* data, const int dataSize);
+
+
+#endif // DETOURTILECACHEBUILDER_H

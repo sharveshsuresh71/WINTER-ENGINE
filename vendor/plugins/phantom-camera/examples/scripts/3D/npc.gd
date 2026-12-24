@@ -1,72 +1,54 @@
-extends Node3D
+extends "player_controller.gd"
 
-@onready var npc_pcam: PhantomCamera3D = %NPCPhantomCamera3D
-@onready var dialogueArea: Area3D = %NPCInteractionArea3D
-@onready var dialogueLabel3D: Label3D = %NPCDialogueExampleLabel
+@onready var _player_pcam: PhantomCamera3D = %PlayerPhantomCamera3D
 
-@onready var player: CharacterBody3D = %PlayerCharacterBody3D
+@onready var _player_character: CharacterBody3D = %PlayerCharacterBody3D
 
-@onready var move_to_location: Vector3 = %MoveToLocation.get_global_position()
+@export var mouse_sensitivity: float = 0.05
 
-var dialogue_label_initial_position: Vector3
-var dialogue_label_initial_rotation: Vector3
+@export var min_pitch: float = -89.9
+@export var max_pitch: float = 50
 
-var tween: Tween
-var tween_duration: float = 0.9
-var tween_transition: Tween.TransitionType = Tween.TRANS_QUAD
+@export var min_yaw: float = 0
+@export var max_yaw: float = 360
 
-var interactable: bool
-var is_interacting: bool
+@export var run_noise: PhantomCameraNoise3D
 
 func _ready() -> void:
-	dialogueArea.connect("area_entered", _interactable)
-	dialogueArea.connect("area_exited", _not_interactable)
+	super()
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
-	dialogueLabel3D.set_visible(false)
-
-	dialogue_label_initial_position = dialogueLabel3D.get_global_position()
-	dialogue_label_initial_rotation = dialogueLabel3D.get_global_rotation()
-
-	npc_pcam.tween_completed.connect(_on_tween_started)
+	if get_node_or_null("%PlayerPhantomCameraNoiseEmitter3D"):
+		%EmitterTip.visible = true
 
 
-
-func _on_tween_started() -> void:
-	player.movement_enabled = false
-
-
-func _interactable(area_3D: Area3D) -> void:
-	if area_3D.get_parent() is CharacterBody3D:
-		dialogueLabel3D.set_visible(true)
-		interactable = true
-
-		var tween: Tween = get_tree().create_tween().set_trans(tween_transition).set_ease(Tween.EASE_IN_OUT).set_loops()
-		tween.tween_property(dialogueLabel3D, "global_position", dialogue_label_initial_position - Vector3(0, -0.2, 0), tween_duration)
-		tween.tween_property(dialogueLabel3D, "position", dialogue_label_initial_position, tween_duration)
+func _physics_process(delta: float) -> void:
+	super(delta)
 
 
-func _not_interactable(area_3D: Area3D) -> void:
-	if area_3D.get_parent() is CharacterBody3D:
-		dialogueLabel3D.set_visible(false)
-		interactable = false
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		if get_node_or_null("%PlayerPhantomCameraNoiseEmitter3D"):
+			if event.keycode == KEY_Q and event.is_pressed():
+				%PlayerPhantomCameraNoiseEmitter3D.emit()
 
+	if event is InputEventMouseMotion:
+		var pcam_rotation_degrees: Vector3
 
-func _input(event) -> void:
-	if not interactable: return
+		# Assigns the current 3D rotation of the SpringArm3D node - so it starts off where it is in the editor
+		pcam_rotation_degrees = _player_pcam.rotation_degrees
 
-	if event is InputEventKey and event.pressed:
-		if event.keycode == KEY_F:
-			var tween: Tween = get_tree().create_tween() \
-				.set_parallel(true) \
-				.set_trans(Tween.TRANS_QUART) \
-				.set_ease(Tween.EASE_IN_OUT) \
-				.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
-			if not is_interacting:
-				npc_pcam.priority = 20
-				tween.tween_property(player, "global_position", move_to_location, 0.6).set_trans(tween_transition)
-				tween.tween_property(dialogueLabel3D, "rotation", Vector3(deg_to_rad(-20), deg_to_rad(53), 0), 0.6).set_trans(tween_transition)
-			else:
-				npc_pcam.priority = 0
-				tween.tween_property(dialogueLabel3D, "rotation", dialogue_label_initial_rotation, 0.9)
-				player.movement_enabled = true
-			is_interacting = !is_interacting
+		# Change the X rotation
+		pcam_rotation_degrees.x -= event.relative.y * mouse_sensitivity
+
+		# Clamp the rotation in the X axis so it go over or under the target
+		pcam_rotation_degrees.x = clampf(pcam_rotation_degrees.x, min_pitch, max_pitch)
+
+		# Change the Y rotation value
+		pcam_rotation_degrees.y -= event.relative.x * mouse_sensitivity
+
+		# Sets the rotation to fully loop around its target, but witout going below or exceeding 0 and 360 degrees respectively
+		pcam_rotation_degrees.y = wrapf(pcam_rotation_degrees.y, min_yaw, max_yaw)
+
+		# Change the SpringArm3D node's rotation and rotate around its target
+		_player_pcam.rotation_degrees = pcam_rotation_degrees

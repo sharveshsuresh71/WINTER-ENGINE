@@ -1,54 +1,129 @@
+//----------------------------------------------------------------------------//
+//                                                                            //
+// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
+// and distributed under the MIT License (MIT).                               //
+//                                                                            //
+// Copyright (c) Guillaume Blanc                                              //
+//                                                                            //
+// Permission is hereby granted, free of charge, to any person obtaining a    //
+// copy of this software and associated documentation files (the "Software"), //
+// to deal in the Software without restriction, including without limitation  //
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
+// and/or sell copies of the Software, and to permit persons to whom the      //
+// Software is furnished to do so, subject to the following conditions:       //
+//                                                                            //
+// The above copyright notice and this permission notice shall be included in //
+// all copies or substantial portions of the Software.                        //
+//                                                                            //
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
+// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
+// DEALINGS IN THE SOFTWARE.                                                  //
+//                                                                            //
+//----------------------------------------------------------------------------//
 
-add_library(ozz_animation_offline
-  decimate.h
-  raw_animation.cc
-  raw_animation_archive.cc
-  raw_animation_utils.cc
-  animation_builder.cc
-  animation_optimizer.cc
-  additive_animation_builder.cc
-  motion_extractor.cc
-  raw_skeleton.cc
-  raw_skeleton_archive.cc
-  skeleton_builder.cc
-  raw_track.cc
-  raw_track_utils.cc
-  track_builder.cc
-  track_optimizer.cc)
+#include "ozz/animation/offline/track_optimizer.h"
 
-target_sources(ozz_animation_offline PUBLIC
-  FILE_SET HEADERS
-  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
-  FILES
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/export.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_animation.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_animation_utils.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/animation_builder.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/animation_optimizer.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/additive_animation_builder.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/motion_extractor.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_skeleton.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/skeleton_builder.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_track.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/raw_track_utils.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/track_builder.h
-    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/track_optimizer.h)
+#include <cassert>
+#include <cstddef>
 
-target_compile_definitions(ozz_animation_offline PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_ANIMOFFLINE_LIB>)
+// Internal include file
+#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
+#include "animation/offline/decimate.h"
+#include "ozz/animation/offline/raw_track.h"
+#include "ozz/base/maths/math_ex.h"
 
-target_include_directories(ozz_animation_offline PRIVATE ${PROJECT_SOURCE_DIR}/src)
+// Needs runtime track to access TrackPolicy.
+#include "ozz/animation/runtime/track.h"
 
-target_link_libraries(ozz_animation_offline PUBLIC ozz_animation)
+namespace ozz {
+namespace animation {
+namespace offline {
 
-set_target_properties(ozz_animation_offline PROPERTIES FOLDER "ozz")
+namespace {
 
-install(TARGETS ozz_animation_offline
-  DESTINATION lib
-  FILE_SET HEADERS DESTINATION include)
+template <typename _KeyFrame>
+struct Adapter {
+  typedef typename _KeyFrame::ValueType ValueType;
+  typedef typename animation::internal::TrackPolicy<ValueType> Policy;
 
-fuse_target("ozz_animation_offline")
+  bool Decimable(const _KeyFrame& _key) const {
+    // RawTrackInterpolation::kStep keyframes aren't optimized, as steps can't
+    // be interpolated.
+    return _key.interpolation != RawTrackInterpolation::kStep;
+  }
 
-add_subdirectory(tools) # tools target need to be defined before other targets that uses them
-add_subdirectory(fbx)
-add_subdirectory(gltf)
+  _KeyFrame Lerp(const _KeyFrame& _left, const _KeyFrame& _right,
+                 const _KeyFrame& _ref) const {
+    assert(Decimable(_ref));
+    const float alpha =
+        (_ref.ratio - _left.ratio) / (_right.ratio - _left.ratio);
+    assert(alpha >= 0.f && alpha <= 1.f);
+    const _KeyFrame key = {_ref.interpolation, _ref.ratio,
+                           Policy::Lerp(_left.value, _right.value, alpha)};
+    return key;
+  }
 
+  float Distance(const ValueType& _a, const ValueType& _b) const {
+    return Policy::Distance(_a, _b);
+  }
+
+  inline static ValueType identity() { return Policy::identity(); }
+};
+
+template <typename _Track>
+inline bool Optimize(float _tolerance, const _Track& _input, _Track* _output) {
+  if (!_output) {
+    return false;
+  }
+
+  if (&_input == _output) {
+    return false;
+  }
+
+  // Reset output animation to default.
+  *_output = _Track();
+
+  // Validate animation.
+  if (!_input.Validate()) {
+    return false;
+  }
+
+  // Copy name
+  _output->name = _input.name;
+
+  // Optimizes.
+  const Adapter<typename _Track::Keyframe> adapter;
+  _output->keyframes = Decimate(_input.keyframes, adapter, _tolerance);
+
+  // Output animation is always valid though.
+  return _output->Validate();
+}
+}  // namespace
+
+bool TrackOptimizer::operator()(const RawFloatTrack& _input,
+                                RawFloatTrack* _output) const {
+  return Optimize(tolerance, _input, _output);
+}
+bool TrackOptimizer::operator()(const RawFloat2Track& _input,
+                                RawFloat2Track* _output) const {
+  return Optimize(tolerance, _input, _output);
+}
+bool TrackOptimizer::operator()(const RawFloat3Track& _input,
+                                RawFloat3Track* _output) const {
+  return Optimize(tolerance, _input, _output);
+}
+bool TrackOptimizer::operator()(const RawFloat4Track& _input,
+                                RawFloat4Track* _output) const {
+  return Optimize(tolerance, _input, _output);
+}
+bool TrackOptimizer::operator()(const RawQuaternionTrack& _input,
+                                RawQuaternionTrack* _output) const {
+  return Optimize(1.f - std::cos(.5f * tolerance), _input, _output);
+}
+}  // namespace offline
+}  // namespace animation
+}  // namespace ozz

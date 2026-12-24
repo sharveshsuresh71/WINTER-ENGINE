@@ -25,19 +25,23 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/track_optimizer.h"
+#include "ozz/animation/offline/animation_optimizer.h"
 
 #include <cassert>
 #include <cstddef>
+#include <functional>
 
 // Internal include file
 #define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
 #include "animation/offline/decimate.h"
-#include "ozz/animation/offline/raw_track.h"
+#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/animation/offline/raw_animation_utils.h"
+#include "ozz/animation/runtime/skeleton.h"
+#include "ozz/animation/runtime/skeleton_utils.h"
+#include "ozz/base/containers/stack.h"
+#include "ozz/base/containers/vector.h"
+#include "ozz/base/maths/math_constant.h"
 #include "ozz/base/maths/math_ex.h"
-
-// Needs runtime track to access TrackPolicy.
-#include "ozz/animation/runtime/track.h"
 
 namespace ozz {
 namespace animation {
@@ -45,37 +49,207 @@ namespace offline {
 
 namespace {
 
-template <typename _KeyFrame>
-struct Adapter {
-  typedef typename _KeyFrame::ValueType ValueType;
-  typedef typename animation::internal::TrackPolicy<ValueType> Policy;
+AnimationOptimizer::Setting GetJointSetting(
+    const AnimationOptimizer& _optimizer, int _joint) {
+  AnimationOptimizer::Setting setting = _optimizer.setting;
+  AnimationOptimizer::JointsSetting::const_iterator it =
+      _optimizer.joints_setting_override.find(_joint);
+  if (it != _optimizer.joints_setting_override.end()) {
+    setting = it->second;
+  }
+  return setting;
+}
 
-  bool Decimable(const _KeyFrame& _key) const {
-    // RawTrackInterpolation::kStep keyframes aren't optimized, as steps can't
-    // be interpolated.
-    return _key.interpolation != RawTrackInterpolation::kStep;
+struct HierarchyBuilder {
+  HierarchyBuilder(const RawAnimation* _animation, const Skeleton* _skeleton,
+                   const AnimationOptimizer* _optimizer)
+      : specs(_animation->tracks.size()),
+        animation(_animation),
+        optimizer(_optimizer) {
+    assert(_animation->num_tracks() == _skeleton->num_joints());
+
+    // Computes hierarchical scale, iterating skeleton forward (root to
+    // leaf).
+    IterateJointsDF(*_skeleton,
+                    std::bind(&HierarchyBuilder::ComputeScaleForward, this,
+                              std::placeholders::_1, std::placeholders::_2));
+
+    // Computes hierarchical length, iterating skeleton backward (leaf to root).
+    IterateJointsDFReverse(
+        *_skeleton, std::bind(&HierarchyBuilder::ComputeLengthBackward, this,
+                              std::placeholders::_1, std::placeholders::_2));
   }
 
-  _KeyFrame Lerp(const _KeyFrame& _left, const _KeyFrame& _right,
-                 const _KeyFrame& _ref) const {
-    assert(Decimable(_ref));
-    const float alpha =
-        (_ref.ratio - _left.ratio) / (_right.ratio - _left.ratio);
-    assert(alpha >= 0.f && alpha <= 1.f);
-    const _KeyFrame key = {_ref.interpolation, _ref.ratio,
-                           Policy::Lerp(_left.value, _right.value, alpha)};
-    return key;
+  struct Spec {
+    float length;  // Length of a joint hierarchy (max of all child).
+    float scale;   // Scale of a joint hierarchy (accumulated from all parents).
+    float tolerance;  // Tolerance of a joint hierarchy (min of all child).
+  };
+
+  // Defines the length of a joint hierarchy (of all child).
+  ozz::vector<Spec> specs;
+
+ private:
+  // Extracts maximum translations and scales for each track/joint.
+  void ComputeScaleForward(int _joint, int _parent) {
+    Spec& joint_spec = specs[_joint];
+
+    // Compute joint maximum animated scale.
+    float max_scale = 0.f;
+    const RawAnimation::JointTrack& track = animation->tracks[_joint];
+    if (track.scales.size() != 0) {
+      for (size_t j = 0; j < track.scales.size(); ++j) {
+        const math::Float3& scale = track.scales[j].value;
+        const float max_element = math::Max(
+            math::Max(std::abs(scale.x), std::abs(scale.y)), std::abs(scale.z));
+        max_scale = math::Max(max_scale, max_element);
+      }
+    } else {
+      max_scale = 1.f;  // Default scale.
+    }
+
+    // Accumulate with parent scale.
+    joint_spec.scale = max_scale;
+    if (_parent != Skeleton::kNoParent) {
+      const Spec& parent_spec = specs[_parent];
+      joint_spec.scale *= parent_spec.scale;
+    }
+
+    // Computes self setting distance and tolerance.
+    // Distance is now scaled with accumulated parent scale.
+    const AnimationOptimizer::Setting setting =
+        GetJointSetting(*optimizer, _joint);
+    joint_spec.length = setting.distance * specs[_joint].scale;
+    joint_spec.tolerance = setting.tolerance;
   }
 
-  float Distance(const ValueType& _a, const ValueType& _b) const {
-    return Policy::Distance(_a, _b);
+  // Propagate child translations back to the root.
+  void ComputeLengthBackward(int _joint, int _parent) {
+    // Self translation doesn't matter if joint has no parent.
+    if (_parent == Skeleton::kNoParent) {
+      return;
+    }
+
+    // Compute joint maximum animated length.
+    float max_length_sq = 0.f;
+    const RawAnimation::JointTrack& track = animation->tracks[_joint];
+    for (size_t j = 0; j < track.translations.size(); ++j) {
+      max_length_sq =
+          math::Max(max_length_sq, LengthSqr(track.translations[j].value));
+    }
+    const float max_length = std::sqrt(max_length_sq);
+
+    const Spec& joint_spec = specs[_joint];
+    Spec& parent_spec = specs[_parent];
+
+    // Set parent hierarchical spec to its most impacting child, aka max
+    // length and min tolerance.
+    parent_spec.length = math::Max(
+        parent_spec.length, joint_spec.length + max_length * parent_spec.scale);
+    parent_spec.tolerance =
+        math::Min(parent_spec.tolerance, joint_spec.tolerance);
   }
 
-  inline static ValueType identity() { return Policy::identity(); }
+  // Disables copy and assignment.
+  HierarchyBuilder(const HierarchyBuilder&);
+  void operator=(const HierarchyBuilder&);
+
+  // Targeted animation.
+  const RawAnimation* animation;
+
+  // Usefull to access settings and compute hierarchy length.
+  const AnimationOptimizer* optimizer;
 };
 
-template <typename _Track>
-inline bool Optimize(float _tolerance, const _Track& _input, _Track* _output) {
+class PositionAdapter {
+ public:
+  PositionAdapter(float _scale) : scale_(_scale) {}
+  bool Decimable(const RawAnimation::TranslationKey&) const { return true; }
+  RawAnimation::TranslationKey Lerp(
+      const RawAnimation::TranslationKey& _left,
+      const RawAnimation::TranslationKey& _right,
+      const RawAnimation::TranslationKey& _ref) const {
+    const float alpha = (_ref.time - _left.time) / (_right.time - _left.time);
+    assert(alpha >= 0.f && alpha <= 1.f);
+    const RawAnimation::TranslationKey key = {
+        _ref.time, LerpTranslation(_left.value, _right.value, alpha)};
+    return key;
+  }
+  float Distance(const RawAnimation::TranslationKey::Value& _a,
+                 const RawAnimation::TranslationKey::Value& _b) const {
+    return Length(_a - _b) * scale_;
+  }
+  inline static RawAnimation::TranslationKey::Value identity() {
+    return RawAnimation::TranslationKey::identity();
+  }
+
+ private:
+  float scale_;
+};
+
+class RotationAdapter {
+ public:
+  RotationAdapter(float _radius) : radius_(_radius) {}
+  bool Decimable(const RawAnimation::RotationKey&) const { return true; }
+  RawAnimation::RotationKey Lerp(const RawAnimation::RotationKey& _left,
+                                 const RawAnimation::RotationKey& _right,
+                                 const RawAnimation::RotationKey& _ref) const {
+    const float alpha = (_ref.time - _left.time) / (_right.time - _left.time);
+    assert(alpha >= 0.f && alpha <= 1.f);
+    const RawAnimation::RotationKey key = {
+        _ref.time, LerpRotation(_left.value, _right.value, alpha)};
+    return key;
+  }
+  float Distance(const RawAnimation::RotationKey::Value& _left,
+                 const RawAnimation::RotationKey::Value& _right) const {
+    // Compute the shortest unsigned angle between the 2 quaternions.
+    // cos_half_angle is w component of a-1 * b.
+    const float cos_half_angle = Dot(_left, _right);
+    const float sine_half_angle =
+        std::sqrt(1.f - math::Min(1.f, cos_half_angle * cos_half_angle));
+    // Deduces distance between 2 points on a circle with radius and a given
+    // angle. Using half angle helps as it allows to have a right-angle
+    // triangle.
+    const float distance = 2.f * sine_half_angle * radius_;
+    return distance;
+  }
+  inline static RawAnimation::RotationKey::Value identity() {
+    return RawAnimation::RotationKey::identity();
+  }
+
+ private:
+  float radius_;
+};
+
+class ScaleAdapter {
+ public:
+  ScaleAdapter(float _length) : length_(_length) {}
+  bool Decimable(const RawAnimation::ScaleKey&) const { return true; }
+  RawAnimation::ScaleKey Lerp(const RawAnimation::ScaleKey& _left,
+                              const RawAnimation::ScaleKey& _right,
+                              const RawAnimation::ScaleKey& _ref) const {
+    const float alpha = (_ref.time - _left.time) / (_right.time - _left.time);
+    assert(alpha >= 0.f && alpha <= 1.f);
+    const RawAnimation::ScaleKey key = {
+        _ref.time, LerpScale(_left.value, _right.value, alpha)};
+    return key;
+  }
+  float Distance(const RawAnimation::ScaleKey::Value& _left,
+                 const RawAnimation::ScaleKey::Value& _right) const {
+    return Length(_left - _right) * length_;
+  }
+  inline static RawAnimation::ScaleKey::Value identity() {
+    return RawAnimation::ScaleKey::identity();
+  }
+
+ private:
+  float length_;
+};
+}  // namespace
+
+bool AnimationOptimizer::operator()(const RawAnimation& _input,
+                                    const Skeleton& _skeleton,
+                                    RawAnimation* _output) const {
   if (!_output) {
     return false;
   }
@@ -85,44 +259,53 @@ inline bool Optimize(float _tolerance, const _Track& _input, _Track* _output) {
   }
 
   // Reset output animation to default.
-  *_output = _Track();
+  *_output = RawAnimation();
 
   // Validate animation.
   if (!_input.Validate()) {
     return false;
   }
 
-  // Copy name
-  _output->name = _input.name;
+  const int num_tracks = _input.num_tracks();
 
-  // Optimizes.
-  const Adapter<typename _Track::Keyframe> adapter;
-  _output->keyframes = Decimate(_input.keyframes, adapter, _tolerance);
+  // Validates the skeleton matches the animation.
+  if (num_tracks != _skeleton.num_joints()) {
+    return false;
+  }
+
+  // First computes bone lengths, that will be used when filtering.
+  const HierarchyBuilder hierarchy(&_input, &_skeleton, this);
+
+  // Rebuilds output animation.
+  _output->name = _input.name;
+  _output->duration = _input.duration;
+  _output->tracks.resize(num_tracks);
+
+  for (int i = 0; i < num_tracks; ++i) {
+    const RawAnimation::JointTrack& input = _input.tracks[i];
+    RawAnimation::JointTrack& output = _output->tracks[i];
+
+    // Gets joint specs back.
+    const float joint_length = hierarchy.specs[i].length;
+    const int parent = _skeleton.joint_parents()[i];
+    const float parent_scale =
+        (parent != Skeleton::kNoParent) ? hierarchy.specs[parent].scale : 1.f;
+    const float tolerance = hierarchy.specs[i].tolerance;
+
+    // Filters independently T, R and S tracks.
+    // This joint translation is affected by parent scale.
+    const PositionAdapter tadap(parent_scale);
+    output.translations = Decimate(input.translations, tadap, tolerance);
+    // This joint rotation affects children translations/length.
+    const RotationAdapter radap(joint_length);
+    output.rotations = Decimate(input.rotations, radap, tolerance);
+    // This joint scale affects children translations/length.
+    const ScaleAdapter sadap(joint_length);
+    output.scales = Decimate(input.scales, sadap, tolerance);
+  }
 
   // Output animation is always valid though.
   return _output->Validate();
-}
-}  // namespace
-
-bool TrackOptimizer::operator()(const RawFloatTrack& _input,
-                                RawFloatTrack* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat2Track& _input,
-                                RawFloat2Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat3Track& _input,
-                                RawFloat3Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat4Track& _input,
-                                RawFloat4Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawQuaternionTrack& _input,
-                                RawQuaternionTrack* _output) const {
-  return Optimize(1.f - std::cos(.5f * tolerance), _input, _output);
 }
 }  // namespace offline
 }  // namespace animation

@@ -25,138 +25,116 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/additive_animation_builder.h"
+#include "ozz/animation/offline/raw_track_utils.h"
 
-#include <cassert>
-#include <cstddef>
+#include <algorithm>
+#include <limits>
 
-#include "ozz/animation/offline/raw_animation.h"
-#include "ozz/base/maths/transform.h"
+// Needs runtime track to access TrackPolicy.
+#include "ozz/animation/runtime/track.h"
 
 namespace ozz {
 namespace animation {
+
+using internal::TrackPolicy;
+
 namespace offline {
 
 namespace {
-template <typename _RawTrack, typename _RefType, typename _MakeDelta>
-void MakeDelta(const _RawTrack& _src, const _RefType& reference,
-               const _MakeDelta& _make_delta, _RawTrack* _dest) {
-  _dest->reserve(_src.size());
 
-  // Early out if no key.
-  if (_src.empty()) {
-    return;
+// Less comparator, used by search algorithm to walk through track sorted
+// keyframes
+template <typename _Key>
+bool TrackLess(const _Key& _left, const _Key& _right) {
+  return _left.ratio < _right.ratio;
+}
+
+template <typename _Key>
+typename _Key::ValueType TrackLerp(const _Key& _left, const _Key& _right,
+                                   float _alpha) {
+  if (_left.interpolation == RawTrackInterpolation::kStep && _alpha < 1.f) {
+    return _left.value;
   }
+  return TrackPolicy<typename _Key::ValueType>::Lerp(_left.value, _right.value,
+                                                     _alpha);
+}
 
-  // Copy animation keys.
-  for (size_t i = 0; i < _src.size(); ++i) {
-    const typename _RawTrack::value_type delta = {
-        _src[i].time, _make_delta(reference, _src[i].value)};
-    _dest->push_back(delta);
+template <>
+math::Quaternion TrackLerp(const RawQuaternionTrack::Keyframe& _left,
+                           const RawQuaternionTrack::Keyframe& _right,
+                           float _alpha) {
+  if (_left.interpolation == RawTrackInterpolation::kStep && _alpha < 1.f) {
+    return _left.value;
   }
+  // Fix quaternion interpolation to always use the shortest path.
+  const auto& lq = _left.value;
+  auto rq = _right.value;
+  const float dot = lq.x * rq.x + lq.y * rq.y + lq.z * rq.z + lq.w * rq.w;
+  if (dot < 0.f) {
+    rq = -rq;
+  }
+  return TrackPolicy<math::Quaternion>::Lerp(lq, rq, _alpha);
 }
 
-math::Float3 MakeDeltaTranslation(const math::Float3& _reference,
-                                  const math::Float3& _value) {
-  return _value - _reference;
-}
+template <typename _Keyframes>
+typename _Keyframes::value_type::ValueType _SampleTrack(
+    const _Keyframes& _keyframes, float _ratio) {
+  using Keyframe = typename _Keyframes::value_type;
+  if (_keyframes.size() == 0) {
+    // Return identity if there's no key for this track.
+    return TrackPolicy<typename Keyframe::ValueType>::identity();
+  } else if (_ratio <= _keyframes.front().ratio) {
+    // Returns the first keyframe if _time is before the first keyframe.
+    return _keyframes.front().value;
+  } else if (_ratio >= _keyframes.back().ratio) {
+    // Returns the last keyframe if _time is before the last keyframe.
+    return _keyframes.back().value;
+  } else {
+    // Needs to interpolate the 2 keyframes before and after _time.
+    assert(_keyframes.size() >= 2);
 
-math::Quaternion MakeDeltaRotation(const math::Quaternion& _reference,
-                                   const math::Quaternion& _value) {
-  return Conjugate(_reference) * _value;
-}
+    // First find the 2 keys.
+    typename _Keyframes::value_type cmp;
+    cmp.ratio = _ratio;
+    auto it = std::lower_bound(array_begin(_keyframes), array_end(_keyframes),
+                               cmp, TrackLess<Keyframe>);
+    assert(it > array_begin(_keyframes) && it < array_end(_keyframes));
 
-math::Float3 MakeDeltaScale(const math::Float3& _reference,
-                            const math::Float3& _value) {
-  return _value / _reference;
+    // Then interpolate them at t = _time.
+    const auto& right = it[0];
+    const auto& left = it[-1];
+    const float alpha = (_ratio - left.ratio) / (right.ratio - left.ratio);
+    return TrackLerp(left, right, alpha);
+  }
 }
 }  // namespace
 
-bool AdditiveAnimationBuilder::operator()(const RawAnimation& _input,
-                                          RawAnimation* _output) const {
-  if (!_output) {
-    return false;
-  }
-  // Reset output animation to default.
-  *_output = RawAnimation();
-
-  // Validate animation.
-  if (!_input.Validate()) {
+template <typename _RawTrack>
+bool SampleTrack(const _RawTrack& _track, float _ratio,
+                 typename _RawTrack::ValueType* _value) {
+  if (!_track.Validate()) {
     return false;
   }
 
-  // Rebuilds output animation.
-  _output->name = _input.name;
-  _output->duration = _input.duration;
-  _output->tracks.resize(_input.tracks.size());
-
-  for (size_t i = 0; i < _input.tracks.size(); ++i) {
-    const RawAnimation::JointTrack& track_in = _input.tracks[i];
-    RawAnimation::JointTrack& track_out = _output->tracks[i];
-
-    const RawAnimation::JointTrack::Translations& translations =
-        track_in.translations;
-    const math::Float3 ref_translation =
-        translations.size() > 0 ? translations[0].value : math::Float3::zero();
-
-    const RawAnimation::JointTrack::Rotations& rotations = track_in.rotations;
-    const math::Quaternion ref_rotation = rotations.size() > 0
-                                              ? rotations[0].value
-                                              : math::Quaternion::identity();
-
-    const RawAnimation::JointTrack::Scales& scales = track_in.scales;
-    const math::Float3 ref_scale =
-        scales.size() > 0 ? scales[0].value : math::Float3::one();
-
-    MakeDelta(translations, ref_translation, MakeDeltaTranslation,
-              &track_out.translations);
-    MakeDelta(rotations, ref_rotation, MakeDeltaRotation, &track_out.rotations);
-    MakeDelta(scales, ref_scale, MakeDeltaScale, &track_out.scales);
-  }
-
-  // Output animation is always valid though.
-  return _output->Validate();
+  *_value = _SampleTrack(_track.keyframes, _ratio);
+  return true;
 }
 
-bool AdditiveAnimationBuilder::operator()(
-    const RawAnimation& _input,
-    const span<const math::Transform>& _reference_pose,
-    RawAnimation* _output) const {
-  if (!_output) {
-    return false;
-  }
-
-  // Reset output animation to default.
-  *_output = RawAnimation();
-
-  // Validate animation.
-  if (!_input.Validate()) {
-    return false;
-  }
-
-  // The reference pose must have at least the same number of
-  // tracks as the raw animation.
-  if (_input.num_tracks() > static_cast<int>(_reference_pose.size())) {
-    return false;
-  }
-
-  // Rebuilds output animation.
-  _output->name = _input.name;
-  _output->duration = _input.duration;
-  _output->tracks.resize(_input.tracks.size());
-
-  for (size_t i = 0; i < _input.tracks.size(); ++i) {
-    MakeDelta(_input.tracks[i].translations, _reference_pose[i].translation,
-              MakeDeltaTranslation, &_output->tracks[i].translations);
-    MakeDelta(_input.tracks[i].rotations, _reference_pose[i].rotation,
-              MakeDeltaRotation, &_output->tracks[i].rotations);
-    MakeDelta(_input.tracks[i].scales, _reference_pose[i].scale, MakeDeltaScale,
-              &_output->tracks[i].scales);
-  }
-
-  // Output animation is always valid though.
-  return _output->Validate();
-}
+// Explicitly instantiate supported raw tracks sampling functions.
+template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloatTrack& _track,
+                                              float _ratio, float* _value);
+template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat2Track& _track,
+                                              float _ratio,
+                                              math::Float2* _value);
+template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat3Track& _track,
+                                              float _ratio,
+                                              math::Float3* _value);
+template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawFloat4Track& _track,
+                                              float _ratio,
+                                              math::Float4* _value);
+template OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawQuaternionTrack& _track,
+                                              float _ratio,
+                                              math::Quaternion* _value);
 
 }  // namespace offline
 }  // namespace animation

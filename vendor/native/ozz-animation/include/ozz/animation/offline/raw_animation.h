@@ -25,136 +25,95 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_
 
 #include "ozz/animation/offline/export.h"
-#include "ozz/base/containers/string.h"
+#include "ozz/animation/offline/raw_animation.h"
 #include "ozz/base/containers/vector.h"
-#include "ozz/base/io/archive_traits.h"
-#include "ozz/base/maths/quaternion.h"
-#include "ozz/base/maths/vec_float.h"
+#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/maths/transform.h"
+#include "ozz/base/span.h"
 
 namespace ozz {
 namespace animation {
+class Skeleton;
 namespace offline {
 
-// Offline animation type.
-// This animation type is not intended to be used in run time. It is used to
-// define the offline animation object that can be converted to the runtime
-// animation using the AnimationBuilder.
-// This animation structure exposes tracks of keyframes. Keyframes are defined
-// with a time and a value which can either be a translation (3 float x, y, z),
-// a rotation (a quaternion) or scale coefficient (3 floats x, y, z). Tracks are
-// defined as a set of three different std::vectors (translation, rotation and
-// scales). Animation structure is then a vector of tracks, along with a
-// duration value.
-// Finally the RawAnimation structure exposes Validate() function to check that
-// it is valid, meaning that all the following rules are respected:
-//  1. Animation duration is greater than 0.
-//  2. Keyframes' time are sorted in a strict ascending order.
-//  3. Keyframes' time are all within [0,animation duration] range.
-// Animations that would fail this validation will fail to be converted by the
-// AnimationBuilder.
-struct OZZ_ANIMOFFLINE_DLL RawAnimation {
-  // Constructs a valid RawAnimation with a 1s default duration.
-  RawAnimation();
+// Translation interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Float3 LerpTranslation(const math::Float3& _a,
+                                                 const math::Float3& _b,
+                                                 float _alpha);
 
-  // Tests for *this validity.
-  // Returns true if animation data (duration, tracks) is valid:
-  //  1. Animation duration is greater than 0.
-  //  2. Keyframes' time are sorted in a strict ascending order.
-  //  3. Keyframes' time are all within [0,animation duration] range.
-  bool Validate() const;
+// Rotation interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Quaternion LerpRotation(const math::Quaternion& _a,
+                                                  const math::Quaternion& _b,
+                                                  float _alpha);
 
-  // Get the estimated animation's size in bytes.
-  size_t size() const;
+// Scale interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Float3 LerpScale(const math::Float3& _a,
+                                           const math::Float3& _b,
+                                           float _alpha);
 
-  // Defines a raw translation key frame.
-  struct TranslationKey {
-    // Key frame time.
-    float time;
+// Samples a RawAnimation track. This function shall be used for offline
+// purpose. Use ozz::animation::Animation and ozz::animation::SamplingJob for
+// runtime purpose.
+// Returns false if track is invalid.
+OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawAnimation::JointTrack& _track,
+                                     float _time,
+                                     ozz::math::Transform* _transform);
 
-    // Key frame value.
-    typedef math::Float3 Value;
-    Value value;
+// Samples a RawAnimation. This function shall be used for offline
+// purpose. Use ozz::animation::Animation and ozz::animation::SamplingJob for
+// runtime purpose.
+// _animation must be valid.
+// Returns false output range is too small or animation is invalid.
+OZZ_ANIMOFFLINE_DLL bool SampleAnimation(
+    const RawAnimation& _animation, float _time,
+    const span<ozz::math::Transform>& _transforms);
 
-    // Provides identity transformation for a translation key.
-    static math::Float3 identity() { return math::Float3::zero(); }
-  };
+// Samples a RawAnimation track in model space. This function shall be used for
+// offline purpose. Use ozz::animation::Animation and
+// ozz::animation::SamplingJob and ozz::animation::LocalToModel for runtime
+// purpose.
+// Returns true if valid, and pairs of keyframes as time and transformation
+// matrix.
+OZZ_ANIMOFFLINE_DLL
+std::pair<bool, ozz::vector<std::pair<float, math::Float4x4>>>
+SampleTrackModelSpace(const RawAnimation& _animation,
+                      const ozz::animation::Skeleton& _skeleton, int _joint);
 
-  // Defines a raw rotation key frame.
-  struct RotationKey {
-    // Key frame time.
-    float time;
+// Get the union of all keyframe times from a valid RawAnimation.
+OZZ_ANIMOFFLINE_DLL std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation);
 
-    // Key frame value.
-    typedef math::Quaternion Value;
-    math::Quaternion value;
+// Get the union of all keyframe times of specific joints from a valid
+// RawAnimation.
+OZZ_ANIMOFFLINE_DLL std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation, const ozz::span<const int16_t>& _joints);
 
-    // Provides identity transformation for a rotation key.
-    static math::Quaternion identity() { return math::Quaternion::identity(); }
-  };
+// Implement fixed rate keyframe time iteration. This utility purpose is to
+// ensure that sampling goes strictly from 0 to duration, and that period
+// between consecutive time samples have a fixed period.
+// This sounds trivial, but floating point error could occur if keyframe time
+// was accumulated for a long duration.
+class OZZ_ANIMOFFLINE_DLL FixedRateSamplingTime {
+ public:
+  FixedRateSamplingTime(float _duration, float _frequency);
 
-  // Defines a raw scaling key frame.
-  struct ScaleKey {
-    // Key frame time.
-    float time;
+  float time(size_t _key) const {
+    assert(_key < num_keys_);
+    return ozz::math::Min(_key * period_, duration_);
+  }
 
-    // Key frame value.
-    typedef math::Float3 Value;
-    math::Float3 value;
+  size_t num_keys() const { return num_keys_; }
 
-    // Provides identity transformation for a scale key.
-    static math::Float3 identity() { return math::Float3::one(); }
-  };
-
-  // Defines a track of key frames for a bone, including translation, rotation
-  // and scale.
-  struct JointTrack {
-    typedef ozz::vector<TranslationKey> Translations;
-    Translations translations;
-    typedef ozz::vector<RotationKey> Rotations;
-    Rotations rotations;
-    typedef ozz::vector<ScaleKey> Scales;
-    Scales scales;
-
-    // Validates track. See RawAnimation::Validate for more details.
-    // Use an infinite value for _duration if unknown. This will validate
-    // keyframe orders, but not maximum duration.
-    bool Validate(float _duration) const;
-  };
-
-  // Returns the number of tracks of this animation.
-  int num_tracks() const { return static_cast<int>(tracks.size()); }
-
-  // Stores per joint JointTrack, ie: per joint animation key-frames.
-  // tracks_.size() gives the number of animated joints.
-  ozz::vector<JointTrack> tracks;
-
-  // The duration of the animation. All the keys of a valid RawAnimation are in
-  // the range [0,duration].
-  float duration;
-
-  // Name of the animation.
-  ozz::string name;
+ private:
+  float duration_;
+  float period_;
+  size_t num_keys_;
 };
 }  // namespace offline
 }  // namespace animation
-namespace io {
-OZZ_IO_TYPE_VERSION(3, animation::offline::RawAnimation)
-OZZ_IO_TYPE_TAG("ozz-raw_animation", animation::offline::RawAnimation)
-
-// Should not be called directly but through io::Archive << and >> operators.
-template <>
-struct OZZ_ANIMOFFLINE_DLL Extern<animation::offline::RawAnimation> {
-  static void Save(OArchive& _archive,
-                   const animation::offline::RawAnimation* _animations,
-                   size_t _count);
-  static void Load(IArchive& _archive,
-                   animation::offline::RawAnimation* _animations, size_t _count,
-                   uint32_t _version);
-};
-}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_H_
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_

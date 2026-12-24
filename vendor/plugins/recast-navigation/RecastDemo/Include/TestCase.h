@@ -18,52 +18,33 @@
 
 #pragma once
 
-#include "DetourNavMesh.h"
-
-#include <cstdint>
-#include <string>
 #include <vector>
 
-class TestCase
+/// A spatially-partitioned mesh (k/d tree),
+/// where each node contains at max trisPerChunk triangles.
+struct PartitionedMesh
 {
-	enum class TestType : uint8_t
+	struct Node
 	{
-		PATHFIND,
-		RAYCAST
+		// xy bounds
+		float bmin[2];
+		float bmax[2];
+
+		int triIndex;
+		int numTris;
 	};
 
-	struct Test
-	{
-		TestCase::TestType type{};
-		float spos[3]{};
-		float epos[3]{};
-		float nspos[3]{};
-		float nepos[3]{};
-		float radius = 0;
-		unsigned short includeFlags = 0;
-		unsigned short excludeFlags = 0;
-		bool expand = false;
+	std::vector<Node> nodes{};
+	int nnodes = 0;
 
-		std::vector<float> straight {};
-		std::vector<dtPolyRef*> polys {};
+	std::vector<int> tris{};
+	int maxTrisPerChunk = 0;
 
-		int findNearestPolyTime = 0;
-		int findPathTime = 0;
-		int findStraightPathTime = 0;
-	};
+	void PartitionMesh(const float* verts, const int* tris, int numTris, int trisPerChunk);
 
-	std::vector<Test> tests;
+	/// Finds the chunk indices that overlap the input rectangle.
+	void GetNodesOverlappingRect(float bmin[2], float bmax[2], std::vector<int>& outNodes) const;
 
-	void resetTimes();
-
-public:
-	bool load(const std::string& filePath);
-
-	std::string sampleName;
-	std::string geomFileName;
-
-	void doTests(class dtNavMesh* navmesh, class dtNavMeshQuery* navquery);
-
-	void render();
-	bool renderOverlay();
+	/// Returns the chunk indices which overlap the input segment.
+	void GetNodesOverlappingSegment(float start[2], float end[2], std::vector<int>& outNodes) const;
 };

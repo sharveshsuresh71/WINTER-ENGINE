@@ -25,53 +25,74 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
+#include "ozz/base/maths/math_constant.h"
+#include "ozz/base/maths/math_ex.h"
+
 #include "gtest/gtest.h"
+
 #include "ozz/base/gtest_helper.h"
-#include "ozz/base/maths/rect.h"
 
-TEST(RectInt, ozz_math) {
-  EXPECT_EQ(ozz::math::RectInt{}.left, 0);
-  EXPECT_EQ(ozz::math::RectInt{}.bottom, 0);
-  EXPECT_EQ(ozz::math::RectInt{}.width, 0);
-  EXPECT_EQ(ozz::math::RectInt{}.height, 0);
-  EXPECT_EQ(ozz::math::RectInt{}.right(), 0);
-  EXPECT_EQ(ozz::math::RectInt{}.top(), 0);
-
-  ozz::math::RectInt rect{10, 20, 30, 40};
-  EXPECT_EQ(rect.left, 10);
-  EXPECT_EQ(rect.bottom, 20);
-  EXPECT_EQ(rect.width, 30);
-  EXPECT_EQ(rect.height, 40);
-  EXPECT_EQ(rect.right(), 40);
-  EXPECT_EQ(rect.top(), 60);
-
-  EXPECT_TRUE(rect.is_inside(10, 20));
-  EXPECT_TRUE(rect.is_inside(39, 59));
-
-  EXPECT_FALSE(rect.is_inside(9, 20));
-  EXPECT_FALSE(rect.is_inside(10, 19));
-  EXPECT_FALSE(rect.is_inside(40, 59));
-  EXPECT_FALSE(rect.is_inside(39, 60));
+TEST(Trigonometry, ozz_math_ex) {
+  EXPECT_FLOAT_EQ(ozz::math::kPi, 3.1415926535897932384626433832795f);
+  EXPECT_FLOAT_EQ(ozz::math::kPi * ozz::math::kRadianToDegree, 180.f);
+  EXPECT_FLOAT_EQ(180.f * ozz::math::kDegreeToRadian, ozz::math::kPi);
 }
 
-TEST(RectFloat, ozz_math) {
-  EXPECT_EQ(ozz::math::RectFloat{}.left, 0.f);
-  EXPECT_EQ(ozz::math::RectFloat{}.bottom, 0.f);
-  EXPECT_EQ(ozz::math::RectFloat{}.width, 0.f);
-  EXPECT_EQ(ozz::math::RectFloat{}.height, 0.f);
-  EXPECT_EQ(ozz::math::RectFloat{}.right(), 0.f);
-  EXPECT_EQ(ozz::math::RectFloat{}.top(), 0.f);
+TEST(FloatArithmetic, ozz_math_ex) {
+  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 0.f), 0.f);
+  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 1.f), 1.f);
+  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, .3f), .3f);
+  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, 12.f), 12.f);
+  EXPECT_FLOAT_EQ(ozz::math::Lerp(0.f, 1.f, -12.f), -12.f);
+}
 
-  ozz::math::RectFloat rect{10.f, 20.f, 30.f, 40.f};
+TEST(FloatComparison, ozz_math_ex) {
+  const float a = {.5f};
+  const float b = {4.f};
+  const float c = {2.f};
 
-  EXPECT_FLOAT_EQ(rect.right(), 40.f);
-  EXPECT_FLOAT_EQ(rect.top(), 60.f);
+  const float min = ozz::math::Min(a, b);
+  EXPECT_FLOAT_EQ(min, a);
 
-  EXPECT_TRUE(rect.is_inside(10.f, 20.f));
-  EXPECT_TRUE(rect.is_inside(39.f, 59.f));
+  const float max = ozz::math::Max(a, b);
+  EXPECT_FLOAT_EQ(max, b);
 
-  EXPECT_FALSE(rect.is_inside(9.f, 20.f));
-  EXPECT_FALSE(rect.is_inside(10.f, 19.f));
-  EXPECT_FALSE(rect.is_inside(40.f, 59.f));
-  EXPECT_FALSE(rect.is_inside(39.f, 60.f));
+  const float clamp = ozz::math::Clamp(a, c, b);
+  EXPECT_FLOAT_EQ(clamp, c);
+
+  const float clamp0 = ozz::math::Clamp(a, b, c);
+  EXPECT_FLOAT_EQ(clamp0, c);
+
+  const float clamp1 = ozz::math::Clamp(c, a, b);
+  EXPECT_FLOAT_EQ(clamp1, c);
+}
+
+TEST(Select, ozz_math_ex) {
+  int a = -27, b = 46;
+  int *pa = &a, *pb = &b;
+  int *cpa = &a, *cpb = &b;
+
+  {  // Integer select
+    EXPECT_EQ(ozz::math::Select(true, a, b), a);
+    EXPECT_EQ(ozz::math::Select(true, b, a), b);
+    EXPECT_EQ(ozz::math::Select(false, a, b), b);
+  }
+
+  {  // Float select
+    EXPECT_FLOAT_EQ(ozz::math::Select(true, 46.f, 27.f), 46.f);
+    EXPECT_FLOAT_EQ(ozz::math::Select(false, 99.f, 46.f), 46.f);
+  }
+
+  {  // Pointer select
+    EXPECT_EQ(ozz::math::Select(true, pa, pb), pa);
+    EXPECT_EQ(ozz::math::Select(true, pb, pa), pb);
+    EXPECT_EQ(ozz::math::Select(false, pa, pb), pb);
+  }
+
+  {  // Const pointer select
+    EXPECT_EQ(ozz::math::Select(true, cpa, cpb), cpa);
+    EXPECT_EQ(ozz::math::Select(true, cpb, cpa), cpb);
+    EXPECT_EQ(ozz::math::Select(false, cpa, cpb), cpb);
+    EXPECT_EQ(ozz::math::Select(false, pa, cpb), cpb);
+  }
 }

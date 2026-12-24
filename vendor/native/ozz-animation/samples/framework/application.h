@@ -25,234 +25,118 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_SAMPLES_FRAMEWORK_APPLICATION_H_
-#define OZZ_SAMPLES_FRAMEWORK_APPLICATION_H_
+#ifndef OZZ_SAMPLES_FRAMEWORK_MOTION_UTILS_H_
+#define OZZ_SAMPLES_FRAMEWORK_MOTION_UTILS_H_
 
-#include <cstddef>
-
-#include "ozz/base/containers/string.h"
-#include "ozz/base/maths/vec_float.h"
-#include "ozz/base/memory/unique_ptr.h"
-
-// Forward declaration of GLFW window type (avoids including GLFW in public
-// API).
-struct GLFWwindow;
+#include "ozz/animation/runtime/track.h"
+#include "ozz/base/maths/transform.h"
+#include "ozz/base/span.h"
 
 namespace ozz {
 namespace math {
 struct Float4x4;
-struct Box;
-}  // namespace math
+}
 namespace sample {
-
-class ImGui;
 class Renderer;
-class Record;
 
-namespace internal {
-class ImGuiImpl;
-class RendererImpl;
-class Camera;
-class Shooter;
-}  // namespace internal
-
-// Screen resolution settings.
-struct Resolution {
-  int width;
-  int height;
+// A motion track object, composed of a position and a rotation track.
+struct MotionTrack {
+  ozz::animation::Float3Track position;
+  ozz::animation::QuaternionTrack rotation;
 };
 
-class Application {
- public:
-  // Creates a window and initialize GL context.
-  // Any failure during initialization or loop execution will be silently
-  // handled, until the call to ::Run that will return EXIT_FAILURE.
-  Application();
+// Loads motion tracks (position and rotation) from an ozz archive file named
+// _filename. This function will fail and return false if the file cannot be
+// opened or if it is not a valid ozz track archive. A valid track archive can
+// be produced with ozz tools (*2ozz) or using ozz serialization API. _filename
+// and _track must be non-nullptr.
+bool LoadMotionTrack(const char* _filename, MotionTrack* _track);
 
-  // Destroys the application. Cleans up everything.
-  virtual ~Application();
+// Helper object that manages motion accumulation of delta motions/moves to
+// compute character's transform.
+struct MotionDeltaAccumulator {
+  //  Accumulates motion delta to updates current transform.
+  void Update(const ozz::math::Transform& _delta);
 
-  // Runs application main loop.
-  // Caller must provide main function arguments, as well as application version
-  // and usage strings.
-  // Returns EXIT_SUCCESS if the application exits due to user request, or
-  // EXIT_FAILURE if an error occurred during initialization or the main loop.
-  // Only one application can be run at a time, otherwise EXIT_FAILURE is
-  // returned.
-  int Run(int _argc, const char** _argv, const char* _version,
-          const char* _title);
+  //  Accumulates motion delta to updates current transform.
+  // _delta_rotation is the rotation to apply to deform the path since last
+  // update. Hence, user is responsible for taking care of applying delta time
+  // if he wants to achieve a specific angular speed.
+  void Update(const ozz::math::Transform& _delta,
+              const ozz::math::Quaternion& _rotation);
 
- protected:
-  // Allows application to convert from world space to screen coordinates.
-  math::Float2 WorldToScreen(const math::Float3& _world) const;
+  // Teleports accumulator to a new origin.
+  void Teleport(const ozz::math::Transform& _origin);
 
- private:
-  // Provides initialization event to the inheriting application. Called while
-  // the help screen is being displayed.
-  // OnInitialize can return false which will in turn skip the display loop and
-  // exit the application with EXIT_FAILURE. Note that OnDestroy is called in
-  // any case.
-  virtual bool OnInitialize();
+  // Character's current transform.
+  ozz::math::Transform current = ozz::math::Transform::identity();
 
-  // Provides de-initialization event to the inheriting application.
-  // OnDestroy is called even if OnInitialize failed and returned an error.
-  virtual void OnDestroy();
+  // Delta transformation between last and current frame.
+  ozz::math::Transform delta = ozz::math::Transform::identity();
 
-  // Provides update event to the inheriting application.
-  // _dt is the elapsed time (in seconds) since the last update.
-  // _time is application time including scaling (aka accumulated _dt).
-  // OnUpdate can return false which will in turn stop the loop and exit the
-  // application with EXIT_FAILURE. Note that OnDestroy is called in any case.
-  virtual bool OnUpdate(float _dt, float _time);
-
-  // Provides immediate mode gui display event to the inheriting application.
-  // This function is called in between the OnDisplay and swap functions.
-  // OnGui can return false which will in turn stop the loop and exit the
-  // application with EXIT_FAILURE. Note that OnDestroy is called in any case.
-  virtual bool OnGui(ImGui* _im_gui);
-
-  // Provides immediate mode floating gui display event to the inheriting
-  // application. Floating gui allows to render a Gui anywere one screen. User
-  // must provide the form. OnFloatingGui can return false which will in turn
-  // stop the loop and exit the application with EXIT_FAILURE. Note that
-  // OnDestroy is called in any case.
-  virtual bool OnFloatingGui(ImGui* _im_gui);
-
-  // Provides display event to the inheriting application.
-  // This function is called in between the clear and swap functions.
-  // OnDisplay can return false which will in turn stop the loop and exit the
-  // application with EXIT_FAILURE. Note that OnDestroy is called in any case.
-  virtual bool OnDisplay(Renderer* _renderer);
-
-  // Initial camera values. These will only be considered if function returns
-  // true;
-  virtual bool GetCameraInitialSetup(math::Float3* _center,
-                                     math::Float2* _angles,
-                                     float* _distance) const;
-
-  // Allows the inheriting application to override camera location.
-  // Application should return true (false by default) if it wants to override
-  // Camera location, and fills in this case _transform matrix.
-  // This function is never called before a first OnUpdate.
-  virtual bool GetCameraOverride(math::Float4x4* _transform) const;
-
-  // Requires the inheriting application to provide scene bounds. It is used by
-  // the camera to frame all the scene.
-  // This function is never called before a first OnUpdate.
-  // If _bound is set to "invalid", then camera won't be updated.
-  virtual ozz::math::Box GetSceneBounds() const;
-
-  // Implements framework internal loop function.
-  bool Loop();
-
-  // This callback has to forward loop call to OneLoop private function.
-  friend void OneLoopCbk(void*);
-
-  // Implements framework internal one iteration loop function.
-  enum LoopStatus {
-    kContinue,      // Can continue with next loop.
-    kBreak,         // Should stop looping (ex: exit).
-    kBreakFailure,  // Should stop looping because something went wrong.
-  };
-  LoopStatus OneLoop(int _loops);
-
-  // Implements framework internal idle function.
-  // Returns the value returned by OnIdle or from an internal issue.
-  bool Idle(bool _first_frame);
-
-  // Implements framework internal display callback.
-  // Returns the value returned by OnDisplay or from an internal issue.
-  bool Display();
-
-  // Implements framework internal gui callback.
-  // Returns the value returned by OnGui or from an internal error.
-  bool Gui();
-
-  // Implements framework gui rendering.
-  bool FrameworkGui();
-
-  // Implements framework internal window resize callback.
-  void Resize();
-
-  // Implements framework glfw reshape callback.
-  static void ResizeCbk(GLFWwindow* _window, int _width, int _height);
-
-  // Implements framework glfw window close callback.
-  static void CloseCbk(GLFWwindow* _window);
-
- private:
-  // Get README.md for content to display it in the help ui.
-  void ParseReadme();
-
-  // Disallow copy and assignment.
-  Application(const Application& _application);
-  void operator=(const Application& _application);
-
-  // GLFW window handle.
-  GLFWwindow* window_ = nullptr;
-
-  // Application exit request.
-  bool exit_ = false;
-
-  // Update time freeze state.
-  bool freeze_ = false;
-
-  // Fixes update rat to a fixed value, instead of real_time.
-  bool fix_update_rate = false;
-
-  // Fixed update rate, only applies to application update dt, not the real fps.
-  float fixed_update_rate = 60.f;
-
-  // Update time scale factor.
-  float time_factor_ = 1.f;
-
-  // Current application time, including scaling and freezes..
-  float time_ = 0.f;
-
-  // Last time the idle function was called, in seconds.
-  // This is a double value in order to maintain enough accuracy when the
-  // application is running since a long time.
-  double last_idle_time_ = 0.;
-
-  // The camera object used by the application.
-  unique_ptr<internal::Camera> camera_;
-
-  // The screen shooter object used by the application.
-  unique_ptr<internal::Shooter> shooter_;
-
-  // Set to true to display help.
-  bool show_help_ = false;
-
-  bool vertical_sync_ = true;
-  int swap_interval_ = 1;
-
-  // Grid display settings.
-  bool show_grid_ = true;
-  bool show_axes_ = true;
-
-  // Capture settings.
-  bool capture_video_ = false;
-  bool capture_screenshot_ = false;
-
-  // The renderer utility object used by the application.
-  unique_ptr<internal::RendererImpl> renderer_;
-
-  // Immediate mode gui interface.
-  unique_ptr<internal::ImGuiImpl> im_gui_;
-
-  // Timing records.
-  unique_ptr<Record> fps_;
-  unique_ptr<Record> update_time_;
-  unique_ptr<Record> render_time_;
-
-  // Current screen resolution.
-  Resolution window_size_;
-  Resolution framebuffer_size_;
-  ozz::math::Float2 content_scale_;
-
-  // Help message.
-  ozz::string help_;
+  // Accumulated rotation (since last teleport).
+  ozz::math::Quaternion rotation_accum = ozz::math::Quaternion::identity();
 };
+
+// Helper object that manages motion accumulation to compute character's
+// transform. Delta motion is automatically computed from the difference between
+// the last and the new transform.
+struct MotionAccumulator : public MotionDeltaAccumulator {
+  //  Computes motion delta (new - last) and updates current transform.
+  void Update(const ozz::math::Transform& _new);
+
+  //  Accumulates motion delta (new - last) and updates current transform.
+  // _delta_rotation is the rotation to apply to deform the path since last
+  // update. Hence, user is responsible for taking care of applying delta time
+  // if he wants to achieve a specific angular speed.
+  void Update(const ozz::math::Transform& _new,
+              const ozz::math::Quaternion& _rotation);
+
+  // Tells the accumulator that the _new transform is the new origin.
+  // This is useful when animation loops, so next delta is computed from the new
+  // origin.
+  void ResetOrigin(const ozz::math::Transform& _origin);
+
+  // Teleports accumulator to a new transform. This also resets the origin, so
+  // next delta is computed from the new origin.
+  void Teleport(const ozz::math::Transform& _origin);
+
+  // Last value sample from the motion track, used to compute delta.
+  ozz::math::Transform last = ozz::math::Transform::identity();
+};
+
+// Helper object samples a motion track to update a MotionAccumulator.
+struct MotionSampler : public MotionAccumulator {
+  // Updates the accumulator with a new motion sample.
+  bool Update(const MotionTrack& _motion, float _ratio, int _loops);
+
+  // Updates the accumulator with a new motion sample.
+  // _delta_rotation is the rotation to apply to deform the path since last
+  // update. Hence, user is responsible for taking care of applying delta time
+  // if he wants to achieve a specific angular speed.
+  bool Update(const MotionTrack& _motion, float _ratio, int _loops,
+              const ozz::math::Quaternion& _delta_rotation);
+};
+
+// Samples a motion track at a given ratio.
+bool SampleMotion(const MotionTrack& _tracks, float _ratio,
+                  ozz::math::Transform* _transform);
+
+// Draws a motion track around ratio _at, in range [_from, _to].
+// _step is the delta ratio between each sample / point.
+bool DrawMotion(ozz::sample::Renderer* _renderer,
+                const MotionTrack& _motion_track, float _from, float _at,
+                float _to, float _step, const ozz::math::Float4x4& _transform,
+                float _alpha = 1.f);
+
+// See DrawMotion above. This version allows to apply a delta rotation to the
+// path, where _delta_rotation is the rotation to apply each step.
+bool DrawMotion(ozz::sample::Renderer* _renderer,
+                const MotionTrack& _motion_track, float _from, float _at,
+                float _to, float _step, const ozz::math::Float4x4& _transform,
+                const ozz::math::Quaternion& _delta_rotation,
+                float _alpha = 1.f);
+
 }  // namespace sample
 }  // namespace ozz
-#endif  // OZZ_SAMPLES_FRAMEWORK_APPLICATION_H_
+#endif  // OZZ_SAMPLES_FRAMEWORK_MOTION_UTILS_H_

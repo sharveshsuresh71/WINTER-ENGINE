@@ -25,581 +25,430 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/sampling_job.h"
+#include "ozz/animation/runtime/blending_job.h"
 
-#include <algorithm>
 #include <cassert>
-#include <limits>
+#include <cstddef>
 
-#include "ozz/animation/runtime/animation.h"
-#include "ozz/base/encode/group_varint.h"
-#include "ozz/base/maths/math_constant.h"
+#include "ozz/animation/runtime/skeleton.h"
 #include "ozz/base/maths/math_ex.h"
 #include "ozz/base/maths/soa_transform.h"
-#include "ozz/base/memory/allocator.h"
-
-// Internal include file
-#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
-#include "animation/runtime/animation_keyframe.h"
 
 namespace ozz {
 namespace animation {
 
-namespace internal {
-struct InterpSoaFloat3 {
-  math::SimdFloat4 ratio[2];
-  math::SoaFloat3 value[2];
-};
-struct InterpSoaQuaternion {
-  math::SimdFloat4 ratio[2];
-  math::SoaQuaternion value[2];
-};
-}  // namespace internal
+namespace {
+bool ValidateLayer(const BlendingJob::Layer& _layer, size_t _min_range) {
+  bool valid = true;
 
-bool SamplingJob::Validate() const {
+  // Tests transforms validity.
+  valid &= _layer.transform.size() >= _min_range;
+
+  // Joint weights are optional.
+  if (!_layer.joint_weights.empty()) {
+    valid &= _layer.joint_weights.size() >= _min_range;
+  } else {
+    valid &= _layer.joint_weights.empty();
+  }
+  return valid;
+}
+}  // namespace
+
+bool BlendingJob::Validate() const {
   // Don't need any early out, as jobs are valid in most of the performance
   // critical cases.
   // Tests are written in multiple lines in order to avoid branches.
   bool valid = true;
 
-  // Test for nullptr pointers.
-  if (!animation || !context) {
-    return false;
-  }
+  // Test for valid threshold).
+  valid &= threshold > 0.f;
+
+  // Test for nullptr begin pointers.
+  // Blending layers are mandatory, additive aren't.
+  valid &= !rest_pose.empty();
   valid &= !output.empty();
 
-  const int num_soa_tracks = animation->num_soa_tracks();
+  // The rest pose size defines the ranges of transforms to blend, so all
+  // other buffers should be bigger.
+  const size_t min_range = rest_pose.size();
+  valid &= output.size() >= min_range;
 
-  // Tests context size.
-  valid &= context->max_soa_tracks() >= num_soa_tracks;
+  // Validates layers.
+  for (const Layer& layer : layers) {
+    valid &= ValidateLayer(layer, min_range);
+  }
+
+  // Validates additive layers.
+  for (const Layer& layer : additive_layers) {
+    valid &= ValidateLayer(layer, min_range);
+  }
 
   return valid;
 }
 
 namespace {
-inline uint32_t TrackForward(const ozz::span<const uint32_t> _cache,
-                             const ozz::span<const uint16_t>& _previouses,
-                             uint32_t _key, uint32_t _last_track,
-                             uint32_t _num_tracks) {
-  assert(_key < _previouses.size());
-  assert(_last_track >= 0 && _last_track < _num_tracks);
 
-  const uint32_t target = _key - _previouses[_key];
-  for (uint32_t entry = _last_track; entry < _num_tracks; ++entry) {
-    if (_cache[entry] == target) {
-      return entry;
-    }
+// Macro that defines the process of blending the 1st pass.
+#define OZZ_BLEND_1ST_PASS(_in, _simd_weight, _out)    \
+  do {                                                 \
+    _out.translation = _in.translation * _simd_weight; \
+    _out.rotation = _in.rotation * _simd_weight;       \
+    _out.scale = _in.scale * _simd_weight;             \
+  } while (void(0), 0)
+
+// Macro that defines the process of blending any pass but the first.
+#define OZZ_BLEND_N_PASS(_in, _simd_weight, _out)                             \
+  do {                                                                        \
+    /* Blends translation. */                                                 \
+    _out.translation = _out.translation + _in.translation * _simd_weight;     \
+    /* Blends rotations, negates opposed quaternions to be sure to choose*/   \
+    /* the shortest path between the two.*/                                   \
+    const math::SimdInt4 sign = math::Sign(Dot(_out.rotation, _in.rotation)); \
+    const math::SoaQuaternion rotation = {                                    \
+        math::Xor(_in.rotation.x, sign), math::Xor(_in.rotation.y, sign),     \
+        math::Xor(_in.rotation.z, sign), math::Xor(_in.rotation.w, sign)};    \
+    _out.rotation = _out.rotation + rotation * _simd_weight;                  \
+    /* Blends scales.*/                                                       \
+    _out.scale = _out.scale + _in.scale * _simd_weight;                       \
+  } while (void(0), 0)
+
+// Macro that defines the process of adding a pass.
+#define OZZ_ADD_PASS(_in, _simd_weight, _out)                               \
+  do {                                                                      \
+    _out.translation = _out.translation + _in.translation * _simd_weight;   \
+    /* Interpolate quaternion between identity and src.rotation.*/          \
+    /* Quaternion sign is fixed up, so that lerp takes the shortest path.*/ \
+    const math::SimdInt4 sign = math::Sign(_in.rotation.w);                 \
+    const math::SoaQuaternion interp_quat = {                               \
+        math::Xor(_in.rotation.x, sign) * _simd_weight,                     \
+        math::Xor(_in.rotation.y, sign) * _simd_weight,                     \
+        math::Xor(_in.rotation.z, sign) * _simd_weight,                     \
+        (math::Xor(_in.rotation.w, sign) - one) * _simd_weight + one};      \
+    _out.rotation = _out.rotation * NormalizeEst(interp_quat);              \
+    _out.scale.x = _out.scale.x *                                           \
+                   math::MAdd(_in.scale.x, _simd_weight, one_minus_weight); \
+    _out.scale.y = _out.scale.y *                                           \
+                   math::MAdd(_in.scale.y, _simd_weight, one_minus_weight); \
+    _out.scale.z = _out.scale.z *                                           \
+                   math::MAdd(_in.scale.z, _simd_weight, one_minus_weight); \
+  } while (void(0), 0)
+
+// Macro that defines the process of subtracting a pass.
+#define OZZ_SUB_PASS(_in, _simd_weight, _out)                                  \
+  do {                                                                         \
+    _out.translation = _out.translation - _in.translation * _simd_weight;      \
+    /* Interpolate quaternion between identity and src.rotation.*/             \
+    /* Quaternion sign is fixed up, so that lerp takes the shortest path.*/    \
+    const math::SimdInt4 sign = math::Sign(_in.rotation.w);                    \
+    const math::SoaQuaternion interp_quat = {                                  \
+        math::Xor(_in.rotation.x, sign) * _simd_weight,                        \
+        math::Xor(_in.rotation.y, sign) * _simd_weight,                        \
+        math::Xor(_in.rotation.z, sign) * _simd_weight,                        \
+        (math::Xor(_in.rotation.w, sign) - one) * _simd_weight + one};         \
+    _out.rotation = _out.rotation * Conjugate(NormalizeEst(interp_quat));      \
+    _out.scale.x =                                                             \
+        _out.scale.x *                                                         \
+        math::RcpEst(math::MAdd(_in.scale.x, _simd_weight, one_minus_weight)); \
+    _out.scale.y =                                                             \
+        _out.scale.y *                                                         \
+        math::RcpEst(math::MAdd(_in.scale.y, _simd_weight, one_minus_weight)); \
+    _out.scale.z =                                                             \
+        _out.scale.z *                                                         \
+        math::RcpEst(math::MAdd(_in.scale.z, _simd_weight, one_minus_weight)); \
+  } while (void(0), 0)
+
+// Defines parameters that are passed through blending stages.
+struct ProcessArgs {
+  ProcessArgs(const BlendingJob& _job)
+      : job(_job),
+        num_soa_joints(_job.rest_pose.size()),
+        num_passes(0),
+        num_partial_passes(0),
+        accumulated_weight(0.f) {
+    // The range of all buffers has already been validated.
+    assert(job.output.size() >= num_soa_joints);
+    assert(OZZ_ARRAY_SIZE(accumulated_weights) >= num_soa_joints);
   }
-  for (uint32_t entry = 0;; ++entry) {
-    if (_cache[entry] == target) {
-      return entry;
-    }
-    assert(entry < _last_track && "Previous track should be in cache");
-  }
-}
 
-inline uint32_t TrackBackward(const ozz::span<const uint32_t> _cache,
-                              uint32_t _target, uint32_t _last_track,
-                              uint32_t _num_tracks) {
-  assert(_last_track >= 0 && _last_track < _num_tracks);
+  // Allocates enough space to store a accumulated weights per-joint.
+  // It will be initialized by the first pass processed, if any.
+  // This is quite big for a stack allocation (4 byte * maximum number of
+  // joints). This is one of the reasons why the number of joints is limited
+  // by the API.
+  // Note that this array is used with SoA data.
+  // This is the first argument in order to avoid wasting too much space with
+  // alignment padding.
+  math::SimdFloat4 accumulated_weights[Skeleton::kMaxSoAJoints];
 
-  for (uint32_t entry = _last_track;; --entry) {
-    if (_cache[entry] == _target) {
-      return entry;
-    }
-    if (entry == 0) {
-      break;
-    }
-  }
-  for (uint32_t entry = _num_tracks - 1;; --entry) {
-    if (_cache[entry] == _target) {
-      return entry;
-    }
-    assert(entry > _last_track && "Previous track should be in cache");
-  }
-}
+  // The job to process.
+  const BlendingJob& job;
 
-inline float KeyRatio(const ozz::span<const float>& _timepoints,
-                      const ozz::span<const byte>& _ratios, size_t _at) {
-  if (_timepoints.size() <= std::numeric_limits<uint8_t>::max()) {
-    return _timepoints[reinterpret_span<const uint8_t>(_ratios)[_at]];
-  } else {
-    return _timepoints[reinterpret_span<const uint16_t>(_ratios)[_at]];
-  }
-}
+  // The number of transforms to process as defined by the size of the rest
+  // pose.
+  size_t num_soa_joints;
 
-inline ozz::math::SimdFloat4 KeysRatio(
-    const ozz::span<const float>& _timepoints,
-    const ozz::span<const byte>& _ratios,
-    const ozz::span<const uint32_t>& _ats) {
-  if (_timepoints.size() <= std::numeric_limits<uint8_t>::max()) {
-    const auto& ratios = reinterpret_span<const uint8_t>(_ratios);
-    return ozz::math::simd_float4::Load(
-        _timepoints[ratios[_ats[0]]], _timepoints[ratios[_ats[1]]],
-        _timepoints[ratios[_ats[2]]], _timepoints[ratios[_ats[3]]]);
-  } else {
-    const auto& ratios = reinterpret_span<const uint16_t>(_ratios);
-    return ozz::math::simd_float4::Load(
-        _timepoints[ratios[_ats[0]]], _timepoints[ratios[_ats[1]]],
-        _timepoints[ratios[_ats[2]]], _timepoints[ratios[_ats[3]]]);
-  }
-}
+  // Number of processed blended passes (excluding passes with a weight <= 0.f),
+  // including partial passes.
+  int num_passes;
 
-inline uint32_t InitializeCache(const Animation::KeyframesCtrlConst& _ctrl,
-                                size_t _iframe,
-                                const ozz::span<uint32_t>& _entries) {
-  if (_iframe > 0) {
-    // Initializes cache entries from a compressed cache iframe.
-    size_t iframe = (_iframe - 1) * 2;
-    const size_t offset = _ctrl.iframe_desc[iframe];
-    ozz::DecodeGV4Stream(_ctrl.iframe_entries.subspan(
-                             offset, _ctrl.iframe_entries.size() - offset),
-                         _entries);
+  // Number of processed partial blending passes (aka with a weight per-joint).
+  int num_partial_passes;
 
-    // Find "next" keyframe, aka the one after the last cached one.
-    return _ctrl.iframe_desc[iframe + 1] + 1;
-  } else {
-    // Initializes cache entries with the first 2nd sets of key frames. The
-    // sorting algorithm ensures that the first 2 key frames of a track are
-    // consecutive.
-    const uint32_t num_tracks = static_cast<uint32_t>(_entries.size());
-    for (uint32_t i = 0; i < num_tracks; ++i) {
-      _entries[i] = i + num_tracks;
-    }
+  // The accumulated weight of all layers.
+  float accumulated_weight;
 
-    // Next is set to the next unprocessed keyframe
-    return num_tracks * 2;
-  }
-}
+ private:
+  // Disables assignment operators.
+  ProcessArgs(const ProcessArgs&);
+  void operator=(const ProcessArgs&);
+};
 
-// Outdates all entries. It's important to only flag valid soa entries as this
-// is the exit condition of other algorithms.
-inline void OutdateCache(const ozz::span<byte>& _outdated,
-                         size_t _num_soa_tracks) {
-  const size_t num_outdated_flags = (_num_soa_tracks + 7) / 8;
-  size_t i = 0;
-  for (; i < num_outdated_flags - 1; ++i) {
-    _outdated[i] = 0xff;
-  }
-  _outdated[i] = 0xff >> (num_outdated_flags * 8 - _num_soa_tracks);
-}
+// Blends all layers of the job to its output.
+void BlendLayers(ProcessArgs* _args) {
+  assert(_args);
 
-// Loops through the sorted key frames and update cache structure.
-void UpdateCache(float _ratio, float _previous_ratio, size_t _num_soa_tracks,
-                 const ozz::span<const float>& _timepoints,
-                 const Animation::KeyframesCtrlConst& _ctrl,
-                 SamplingJob::Context::Cache& _cache) {
-  assert(_num_soa_tracks > 0);
-  const uint32_t num_tracks = static_cast<uint32_t>(_num_soa_tracks * 4);
-  assert(_ctrl.previouses.begin() + num_tracks * 2 <= _ctrl.previouses.end());
-  const uint32_t num_keys = static_cast<uint32_t>(_ctrl.previouses.size());
+  // Iterates through all layers and blend them to the output.
+  for (const BlendingJob::Layer& layer : _args->job.layers) {
+    // Asserts buffer sizes, which must never fail as it has been validated.
+    assert(layer.transform.size() >= _args->num_soa_joints);
+    assert(layer.joint_weights.empty() ||
+           (layer.joint_weights.size() >= _args->num_soa_joints));
 
-  uint32_t next = _cache.next;
-  assert(next == 0 || (next >= num_tracks * 2 && next <= num_keys));
-
-  // Initialize cache if needed.
-  const float delta = _ratio - _previous_ratio;
-  if (next == 0 || std::abs(delta) > _ctrl.iframe_interval / 2.f) {
-    int iframe = -1;
-    if (!_ctrl.iframe_desc.empty()) {
-      // First time, or fast seeking into animation.
-      // Finds the closest iframe to the expected _ratio.
-      iframe = static_cast<int>(.5f + _ratio / _ctrl.iframe_interval);
-    } else if (next == 0 || delta < 0.f) {
-      // This handles the cases:
-      // - First time, and no iframe
-      // - Time is going backward, seeking toward 0, and no iframe is defined.
-      // In this case it can still be valuable to reset cache to animation
-      // begining.
-      iframe = 0;
+    // Skip irrelevant layers.
+    if (layer.weight <= 0.f) {
+      continue;
     }
 
-    // Seek to defined keyframe
-    if (iframe >= 0) {
-      next = InitializeCache(_ctrl, iframe, _cache.entries.first(num_tracks));
-      assert(next >= num_tracks * 2 && next <= num_keys);
+    // Accumulates global weights.
+    _args->accumulated_weight += layer.weight;
+    const math::SimdFloat4 layer_weight =
+        math::simd_float4::Load1(layer.weight);
 
-      // Cache was overwritten, all entries must be flagged as outdated.
-      OutdateCache(_cache.outdated, _num_soa_tracks);
-    }
-  }
+    if (!layer.joint_weights.empty()) {
+      // This layer has per-joint weights.
+      ++_args->num_partial_passes;
 
-  // Reading forward.
-  // Iterates while the cache is not updated with previous key required for
-  // interpolation at _ratio. Thanks to the keyframe sorting, the loop can end
-  // as soon as it finds a key greater that _ratio. It will mean that all the
-  // keys lower than _ratio have been processed, meaning all cache entries are
-  // up to date.
-  uint32_t track = 0;
-  for (; next < num_keys && KeyRatio(_timepoints, _ctrl.ratios,
-                                     next - _ctrl.previouses[next]) <= _ratio;
-       ++next) {
-    // Finds track index.
-    track =
-        TrackForward(_cache.entries, _ctrl.previouses, next, track, num_tracks);
-    assert(_cache.entries[track] == next - _ctrl.previouses[next] &&
-           "Wrong cache entry.");
-
-    // Flag this soa entry as outdated.
-    _cache.outdated[track / 32] |= 1 << ((track & 0x1f) / 4);
-
-    // Updates cache.
-    _cache.entries[track] = next;
-  }
-
-  // Rewinds.
-  // Checks if the time of the penultimate key is greater than _ratio, in which
-  // case we need to rewind.
-  for (; KeyRatio(_timepoints, _ctrl.ratios,
-                  (next - 1) - _ctrl.previouses[next - 1]) > _ratio;
-       --next) {
-    assert(next - 1 >= num_tracks * 2);
-
-    // Finds track index.
-    track = TrackBackward(_cache.entries, next - 1, track, num_tracks);
-
-    // Flag this soa entry as outdated.
-    _cache.outdated[track / 32] |= 1 << ((track & 0x1f) / 4);
-
-    // Updates cache.
-    assert(_cache.entries[track] == next - 1);
-    const uint32_t previous = _ctrl.previouses[_cache.entries[track]];
-    assert(_cache.entries[track] >= previous + num_tracks);
-    _cache.entries[track] -= previous;
-  }
-
-  // Updates next output.
-  assert(next >= num_tracks * 2 && next <= num_keys);
-  _cache.next = next;
-}
-
-template <typename _CompressedKey, typename _DecompressedKey,
-          typename _Decompress>
-inline void Decompress(size_t _num_soa_tracks,
-                       const ozz::span<const float>& _timepoints,
-                       const Animation::KeyframesCtrlConst& _ctrl,
-                       const ozz::span<const _CompressedKey>& _compressed,
-                       const SamplingJob::Context::Cache& _cache,
-                       const ozz::span<_DecompressedKey>& _decompressed,
-                       const _Decompress& _decompress) {
-  const size_t num_outdated_flags = (_num_soa_tracks + 7) / 8;
-  for (size_t j = 0; j < num_outdated_flags; ++j) {
-    byte outdated = _cache.outdated[j];  // Copy outdated flag
-    _cache.outdated[j] = 0;  // Reset outdated entries as all will be processed.
-    for (size_t i = j * 8; outdated != 0; ++i, outdated >>= 1) {
-      if (!(outdated & 1)) {
-        continue;
+      if (_args->num_passes == 0) {
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          const math::SimdFloat4 weight =
+              layer_weight * math::Max0(layer.joint_weights[i]);
+          _args->accumulated_weights[i] = weight;
+          OZZ_BLEND_1ST_PASS(src, weight, dest);
+        }
+      } else {
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          const math::SimdFloat4 weight =
+              layer_weight * math::Max0(layer.joint_weights[i]);
+          _args->accumulated_weights[i] =
+              _args->accumulated_weights[i] + weight;
+          OZZ_BLEND_N_PASS(src, weight, dest);
+        }
       }
+    } else {
+      // This is a full layer.
+      if (_args->num_passes == 0) {
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          _args->accumulated_weights[i] = layer_weight;
+          OZZ_BLEND_1ST_PASS(src, layer_weight, dest);
+        }
+      } else {
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          _args->accumulated_weights[i] =
+              _args->accumulated_weights[i] + layer_weight;
+          OZZ_BLEND_N_PASS(src, layer_weight, dest);
+        }
+      }
+    }
+    // One more pass blended.
+    ++_args->num_passes;
+  }
+}
 
-      // Get cache sub part matching this outdated soa entry.
-      const auto& rights = _cache.entries.subspan(i * 4, 4);
+// Blends rest pose to the output if accumulated weight is less than the
+// threshold value.
+void BlendRestPose(ProcessArgs* _args) {
+  assert(_args);
 
-      // Left side keys can be found from right ones as we know the offset from
-      // right to left (_previouses).
-      const uint32_t lefts[4] = {rights[0] - _ctrl.previouses[rights[0]],
-                                 rights[1] - _ctrl.previouses[rights[1]],
-                                 rights[2] - _ctrl.previouses[rights[2]],
-                                 rights[3] - _ctrl.previouses[rights[3]]};
+  // Asserts buffer sizes, which must never fail as it has been validated.
+  assert(_args->job.rest_pose.size() >= _args->num_soa_joints);
 
-      // Decompress left side keyframes and store them in soa structures.
-      const _CompressedKey& k00 = _compressed[lefts[0]];
-      const _CompressedKey& k10 = _compressed[lefts[1]];
-      const _CompressedKey& k20 = _compressed[lefts[2]];
-      const _CompressedKey& k30 = _compressed[lefts[3]];
-      _decompressed[i].ratio[0] = KeysRatio(_timepoints, _ctrl.ratios, lefts);
-      _decompress(k00, k10, k20, k30, &_decompressed[i].value[0]);
+  if (_args->num_partial_passes == 0) {
+    // No partial blending pass detected, threshold can be tested globally.
+    const float bp_weight = _args->job.threshold - _args->accumulated_weight;
 
-      // Decompress right side keyframes and store them in soa structures.
-      const _CompressedKey& k01 = _compressed[rights[0]];
-      const _CompressedKey& k11 = _compressed[rights[1]];
-      const _CompressedKey& k21 = _compressed[rights[2]];
-      const _CompressedKey& k31 = _compressed[rights[3]];
-      _decompressed[i].ratio[1] = KeysRatio(_timepoints, _ctrl.ratios, rights);
-      _decompress(k01, k11, k21, k31, &_decompressed[i].value[1]);
+    if (bp_weight > 0.f) {  // The rest-pose is needed if it has a weight.
+      if (_args->num_passes == 0) {
+        // Strictly copying rest-pose.
+        _args->accumulated_weight = 1.f;
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          _args->job.output[i] = _args->job.rest_pose[i];
+        }
+      } else {
+        // Updates global accumulated weight, but not per-joint weight any more
+        // because normalization stage will be global also.
+        _args->accumulated_weight = _args->job.threshold;
+
+        const math::SimdFloat4 simd_bp_weight =
+            math::simd_float4::Load1(bp_weight);
+
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = _args->job.rest_pose[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          OZZ_BLEND_N_PASS(src, simd_bp_weight, dest);
+        }
+      }
+    }
+  } else {
+    // Blending passes contain partial blending, threshold must be tested for
+    // each joint.
+    const math::SimdFloat4 threshold =
+        math::simd_float4::Load1(_args->job.threshold);
+
+    // There's been at least 1 pass as num_partial_passes != 0.
+    assert(_args->num_passes != 0);
+
+    for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+      const math::SoaTransform& src = _args->job.rest_pose[i];
+      math::SoaTransform& dest = _args->job.output[i];
+      const math::SimdFloat4 bp_weight =
+          math::Max0(threshold - _args->accumulated_weights[i]);
+      _args->accumulated_weights[i] =
+          math::Max(threshold, _args->accumulated_weights[i]);
+      OZZ_BLEND_N_PASS(src, bp_weight, dest);
     }
   }
 }
 
-inline void DecompressFloat3(const internal::Float3Key& _k0,
-                             const internal::Float3Key& _k1,
-                             const internal::Float3Key& _k2,
-                             const internal::Float3Key& _k3,
-                             math::SoaFloat3* _soa_float3) {
-  _soa_float3->x = math::HalfToFloat(math::simd_int4::Load(
-      _k0.values[0], _k1.values[0], _k2.values[0], _k3.values[0]));
-  _soa_float3->y = math::HalfToFloat(math::simd_int4::Load(
-      _k0.values[1], _k1.values[1], _k2.values[1], _k3.values[1]));
-  _soa_float3->z = math::HalfToFloat(math::simd_int4::Load(
-      _k0.values[2], _k1.values[2], _k2.values[2], _k3.values[2]));
+// Normalizes output rotations. Quaternion length cannot be zero as opposed
+// quaternions have been fixed up during blending passes.
+// Translations and scales are already normalized because weights were
+// pre-multiplied by the normalization ratio.
+void Normalize(ProcessArgs* _args) {
+  assert(_args);
+
+  if (_args->num_partial_passes == 0) {
+    // Normalization of a non-partial blending requires to apply the same
+    // division to all joints.
+    const math::SimdFloat4 ratio =
+        math::simd_float4::Load1(1.f / _args->accumulated_weight);
+    for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+      math::SoaTransform& dest = _args->job.output[i];
+      dest.rotation = NormalizeEst(dest.rotation);
+      dest.translation = dest.translation * ratio;
+      dest.scale = dest.scale * ratio;
+    }
+  } else {
+    // Partial blending normalization requires to compute the divider per-joint.
+    const math::SimdFloat4 one = math::simd_float4::one();
+    for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+      const math::SimdFloat4 ratio = one / _args->accumulated_weights[i];
+      math::SoaTransform& dest = _args->job.output[i];
+      dest.rotation = NormalizeEst(dest.rotation);
+      dest.translation = dest.translation * ratio;
+      dest.scale = dest.scale * ratio;
+    }
+  }
 }
 
-// Defines a mapping table that defines components assignation in the output
-// quaternion.
-static constexpr uint8_t kCpntMapping[4][4] = {
-    {0, 0, 1, 2}, {0, 0, 1, 2}, {0, 1, 0, 2}, {0, 1, 2, 0}};
+// Process additive blending pass.
+void AddLayers(ProcessArgs* _args) {
+  assert(_args);
 
-inline void DecompressQuaternion(const internal::QuaternionKey& _k0,
-                                 const internal::QuaternionKey& _k1,
-                                 const internal::QuaternionKey& _k2,
-                                 const internal::QuaternionKey& _k3,
-                                 math::SoaQuaternion* _quaternion) {
-  int largests[4], signs[4], values[4][3];
-  internal::unpack(_k0, largests[0], signs[0], values[0]);
-  internal::unpack(_k1, largests[1], signs[1], values[1]);
-  internal::unpack(_k2, largests[2], signs[2], values[2]);
-  internal::unpack(_k3, largests[3], signs[3], values[3]);
+  // Iterates through all layers and blend them to the output.
+  for (const BlendingJob::Layer& layer : _args->job.additive_layers) {
+    // Asserts buffer sizes, which must never fail as it has been validated.
+    assert(layer.transform.size() >= _args->num_soa_joints);
+    assert(layer.joint_weights.empty() ||
+           (layer.joint_weights.size() >= _args->num_soa_joints));
 
-  // Selects proper mapping for each key.
-  const uint8_t* m0 = kCpntMapping[largests[0]];
-  const uint8_t* m1 = kCpntMapping[largests[1]];
-  const uint8_t* m2 = kCpntMapping[largests[2]];
-  const uint8_t* m3 = kCpntMapping[largests[3]];
+    // Prepares constants.
+    const math::SimdFloat4 one = math::simd_float4::one();
 
-  // Prepares an array of input values, according to the mapping required to
-  // restore quaternion largest component.
-  alignas(16) int cmp_keys[4][4] = {
-      {values[0][m0[0]], values[1][m1[0]], values[2][m2[0]], values[3][m3[0]]},
-      {values[0][m0[1]], values[1][m1[1]], values[2][m2[1]], values[3][m3[1]]},
-      {values[0][m0[2]], values[1][m1[2]], values[2][m2[2]], values[3][m3[2]]},
-      {values[0][m0[3]], values[1][m1[3]], values[2][m2[3]], values[3][m3[3]]},
-  };
+    if (layer.weight > 0.f) {
+      // Weight is positive, need to perform additive blending.
+      const math::SimdFloat4 layer_weight =
+          math::simd_float4::Load1(layer.weight);
 
-  // Rebuilds quaternion from quantized values.
-  const math::SimdFloat4 kScale =
-      math::simd_float4::Load1(math::kSqrt2 / internal::QuaternionKey::kfScale);
-  const math::SimdFloat4 kOffset = math::simd_float4::Load1(-math::kSqrt2_2);
-  math::SimdFloat4 cpnt[4] = {
-      kScale * math::simd_float4::FromInt(
-                   math::simd_int4::LoadPtr(cmp_keys[0])) +
-          kOffset,
-      kScale * math::simd_float4::FromInt(
-                   math::simd_int4::LoadPtr(cmp_keys[1])) +
-          kOffset,
-      kScale * math::simd_float4::FromInt(
-                   math::simd_int4::LoadPtr(cmp_keys[2])) +
-          kOffset,
-      kScale * math::simd_float4::FromInt(
-                   math::simd_int4::LoadPtr(cmp_keys[3])) +
-          kOffset};
+      if (!layer.joint_weights.empty()) {
+        // This layer has per-joint weights.
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          const math::SimdFloat4 weight =
+              layer_weight * math::Max0(layer.joint_weights[i]);
+          const math::SimdFloat4 one_minus_weight = one - weight;
+          OZZ_ADD_PASS(src, weight, dest);
+        }
+      } else {
+        // This is a full layer.
+        const math::SimdFloat4 one_minus_weight = one - layer_weight;
 
-  // Zeroed largest components so they're not part of the dot.
-  const math::SimdInt4 mask_f000 = math::simd_int4::mask_f000();
-  const math::SimdInt4 mask_0f00 = math::simd_int4::mask_0f00();
-  const math::SimdInt4 mask_00f0 = math::simd_int4::mask_00f0();
-  const math::SimdInt4 mask_000f = math::simd_int4::mask_000f();
-  cpnt[largests[0]] = math::AndNot(cpnt[largests[0]], mask_f000);
-  cpnt[largests[1]] = math::AndNot(cpnt[largests[1]], mask_0f00);
-  cpnt[largests[2]] = math::AndNot(cpnt[largests[2]], mask_00f0);
-  cpnt[largests[3]] = math::AndNot(cpnt[largests[3]], mask_000f);
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          OZZ_ADD_PASS(src, layer_weight, dest);
+        }
+      }
+    } else if (layer.weight < 0.f) {
+      // Weight is negative, need to perform subtractive blending.
+      const math::SimdFloat4 layer_weight =
+          math::simd_float4::Load1(-layer.weight);
 
-  // Get back length of 4th component. Favors performance over accuracy by using
-  // x * RSqrtEst(x) instead of Sqrt(x).
-  // ww0 cannot be 0 because we 're recomputing the largest component.
-  const math::SimdFloat4 dot = cpnt[0] * cpnt[0] + cpnt[1] * cpnt[1] +
-                               cpnt[2] * cpnt[2] + cpnt[3] * cpnt[3];
-  // dot cannot be >= 1, because it does not include the largest component.
-  const math::SimdFloat4 ww0 = math::simd_float4::one() - dot;
-  const math::SimdFloat4 w0 = ww0 * math::RSqrtEst(ww0);
-
-  // Re-applies 4th component's sign.
-  const math::SimdInt4 sign = math::ShiftL(
-      math::simd_int4::Load(signs[0], signs[1], signs[2], signs[3]), 31);
-  const math::SimdFloat4 restored = math::Or(w0, sign);
-
-  // Re-injects the largest component inside the SoA structure.
-  // Note that largest component is already 0.
-  cpnt[largests[0]] =
-      math::Or(cpnt[largests[0]], math::And(restored, mask_f000));
-  cpnt[largests[1]] =
-      math::Or(cpnt[largests[1]], math::And(restored, mask_0f00));
-  cpnt[largests[2]] =
-      math::Or(cpnt[largests[2]], math::And(restored, mask_00f0));
-  cpnt[largests[3]] =
-      math::Or(cpnt[largests[3]], math::And(restored, mask_000f));
-
-  // Stores result.
-  _quaternion->x = cpnt[0];
-  _quaternion->y = cpnt[1];
-  _quaternion->z = cpnt[2];
-  _quaternion->w = cpnt[3];
-}
-
-void Interpolates(float _anim_ratio, size_t _num_soa_tracks,
-                  const span<const internal::InterpSoaFloat3>& _translations,
-                  const span<const internal::InterpSoaQuaternion>& _rotations,
-                  const span<const internal::InterpSoaFloat3>& _scales,
-                  const span<math::SoaTransform>& _output) {
-  const math::SimdFloat4 anim_ratio = math::simd_float4::Load1(_anim_ratio);
-  for (size_t i = 0; i < _num_soa_tracks; ++i) {
-    // Prepares interpolation coefficients.
-    const internal::InterpSoaFloat3& t = _translations[i];
-    const math::SimdFloat4 t_ratio =
-        (anim_ratio - t.ratio[0]) * math::RcpEst(t.ratio[1] - t.ratio[0]);
-    const internal::InterpSoaQuaternion& r = _rotations[i];
-    const math::SimdFloat4 r_ratio =
-        (anim_ratio - r.ratio[0]) * math::RcpEst(r.ratio[1] - r.ratio[0]);
-    const internal::InterpSoaFloat3& s = _scales[i];
-    const math::SimdFloat4 s_ratio =
-        (anim_ratio - s.ratio[0]) * math::RcpEst(s.ratio[1] - s.ratio[0]);
-
-    // Processes interpolations.
-    // The lerp of the rotation uses the shortest path, because opposed
-    // quaternions were negated during animation build stage (see
-    // AnimationBuilder).
-    _output[i].translation = Lerp(t.value[0], t.value[1], t_ratio);
-    _output[i].rotation = NLerpEst(r.value[0], r.value[1], r_ratio);
-    _output[i].scale = Lerp(s.value[0], s.value[1], s_ratio);
+      if (!layer.joint_weights.empty()) {
+        // This layer has per-joint weights.
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          const math::SimdFloat4 weight =
+              layer_weight * math::Max0(layer.joint_weights[i]);
+          const math::SimdFloat4 one_minus_weight = one - weight;
+          OZZ_SUB_PASS(src, weight, dest);
+        }
+      } else {
+        // This is a full layer.
+        const math::SimdFloat4 one_minus_weight = one - layer_weight;
+        for (size_t i = 0; i < _args->num_soa_joints; ++i) {
+          const math::SoaTransform& src = layer.transform[i];
+          math::SoaTransform& dest = _args->job.output[i];
+          OZZ_SUB_PASS(src, layer_weight, dest);
+        }
+      }
+    } else {
+      // Skip layer as its weight is 0.
+    }
   }
 }
 }  // namespace
 
-bool SamplingJob::Run() const {
+bool BlendingJob::Run() const {
   if (!Validate()) {
     return false;
   }
 
-  // Checked during validation
-  assert(context->max_soa_tracks() >= animation->num_soa_tracks());
+  // Initializes blended parameters that are exchanged across blend stages.
+  ProcessArgs process_args(*this);
 
-  // Early out if animation contains no joint.
-  const size_t num_soa_tracks =
-      static_cast<size_t>(animation->num_soa_tracks());
-  if (num_soa_tracks <= 0) {
-    return true;
-  }
+  // Blends all layers to the job output buffers.
+  BlendLayers(&process_args);
 
-  // Clamps ratio in range [0,duration].
-  const float clamped_ratio = math::Clamp(0.f, ratio, 1.f);
+  // Applies rest pose.
+  BlendRestPose(&process_args);
 
-  // Step the context to this potentially new animation and ratio.
-  const float previous_ratio = context->Step(*animation, clamped_ratio);
+  // Normalizes output.
+  Normalize(&process_args);
 
-  // Update cache with animation keyframe indexes for t = ratio.
-  // Decompresses outdated soa hot values.
-
-  // Translations
-  const Animation::KeyframesCtrlConst& translations_ctrl =
-      animation->translations_ctrl();
-  UpdateCache(clamped_ratio, previous_ratio, num_soa_tracks,
-              animation->timepoints(), translations_ctrl,
-              context->translations_cache_);
-  Decompress(num_soa_tracks, animation->timepoints(), translations_ctrl,
-             animation->translations_values(), context->translations_cache_,
-             context->translations_, &DecompressFloat3);
-
-  // Rotations
-  const Animation::KeyframesCtrlConst& rotations_ctrl =
-      animation->rotations_ctrl();
-  UpdateCache(clamped_ratio, previous_ratio, num_soa_tracks,
-              animation->timepoints(), rotations_ctrl,
-              context->rotations_cache_);
-  Decompress(num_soa_tracks, animation->timepoints(), rotations_ctrl,
-             animation->rotations_values(), context->rotations_cache_,
-             context->rotations_, &DecompressQuaternion);
-
-  // Scales
-  const Animation::KeyframesCtrlConst& scales_ctrl = animation->scales_ctrl();
-  UpdateCache(clamped_ratio, previous_ratio, num_soa_tracks,
-              animation->timepoints(), scales_ctrl, context->scales_cache_);
-  Decompress(num_soa_tracks, animation->timepoints(), scales_ctrl,
-             animation->scales_values(), context->scales_cache_,
-             context->scales_, &DecompressFloat3);
-
-  // Only interp as much as we have output for.
-  const size_t num_soa_interp_tracks = math::Min(output.size(), num_soa_tracks);
-
-  // Interpolates soa hot data.
-  Interpolates(clamped_ratio, num_soa_interp_tracks, context->translations_,
-               context->rotations_, context->scales_, output);
+  // Process additive blending.
+  AddLayers(&process_args);
 
   return true;
-}
-
-SamplingJob::Context::Context() : max_soa_tracks_(0) { Invalidate(); }
-
-SamplingJob::Context::Context(int _max_tracks) : max_soa_tracks_(0) {
-  Resize(_max_tracks);
-}
-
-SamplingJob::Context::~Context() { Deallocate(); }
-
-void SamplingJob::Context::Deallocate() {
-  memory::default_allocator()->Deallocate(allocation_);
-  allocation_ = nullptr;
-}
-
-void SamplingJob::Context::Resize(int _max_tracks) {
-  using internal::InterpSoaFloat3;
-  using internal::InterpSoaQuaternion;
-
-  // Reset existing data.
-  Invalidate();
-  Deallocate();
-
-  // Updates maximum supported soa tracks.
-  max_soa_tracks_ = (math::Max(0, _max_tracks) + 3) / 4;
-  const size_t max_soa_tracks = static_cast<size_t>(max_soa_tracks_);
-
-  // Allocate all context data at once in a single allocation.
-  // Alignment is guaranteed because memory is dispatch from the highest
-  // alignment requirement (Soa data: SimdFloat4) to the lowest (outdated
-  // flag: unsigned char).
-
-  // Computes allocation size.
-  const size_t max_tracks = max_soa_tracks * 4;
-  const size_t num_outdated = (max_soa_tracks + 7) / 8;
-  const size_t size =
-      sizeof(InterpSoaFloat3) * max_soa_tracks +
-      sizeof(InterpSoaQuaternion) * max_soa_tracks +
-      sizeof(InterpSoaFloat3) * max_soa_tracks +
-      sizeof(uint32_t) * max_tracks * 3 +  // trans + rot + scale.
-      sizeof(uint8_t) * 3 * num_outdated;
-
-  // Allocates all at once.
-  auto* allocator = memory::default_allocator();
-  allocation_ = allocator->Allocate(size, alignof(InterpSoaFloat3));
-  span<byte> buffer = {static_cast<byte*>(allocation_), size};
-
-  // Distributes buffer memory while ensuring proper alignment (serves larger
-  // alignment values first).
-  static_assert(alignof(InterpSoaFloat3) >= alignof(InterpSoaQuaternion) &&
-                    alignof(InterpSoaQuaternion) >= alignof(InterpSoaFloat3) &&
-                    alignof(InterpSoaFloat3) >= alignof(uint32_t) &&
-                    alignof(uint32_t) >= alignof(byte),
-                "Must serve larger alignment values first)");
-
-  translations_ = fill_span<InterpSoaFloat3>(buffer, max_soa_tracks);
-  rotations_ = fill_span<InterpSoaQuaternion>(buffer, max_soa_tracks);
-  scales_ = fill_span<InterpSoaFloat3>(buffer, max_soa_tracks);
-
-  translations_cache_.entries = fill_span<uint32_t>(buffer, max_tracks);
-  rotations_cache_.entries = fill_span<uint32_t>(buffer, max_tracks);
-  scales_cache_.entries = fill_span<uint32_t>(buffer, max_tracks);
-
-  translations_cache_.outdated = fill_span<byte>(buffer, num_outdated);
-  rotations_cache_.outdated = fill_span<byte>(buffer, num_outdated);
-  scales_cache_.outdated = fill_span<byte>(buffer, num_outdated);
-
-  assert(buffer.empty());
-}
-
-float SamplingJob::Context::Step(const Animation& _animation, float _ratio) {
-  // The cache is invalidated if animation has changed...
-  if (animation_ != &_animation) {
-    Invalidate();
-    animation_ = &_animation;
-  }
-  const float previous_ratio = ratio_;
-  ratio_ = _ratio;
-  return previous_ratio;
-}
-
-void SamplingJob::Context::Invalidate() {
-  animation_ = nullptr;
-  ratio_ = 0.f;
-  translations_cache_.next = 0;
-  rotations_cache_.next = 0;
-  scales_cache_.next = 0;
 }
 }  // namespace animation
 }  // namespace ozz

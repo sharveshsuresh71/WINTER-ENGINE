@@ -25,20 +25,74 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_FBX_EXPORT_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_FBX_EXPORT_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_FBX_FBX_ANIMATION_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_FBX_FBX_ANIMATION_H_
 
-#if defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
+#include "ozz/animation/offline/fbx/export.h"
 
-#ifdef OZZ_BUILD_ANIMATIONFBX_LIB
-// Import/Export for dynamic linking while building ozz
-#define OZZ_ANIMFBX_DLL __declspec(dllexport)
-#else
-#define OZZ_ANIMFBX_DLL __declspec(dllimport)
-#endif
-#else  // defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
-// Static or non msvc linking
-#define OZZ_ANIMFBX_DLL
-#endif  // defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
+#include "ozz/animation/offline/fbx/fbx.h"
 
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_FBX_EXPORT_H_
+#include "ozz/animation/offline/tools/import2ozz.h"
+
+#include "ozz/base/containers/string.h"
+#include "ozz/base/containers/vector.h"
+
+namespace ozz {
+namespace animation {
+
+class Skeleton;
+
+namespace offline {
+
+struct RawAnimation;
+struct RawFloatTrack;
+struct RawFloat2Track;
+struct RawFloat3Track;
+struct RawFloat4Track;
+struct RawquaternionTrack;
+
+namespace fbx {
+
+OZZ_ANIMFBX_DLL OzzImporter::AnimationNames GetAnimationNames(
+    FbxSceneLoader& _scene_loader);
+
+OZZ_ANIMFBX_DLL bool ExtractAnimation(const char* _animation_name,
+                      FbxSceneLoader& _scene_loader, const Skeleton& _skeleton,
+                      float _sampling_rate, RawAnimation* _animation);
+
+OZZ_ANIMFBX_DLL OzzImporter::NodeProperties GetNodeProperties(
+    FbxSceneLoader& _scene_loader,
+                                              const char* _node_name);
+
+OZZ_ANIMFBX_DLL bool ExtractTrack(const char* _animation_name,
+                                  const char* _node_name,
+                  const char* _track_name,
+                  OzzImporter::NodeProperty::Type _type,
+                  FbxSceneLoader& _scene_loader, float _sampling_rate,
+                  RawFloatTrack* _track);
+
+OZZ_ANIMFBX_DLL bool ExtractTrack(const char* _animation_name,
+                                  const char* _node_name,
+                  const char* _track_name,
+                  OzzImporter::NodeProperty::Type _type,
+                  FbxSceneLoader& _scene_loader, float _sampling_rate,
+                  RawFloat2Track* _track);
+
+OZZ_ANIMFBX_DLL bool ExtractTrack(const char* _animation_name,
+                                  const char* _node_name,
+                  const char* _track_name,
+                  OzzImporter::NodeProperty::Type _type,
+                  FbxSceneLoader& _scene_loader, float _sampling_rate,
+                  RawFloat3Track* _track);
+
+OZZ_ANIMFBX_DLL bool ExtractTrack(const char* _animation_name,
+                                  const char* _node_name,
+                  const char* _track_name,
+                  OzzImporter::NodeProperty::Type _type,
+                  FbxSceneLoader& _scene_loader, float _sampling_rate,
+                  RawFloat4Track* _track);
+}  // namespace fbx
+}  // namespace offline
+}  // namespace animation
+}  // namespace ozz
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_FBX_FBX_ANIMATION_H_

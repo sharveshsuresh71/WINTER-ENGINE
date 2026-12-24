@@ -27,6 +27,7 @@ if (!wrapper.includes('from "jolt-physics"')) throw new Error("world3d.js import
 writeFileSync(join(physOut, "world3d.js"), wrapper.replace('from "jolt-physics"', 'from "./jolt-physics.js"'));
 cpSync(join(root, "node_modules", "jolt-physics", "dist", "jolt-physics.wasm-compat.js"), join(physOut, "jolt-physics.js"));
 console.log("physics copied");
+<<<<<<< HEAD
 
 // Editor undo/redo: the engine's CommandHistory (no imports, so it copies as-is).
 const gameRuntime = join(out, "game", "runtime");
@@ -35,3 +36,5 @@ cpSync(join(root, "dist", "game", "runtime", "editor.js"), join(gameRuntime, "ed
 // Audio playback: the engine's AudioEngine (Web Audio). It has no imports.
 cpSync(join(root, "dist", "game", "runtime", "audio.js"), join(gameRuntime, "audio.js"));
 console.log("editor history copied");
+=======
+>>>>>>> 296f4479a0e0c124229d199b210f9ecf9ed60de6

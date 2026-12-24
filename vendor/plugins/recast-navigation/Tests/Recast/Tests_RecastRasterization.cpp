@@ -1,613 +1,339 @@
-#include "Recast.h"
+﻿#include <stdio.h>
+#include <string.h>
+#include <vector>
+
 #include "catch2/catch_amalgamated.hpp"
 
-TEST_CASE("rcAddSpan", "[recast][rasterization]")
+#include "Recast.h"
+#include "RecastAlloc.h"
+
+TEST_CASE("rcFilterLowHangingWalkableObstacles", "[recast, filtering]")
 {
-	rcContext ctx(false);
+	rcContext context;
+	int walkableHeight = 5;
 
-	constexpr int xSize = 4;
-	constexpr int ySize = 10;
-	constexpr int zSize = 4;
+	rcHeightfield heightfield;
+	heightfield.width = 1;
+	heightfield.height = 1;
+	heightfield.bmin[0] = 0;
+	heightfield.bmin[1] = 0;
+	heightfield.bmin[2] = 0;
+	heightfield.bmax[0] = 1;
+	heightfield.bmax[1] = 1;
+	heightfield.bmax[2] = 1;
+	heightfield.cs = 1;
+	heightfield.ch = 1;
+	heightfield.spans = (rcSpan**)rcAlloc(heightfield.width * heightfield.height * sizeof(rcSpan*), RC_ALLOC_PERM);
+	heightfield.pools = NULL;
+	heightfield.freelist = NULL;
 
-	constexpr float cellSize = 1.0f;
-	constexpr float cellHeight = 2.0f;
-
-	constexpr float minBounds[3] {0.0f, 0.0f, 0.0f};
-	constexpr float maxBounds[3] {cellSize * xSize, cellHeight * ySize, cellSize * zSize};
-
-	rcHeightfield hf;
-	REQUIRE(rcCreateHeightfield(&ctx, hf, xSize, zSize, minBounds, maxBounds, cellSize, cellHeight));
-
-	constexpr unsigned char area = 42;
-	constexpr int flagMergeThr = 1;
-
-	SECTION("Add a span to an empty heightfield.")
+	SECTION("Span with no spans above it is unchanged")
 	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = NULL;
+		span->smin = 0;
+		span->smax = 1;
+		heightfield.spans[0] = span;
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		REQUIRE(heightfield.spans[0]->area == 1);
+
+		rcFree(span);
 	}
 
-	SECTION("Adding invalid or zero-size spans does nothing.")
+	SECTION("Span with span above that is higher than walkableHeight is unchanged")
 	{
-		// min == max
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 0, area, flagMergeThr));
-		REQUIRE(hf.spans[0] == nullptr);
+		// Put the second span just above the first one.
+		rcSpan* secondSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		secondSpan->area = RC_NULL_AREA;
+		secondSpan->next = NULL;
+		secondSpan->smin = 1 + walkableHeight;
+		secondSpan->smax = secondSpan->smin + 1;
 
-		// min > maxs
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 1, 0, area, flagMergeThr));
-		REQUIRE(hf.spans[0] == nullptr);
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = secondSpan;
+		span->smin = 0;
+		span->smax = 1;
+
+		heightfield.spans[0] = span;
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		// Check that nothing has changed.
+		REQUIRE(heightfield.spans[0]->area == 1);
+		REQUIRE(heightfield.spans[0]->next->area == RC_NULL_AREA);
+
+		// Check again but with a more clearance
+		secondSpan->smin += 10;
+		secondSpan->smax += 10;
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		// Check that nothing has changed.
+		REQUIRE(heightfield.spans[0]->area == 1);
+		REQUIRE(heightfield.spans[0]->next->area == RC_NULL_AREA);
+
+		rcFree(span);
+		rcFree(secondSpan);
 	}
 
-	SECTION("Two spans that are not touching are not merged.")
+	SECTION("Marks low obstacles walkable if they're below the walkableClimb")
 	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
+		// Put the second span just above the first one.
+		rcSpan* secondSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		secondSpan->area = RC_NULL_AREA;
+		secondSpan->next = NULL;
+		secondSpan->smin = 1 + (walkableHeight - 1);
+		secondSpan->smax = secondSpan->smin + 1;
 
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 2, 3, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->next != nullptr);
-		REQUIRE(hf.spans[0]->next->smin == 2);
-		REQUIRE(hf.spans[0]->next->smax == 3);
-		REQUIRE(hf.spans[0]->next->area == area);
-		REQUIRE(hf.spans[0]->next->next == nullptr);
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = secondSpan;
+		span->smin = 0;
+		span->smax = 1;
+
+		heightfield.spans[0] = span;
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		// Check that the second span was changed to walkable.
+		REQUIRE(heightfield.spans[0]->area == 1);
+		REQUIRE(heightfield.spans[0]->next->area == 1);
+
+		rcFree(span);
+		rcFree(secondSpan);
 	}
 
-	SECTION("Two spans with different area ids within the flag merge threshold are merged and the highest area ID is used.")
+	SECTION("Low obstacle that overlaps the walkableClimb distance is not changed")
 	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, 42, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == 42);
-		REQUIRE(hf.spans[0]->next == nullptr);
+		// Put the second span just above the first one.
+		rcSpan* secondSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		secondSpan->area = RC_NULL_AREA;
+		secondSpan->next = NULL;
+		secondSpan->smin = 2 + (walkableHeight - 1);
+		secondSpan->smax = secondSpan->smin + 1;
 
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 1, 2, 24, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 2);
-		REQUIRE(hf.spans[0]->area == 42); // Higher area ID takes precedent
-		REQUIRE(hf.spans[0]->next == nullptr);
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = secondSpan;
+		span->smin = 0;
+		span->smax = 1;
+
+		heightfield.spans[0] = span;
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		// Check that the second span was changed to walkable.
+		REQUIRE(heightfield.spans[0]->area == 1);
+		REQUIRE(heightfield.spans[0]->next->area == RC_NULL_AREA);
+
+		rcFree(span);
+		rcFree(secondSpan);
 	}
 
-	SECTION("Two spans with different area ids outside the flag merge threshold are merged and the area ID of the last span added is used.")
+	SECTION("Only the first of multiple, low obstacles are marked walkable")
 	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, 42, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == 42);
-		REQUIRE(hf.spans[0]->next == nullptr);
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = NULL;
+		span->smin = 0;
+		span->smax = 1;
+		heightfield.spans[0] = span;
 
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 1, 8, 24, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 8);
-		REQUIRE(hf.spans[0]->area == 24); // Area ID of the last-added span takes precedent
-		REQUIRE(hf.spans[0]->next == nullptr);
-	}
-
-	SECTION("Add a span that gets merged with an existing span.")
-	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 1, 2, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 2);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-	}
-
-	SECTION("Add a span that merges with two spans above and below.")
-	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 2, 3, area, flagMergeThr));
-		REQUIRE(hf.spans[0]->next != nullptr);
-		REQUIRE(hf.spans[0]->next->smin == 2);
-		REQUIRE(hf.spans[0]->next->smax == 3);
-		REQUIRE(hf.spans[0]->next->area == area);
-		REQUIRE(hf.spans[0]->next->next == nullptr);
-
-		// After adding the third span, they should all get merged into a single span.
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 1, 2, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 3);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-	}
-
-	SECTION("Spans are insertion-sorted in ascending order of Y value.")
-	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 2, 3, area, flagMergeThr));
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 1, area, flagMergeThr));
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 6, 7, area, flagMergeThr));
-
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 1);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next != nullptr);
-
-		REQUIRE(hf.spans[0]->next->smin == 2);
-		REQUIRE(hf.spans[0]->next->smax == 3);
-		REQUIRE(hf.spans[0]->next->area == area);
-		REQUIRE(hf.spans[0]->next->next != nullptr);
-
-		REQUIRE(hf.spans[0]->next->next->smin == 6);
-		REQUIRE(hf.spans[0]->next->next->smax == 7);
-		REQUIRE(hf.spans[0]->next->next->area == area);
-		REQUIRE(hf.spans[0]->next->next->next == nullptr);
-	}
-
-	SECTION("Adding a span inside another span merges them.")
-	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 8, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 8);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 2, 3, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 8);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-	}
-
-	SECTION("Overlapping spans are merged.")
-	{
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 0, 4, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 4);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-
-		REQUIRE(rcAddSpan(&ctx, hf, 0, 0, 2, 6, area, flagMergeThr));
-		REQUIRE(hf.spans[0] != nullptr);
-		REQUIRE(hf.spans[0]->smin == 0);
-		REQUIRE(hf.spans[0]->smax == 6);
-		REQUIRE(hf.spans[0]->area == area);
-		REQUIRE(hf.spans[0]->next == nullptr);
-	}
-
-}
-
-TEST_CASE("allocSpan", "[recast][rasterization]")
-{
-	rcContext ctx(false);
-
-	constexpr int xSize = 50;
-	constexpr int zSize = 50;
-	constexpr int ySize = 10;
-
-	constexpr float cellSize = 1.0f;
-	constexpr float cellHeight = 2.0f;
-
-	constexpr float minBounds[3] {0.0f, 0.0f, 0.0f};
-	constexpr float maxBounds[3] {cellSize * xSize, cellHeight * ySize, cellSize * zSize};
-
-	rcHeightfield hf;
-	REQUIRE(rcCreateHeightfield(&ctx, hf, xSize, zSize, minBounds, maxBounds, cellSize, cellHeight));
-
-	constexpr unsigned char area = 42;
-	constexpr int flagMergeThr = 1;
-
-	SECTION("Attempting to add more spans than the span pool size allocates a new page")
-	{
-		for (int x = 0; x < xSize; x++)
+		rcSpan* previousSpan = span;
+		for (int i = 0; i < 9; ++i)
 		{
-			for (int z = 0; z < zSize; z++)
-			{
-				REQUIRE(rcAddSpan(&ctx, hf, x, z, 0, 1, area, flagMergeThr));
-			}
+			rcSpan* nextSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+			nextSpan->area = RC_NULL_AREA;
+			nextSpan->next = NULL;
+			nextSpan->smin = previousSpan->smax + (walkableHeight - 1);
+			nextSpan->smax = nextSpan->smin + 1;
+			previousSpan->next = nextSpan;
+			previousSpan = nextSpan;
+		}
+
+		rcFilterLowHangingWalkableObstacles(&context, walkableHeight, heightfield);
+
+		rcSpan* currentSpan = heightfield.spans[0];
+		for (int i = 0; i < 10; ++i)
+		{
+			REQUIRE(currentSpan != NULL);
+			// only the first and second spans should be marked as walkabl
+			REQUIRE(currentSpan->area == (i <= 1 ? 1 : RC_NULL_AREA));
+			currentSpan = currentSpan->next;
+		}
+
+		std::vector<rcSpan*> toFree;
+		span = heightfield.spans[0];
+		for (int i = 0; i < 10; ++i)
+		{
+			toFree.push_back(span);
+			span = span->next;
+		}
+
+		for (int i = 0; i < 10; ++i)
+		{
+			rcFree(toFree[i]);
 		}
 	}
 }
 
-TEST_CASE("rcRasterizeTriangle", "[recast][rasterization]")
+TEST_CASE("rcFilterLedgeSpans", "[recast, filtering]")
 {
-	rcContext ctx(false);
+	rcContext context;
+	int walkableClimb = 5;
+	int walkableHeight = 10;
 
-	constexpr int xSize = 10;
-	constexpr int ySize = 10;
-	constexpr int zSize = 10;
+	rcHeightfield heightfield;
+	heightfield.width = 10;
+	heightfield.height = 10;
+	heightfield.bmin[0] = 0;
+	heightfield.bmin[1] = 0;
+	heightfield.bmin[2] = 0;
+	heightfield.bmax[0] = 10;
+	heightfield.bmax[1] = 1;
+	heightfield.bmax[2] = 10;
+	heightfield.cs = 1;
+	heightfield.ch = 1;
+	heightfield.spans = (rcSpan**)rcAlloc(heightfield.width * heightfield.height * sizeof(rcSpan*), RC_ALLOC_PERM);
+	heightfield.pools = NULL;
+	heightfield.freelist = NULL;
 
-	constexpr float cellSize = 1.0f;
-	constexpr float cellHeight = 1.0f;
-
-	constexpr float minBounds[3] {0.0f, 0.0f, 0.0f};
-	constexpr float maxBounds[3] {cellSize * xSize, cellHeight * ySize, cellSize * zSize};
-
-	rcHeightfield hf;
-	REQUIRE(rcCreateHeightfield(&ctx, hf, xSize, zSize, minBounds, maxBounds, cellSize, cellHeight));
-
-	SECTION("Simple triangle in XZ plane")
+	SECTION("Edge spans are marked unwalkable")
 	{
-		// Triangle in the XZ plane with vertices (0,0,0), (2,0,0), (0,0,2)
-		//
-		//   Z ^
-		//     |
-		//     |\
-		//     |_\__> X
-		//
-		//
-		//   Z ....
-		//     X...
-		//     XX..  X
-		//
-		// Should fill cells: (0,0), (0,1), (1,0)
-
-		// Clockwise winding order so the normal points in the positive Y
-		float v0[] = {0.0f, 0.0f, 0.0f};
-		float v1[] = {2.0f, 0.0f, 0.0f};
-		float v2[] = {0.0f, 0.0f, 2.0f};
-
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
+		// Create a flat plane.
+		for (int x = 0; x < heightfield.width; ++x)
 		{
-			for (int z = 0; z < zSize; z++)
+			for (int z = 0; z < heightfield.height; ++z)
 			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if ((x == 0 && z == 0) || (x == 0 && z == 1) || (x == 1 && z == 0))
+				rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+				span->area = 1;
+				span->next = NULL;
+				span->smin = 0;
+				span->smax = 1;
+				heightfield.spans[x + z * heightfield.width] = span;
+			}
+		}
+
+		rcFilterLedgeSpans(&context, walkableHeight, walkableClimb, heightfield);
+
+		for (int x = 0; x < heightfield.width; ++x)
+		{
+			for (int z = 0; z < heightfield.height; ++z)
+			{
+				rcSpan* span = heightfield.spans[x + z * heightfield.width];
+				REQUIRE(span != NULL);
+
+				if (x == 0 || z == 0 || x == 9 || z == 9)
 				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 1);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
+					REQUIRE(span->area == RC_NULL_AREA);
 				}
 				else
 				{
-					REQUIRE(span == nullptr);
+					REQUIRE(span->area == 1);
 				}
+
+				REQUIRE(span->next == NULL);
+				REQUIRE(span->smin == 0);
+				REQUIRE(span->smax == 1);
 			}
 		}
-	}
 
-	SECTION("Simple triangle inside a single voxel")
-	{
-		// Clockwise winding order so the normal points in the positive Y
-		float v0[] = {0.0f, 0.0f, 0.0f};
-		float v1[] = {1.0f, 0.0f, 0.0f};
-		float v2[] = {0.0f, 0.0f, 1.0f};
-
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
+		// Free all the heightfield spans
+		for (int x = 0; x < heightfield.width; ++x)
 		{
-			for (int z = 0; z < zSize; z++)
+			for (int z = 0; z < heightfield.height; ++z)
 			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if (x == 0 && z == 0)
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 1);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
+				rcFree(heightfield.spans[x + z * heightfield.width]);
 			}
 		}
 	}
+}
 
-	SECTION("Triangles are clipped by the heightfield bounds")
+TEST_CASE("rcFilterWalkableLowHeightSpans", "[recast, filtering]")
+{
+	rcContext context;
+	int walkableHeight = 5;
+
+	rcHeightfield heightfield;
+	heightfield.width = 1;
+	heightfield.height = 1;
+	heightfield.bmin[0] = 0;
+	heightfield.bmin[1] = 0;
+	heightfield.bmin[2] = 0;
+	heightfield.bmax[0] = 1;
+	heightfield.bmax[1] = 1;
+	heightfield.bmax[2] = 1;
+	heightfield.cs = 1;
+	heightfield.ch = 1;
+	heightfield.spans = (rcSpan**)rcAlloc(heightfield.width * heightfield.height * sizeof(rcSpan*), RC_ALLOC_PERM);
+	heightfield.pools = NULL;
+	heightfield.freelist = NULL;
+
+	SECTION("span nothing above is unchanged")
 	{
-		// When clipped, this should be the same as the triangle in the previous test
-		// Should fill cells: (0,0), (0,1), (1,0)
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = NULL;
+		span->smin = 0;
+		span->smax = 1;
+		heightfield.spans[0] = span;
 
-		// Clockwise winding order so the normal points in the positive Y
-		float v0[] = {-2.0f, 0.0f, -2.0f};
-		float v1[] = {4.0f, 0.0f, -2.0f};
-		float v2[] = {-2.0f, 0.0f, 4.0f};
+		rcFilterWalkableLowHeightSpans(&context, walkableHeight, heightfield);
 
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
+		REQUIRE(heightfield.spans[0]->area == 1);
 
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if ((x == 0 && z == 0) || (x == 0 && z == 1) || (x == 1 && z == 0))
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 1);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
+		rcFree(span);
 	}
 
-	SECTION("Triangle outside of heightfield bounds rasterizes to nothing")
+	SECTION("span with lots of room above is unchanged")
 	{
-		{ // Outside xz bounds
-			float v0[] = {-5.0f, 0.0f, -5.0f};
-			float v1[] = {-5.0f, 0.0f, 5.0f};
-			float v2[] = {5.0f, 0.0f, -5.0f};
-			REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
+		rcSpan* overheadSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		overheadSpan->area = RC_NULL_AREA;
+		overheadSpan->next = NULL;
+		overheadSpan->smin = 10;
+		overheadSpan->smax = 11;
 
-			// Check that no spans were added
-			for (int x = 0; x < xSize; x++)
-			{
-				for (int z = 0; z < zSize; z++)
-				{
-					REQUIRE(hf.spans[x + z * hf.width] == nullptr);
-				}
-			}
-		}
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = overheadSpan;
+		span->smin = 0;
+		span->smax = 1;
+		heightfield.spans[0] = span;
 
-		{  // below y bounds
-			float v0[] = {0.0f, -1.0f, 0.0f};
-			float v1[] = {5.0f, -1.0f, 5.0f};
-			float v2[] = {5.0f, -1.0f, 0.0f};
-			REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
+		rcFilterWalkableLowHeightSpans(&context, walkableHeight, heightfield);
 
-			// Check that no spans were added
-			for (int x = 0; x < xSize; x++)
-			{
-				for (int z = 0; z < zSize; z++)
-				{
-					REQUIRE(hf.spans[x + z * hf.width] == nullptr);
-				}
-			}
-		}
+		REQUIRE(heightfield.spans[0]->area == 1);
+		REQUIRE(heightfield.spans[0]->next->area == RC_NULL_AREA);
 
-		{  // above y bounds
-			float v0[] = {0.0f, 40.0f, 0.0f};
-			float v1[] = {5.0f, 40.0f, 5.0f};
-			float v2[] = {5.0f, 40.0f, 0.0f};
-			REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-			// Check that no spans were added
-			for (int x = 0; x < xSize; x++)
-			{
-				for (int z = 0; z < zSize; z++)
-				{
-					REQUIRE(hf.spans[x + z * hf.width] == nullptr);
-				}
-			}
-		}
+		rcFree(overheadSpan);
+		rcFree(span);
 	}
 
-	SECTION("Voxels are rasterized if the triangle overlaps any part of it at all")
+	SECTION("Span with low hanging obstacle is marked as unwalkable")
 	{
-		// This triangle when clipped barely overlaps the area of the cell at 0,0
+		rcSpan* overheadSpan = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		overheadSpan->area = RC_NULL_AREA;
+		overheadSpan->next = NULL;
+		overheadSpan->smin = 3;
+		overheadSpan->smax = 4;
 
-		// Clockwise winding order so the normal points in the positive Y
-		float v0[] = {-1.0f, 0.0f, -1.0f};
-		float v1[] = {1.01f, 0.0f, -1.0f};
-		float v2[] = {-1.0f, 0.0f, 1.01f};
+		rcSpan* span = (rcSpan*)rcAlloc(sizeof(rcSpan), RC_ALLOC_PERM);
+		span->area = 1;
+		span->next = overheadSpan;
+		span->smin = 0;
+		span->smax = 1;
+		heightfield.spans[0] = span;
 
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
+		rcFilterWalkableLowHeightSpans(&context, walkableHeight, heightfield);
 
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if (x == 0 && z == 0)
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 1);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-	}
+		REQUIRE(heightfield.spans[0]->area == RC_NULL_AREA);
+		REQUIRE(heightfield.spans[0]->next->area == RC_NULL_AREA);
 
-	SECTION("A rasterized triangle vertical span includes all the voxels it is in any way part of.")
-	{
-		// Clockwise winding order so the normal points in the positive Y
-		float v0[] = {0.0f, 0.0f, 0.0f};
-		float v1[] = {0.5f, 0.0f, 0.5f};
-		float v2[] = {0.5f, 2.01f, 0.5f};
-
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if (x == 0 && z == 0)
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 3);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-	}
-
-	SECTION("Sloped triangle produces varying span heights")
-	{
-		//   Y ^
-		//    2|     /v2
-		//     |    /  \
-		//    1|   /    \
-		//     |  /      \
-		//   --+-v0------v1----> X
-		//     |  0   2   4
-		//
-		//   Should rasterize to...
-		//
-		//   Y ^
-		//    2|  |--|--|
-		//     |  |     |
-		//    1|--|  +  |--|
-		//     |           |
-		//   --+--------------> X
-		//     |
-		//
-
-		float v0[] = {0.0f, 0.0f, 0.5f};
-		float v1[] = {4.0f, 0.0f, 0.5f};
-		float v2[] = {2.0f, 2.0f, 0.5f};
-
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if ((x == 0 && z == 0) || (x == 3 && z == 0))
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 1);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else if ((x == 1 && z == 0) || (x == 2 && z == 0))
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 2);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-	}
-
-	SECTION("Triangle crossing Y bounds gets clamped")
-	{
-		// This trangle should be clipped to both the max and min Y bounds of the heightfield.
-		float v0[] = {0.0f, -5.0f, 0.0f};
-		float v1[] = {1.0f, -5.0f, 1.0f};
-		float v2[] = {0.5f, 15.0f, 0.5f};
-
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that only expected cells have spans
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				rcSpan* span = hf.spans[x + z * hf.width];
-				if (x == 0 && z == 0)
-				{
-					REQUIRE(span != nullptr);
-					REQUIRE(span->smin == 0);
-					REQUIRE(span->smax == 10);
-					REQUIRE(span->area == RC_WALKABLE_AREA);
-					REQUIRE(span->next == nullptr);
-				}
-				else
-				{
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-	}
-
-	SECTION("Degenerate triangles rasterize to nothing")
-	{
-		SKIP("Currently Recast rasterizes degenerate triangles as if they were a line or point of non-zero volume.");
-		{ // Co-linear points
-			float v0[] = {1.0f, 0.0f, 0.5f};
-			float v1[] = {2.0f, 0.0f, 0.5f};
-			float v2[] = {4.0f, 0.0f, 0.5f};
-			REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-			// Check that no spans were added
-			for (int x = 0; x < xSize; x++)
-			{
-				for (int z = 0; z < zSize; z++)
-				{
-					rcSpan* span = hf.spans[x + z * hf.width];
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-
-		{ // All vertices are the same point
-			float v0[] = {0.5f, 0.0f, 0.5f};
-			REQUIRE(rcRasterizeTriangle(&ctx, v0, v0, v0, RC_WALKABLE_AREA, hf, 1));
-
-			// Check that no spans were added
-			for (int x = 0; x < xSize; x++)
-			{
-				for (int z = 0; z < zSize; z++)
-				{
-					rcSpan* span = hf.spans[x + z * hf.width];
-					REQUIRE(span == nullptr);
-				}
-			}
-		}
-	}
-
-	SECTION("Triangles outside the heightfield with bounding boxes that overlap the heightfield rasterize nothing")
-	{
-		// This is a minimal repro case for the issue fixed in PR #476 (https://github.com/recastnavigation/recastnavigation/pull/476)
-		float v0[] = {-10.0, 5.5, -10.0};
-		float v1[] = {-10.0, 5.5, 3};
-		float v2[] = {3.0, 5.5, -10.0};
-		REQUIRE(rcRasterizeTriangle(&ctx, v0, v1, v2, RC_WALKABLE_AREA, hf, 1));
-
-		// Check that no spans were added
-		for (int x = 0; x < xSize; x++)
-		{
-			for (int z = 0; z < zSize; z++)
-			{
-				REQUIRE(hf.spans[x + z * hf.width] == nullptr);
-			}
-		}
+		rcFree(overheadSpan);
+		rcFree(span);
 	}
 }

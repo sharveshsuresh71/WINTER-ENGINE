@@ -18,113 +18,67 @@
 
 #pragma once
 
-#include "DetourCrowd.h"
+#include "Recast.h"
 #include "Sample.h"
-#include "ValueHistory.h"
 
-struct CrowdToolParams
+#include <cstdint>
+
+class Sample_SoloMesh : public Sample
 {
-	bool showCorners = false;
-	bool showCollisionSegments = false;
-	bool showPath = false;
-	bool showVO = false;
-	bool showOpt = false;
-	bool showNeighbors = false;
+protected:
+	float totalBuildTimeMs = 0;
 
-	bool showLabels = false;
-	bool showGrid = false;
-	bool showNodes = false;
-	bool showPerfGraph = false;
-	bool showDetailAll = false;
+	rcConfig config{};
 
-	bool anticipateTurns = true;
-	bool optimizeVis = true;
-	bool optimizeTopo = true;
-	bool obstacleAvoidance = true;
-	int obstacleAvoidanceType = 1;
-	bool separation = false;
-	float separationWeight = 2.0f;
-};
+	unsigned char* triAreas = nullptr;
+	rcHeightfield* heightfield = nullptr;
+	rcCompactHeightfield* compactHeightfield = nullptr;
+	rcContourSet* contourSet = nullptr;
+	rcPolyMesh* polyMesh = nullptr;
+	rcPolyMeshDetail* detailMesh = nullptr;
 
-/// Tool to create crowds.
-class CrowdToolState : public SampleToolState
-{
-	Sample* sample = nullptr;
-
-	float targetPosition[3]{};
-	dtPolyRef targetPolyRef{0};
-
-	dtCrowdAgentDebugInfo agentDebug;
-	dtObstacleAvoidanceDebugData* obstacleAvoidanceDebugData = nullptr;
-
-	static constexpr int AGENT_MAX_TRAIL = 64;
-	static constexpr int MAX_AGENTS = 128;
-
-	struct AgentTrail
+	enum class DrawMode : uint8_t
 	{
-		float trail[AGENT_MAX_TRAIL * 3];
-		int htrail;
+		MESH,
+		NAVMESH,
+		NAVMESH_INVIS,
+		NAVMESH_TRANS,
+		NAVMESH_BVTREE,
+		NAVMESH_NODES,
+		VOXELS,
+		VOXELS_WALKABLE,
+		COMPACT,
+		COMPACT_DISTANCE,
+		COMPACT_REGIONS,
+		REGION_CONNECTIONS,
+		RAW_CONTOURS,
+		BOTH_CONTOURS,
+		CONTOURS,
+		POLYMESH,
+		POLYMESH_DETAIL
 	};
-	AgentTrail trails[MAX_AGENTS];
+	DrawMode currentDrawMode = DrawMode::NAVMESH;
+	static const char* drawModeNames[];
 
-	ValueHistory crowdTotalTime;
-	ValueHistory crowdSampleCount;
-
-	CrowdToolParams toolParams;
-
-	bool run = true;
+	void cleanup();
 
 public:
-	CrowdToolState();
-	CrowdToolState(const CrowdToolState&) = delete;
-	CrowdToolState(const CrowdToolState&&) = delete;
-	CrowdToolState& operator=(const CrowdToolState&) = delete;
-	CrowdToolState& operator=(const CrowdToolState&&) = delete;
-	~CrowdToolState() override;
+	Sample_SoloMesh();
+	~Sample_SoloMesh() override;
+	Sample_SoloMesh(const Sample_SoloMesh&) = delete;
+	Sample_SoloMesh& operator=(const Sample_SoloMesh&) = delete;
+	Sample_SoloMesh(const Sample_SoloMesh&&) = delete;
+	Sample_SoloMesh& operator=(const Sample_SoloMesh&&) = delete;
 
-	void init(Sample* newSample) override;
-	void reset() override;
+	void drawSettingsUI() override;
+	void drawToolsUI() override;
+	void drawDebugUI() override;
+
 	void render() override;
 	void renderOverlay() override;
-	void update(float dt) override;
+	void onMeshChanged(InputGeom* geom) override;
+	bool build() override;
 
-	[[nodiscard]] bool isRunning() const { return run; }
-	void setRunning(const bool s) { run = s; }
-
-	void addAgent(const float* pos);
-	void removeAgent(int idx);
-	void highlightAgent(int idx);
-	void updateAgentParams();
-	int hitTestAgents(const float* s, const float* p);
-	void setMoveTarget(const float* p, bool adjust);
-	void updateTick(float dt);
-
-	CrowdToolParams* getToolParams() { return &toolParams; }
-};
-
-class CrowdTool : public SampleTool
-{
-	Sample* sample = nullptr;
-	CrowdToolState* state = nullptr;
-
-	enum class ToolMode : uint8_t
-	{
-		CREATE,
-		MOVE_TARGET,
-		SELECT,
-		TOGGLE_POLYS
-	};
-	ToolMode mode = ToolMode::CREATE;
-
-public:
-	SampleToolType type() override { return SampleToolType::CROWD; }
-	void init(Sample* sample) override;
-	void reset() override;
-	void drawMenuUI() override;
-	void onClick(const float* s, const float* p, bool shift) override;
-	void onToggle() override;
-	void singleStep() override;
-	void update(float dt) override;
-	void render() override;
-	void drawOverlayUI() override;
+private:
+	void UI_DrawModeOption(DrawMode drawMode, bool enabled);
 };
