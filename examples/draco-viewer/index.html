@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <title>Winter Draco viewer</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #202632; overflow: hidden; font-family: system-ui, sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #info { position: fixed; left: 12px; top: 10px; color: #dfe6f0; font-size: 13px; text-shadow: 0 1px 2px #000; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="info">Loading compressed model...</div>
+  <!-- Google Draco decoder (Apache-2.0), prebuilt WebAssembly. Defines the global DracoDecoderModule. -->
+  <script src="../../vendor/draco/draco_decoder_gltf.js"></script>
+  <script type="module">
+    import { Renderer } from "../../dist/render/renderer.js";
+    import { PerspectiveCamera } from "../../dist/render/camera.js";
+    import { parseGltf } from "../../dist/render/gltf.js";
+    import { createDracoDecoder } from "../../dist/render/draco.js";
+    import { uploadModel } from "../../dist/render/model.js";
+    import { identity } from "../../dist/render/math.js";
+
+    const MODEL_URL = "../../test/fixtures/bunny-draco.glb";
+    const canvas = document.getElementById("view");
+    const info = document.getElementById("info");
+    const renderer = new Renderer(canvas);
+    const camera = new PerspectiveCamera();
+    const textureCache = new Map();
+    const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
+
+    // The decoder is async to start. Create it once, then parse synchronously.
+    const decode = await createDracoDecoder(options => window.DracoDecoderModule({
+      ...options,
+      locateFile: name => new URL(`../../vendor/draco/${name}`, location.href).href,
+    }));
+
+    const response = await fetch(MODEL_URL);
+    if (!response.ok) throw new Error(`model fetch failed: ${response.status}`);
+    const model = parseGltf(await response.arrayBuffer(), { draco: decode });
+
+    const centre = [0, 1, 2].map(i => (model.min[i] + model.max[i]) / 2);
+    const size = Math.max(...[0, 1, 2].map(i => model.max[i] - model.min[i]));
+    const distance = size * 2.2;
+    camera.aspect = canvas.width / Math.max(1, canvas.height);
+    camera.position = [centre[0] + distance * 0.5, centre[1] + distance * 0.35, centre[2] + distance];
+    camera.target = centre;
+    camera.update();
+
+    const gpu = await uploadModel(renderer.gl, model, textureCache);
+    const vertices = model.primitives.reduce((n, p) => n + p.mesh.positions.length / 3, 0);
+    const triangles = model.primitives.reduce((n, p) => n + p.mesh.indices.length / 3, 0);
+
+    function renderOnce() {
+      renderer.resize();
+      camera.aspect = canvas.width / Math.max(1, canvas.height);
+      camera.update();
+      renderer.beginFrame(camera, light);
+      for (const p of gpu.primitives) {
+        renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture, normalTexture: p.normalTexture, metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture, metallic: p.metallic, roughness: p.roughness, emissive: p.emissive });
+      }
+      renderer.endFrame();
+    }
+    renderOnce();
+    info.textContent = `Draco-compressed model: ${vertices} vertices, ${triangles} triangles`;
+
+    window.dracoViewer = {
+      stats: () => ({ vertices, triangles, bounds: { min: model.min, max: model.max } }),
+      pixels: () => {
+        renderOnce();
+        const w = canvas.width, h = canvas.height;
+        const px = new Uint8Array(w * h * 4);
+        renderer.gl.readPixels(0, 0, w, h, renderer.gl.RGBA, renderer.gl.UNSIGNED_BYTE, px);
+        return { w, h, data: Array.from(px) };
+      },
+    };
+    window.winterReady = true;
+  </script>
+</body>
+</html>

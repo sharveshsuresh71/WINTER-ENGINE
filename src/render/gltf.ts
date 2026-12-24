@@ -3,7 +3,11 @@
 // transforms, triangle primitives, POSITION/NORMAL/TEXCOORD_0, baseColorFactor, and
 // embedded textures returned as raw image bytes. Not supported yet (rejected with an error
 // rather than loaded wrongly): skins, animations, morph targets, non-triangle primitives.
+// Indices are 32-bit when a primitive has more than 65,536 vertices.
+// KHR_draco_mesh_compression: supported when a decoder is passed in (see draco.ts). Without one,
+// a compressed primitive is rejected with an error.
 import type { MeshData } from "./geometry.js";
+import type { DracoDecodeFn, DracoMeshData } from "./draco.js";
 
 export interface LoadedPrimitive {
   name: string;
@@ -36,7 +40,18 @@ const COMPONENT: Record<number, { size: number; read: (dv: DataView, o: number) 
 };
 const TYPE_COUNT: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 
-export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
+export interface ParseOptions {
+  draco?: DracoDecodeFn;   // needed only for KHR_draco_mesh_compression
+}
+
+// Picks 16-bit indices when every value fits (smaller and faster), else 32-bit.
+export function toIndexArray(values: ArrayLike<number>): Uint16Array | Uint32Array {
+  let max = 0;
+  for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
+  return max <= 65535 ? Uint16Array.from(values) : Uint32Array.from(values);
+}
+
+export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = {}): LoadedModel {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const dv0 = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let json: any;
@@ -125,15 +140,31 @@ export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
       if ((prim.mode ?? 4) !== 4) throw new Error(`primitive mode ${prim.mode} is not supported (triangles only)`);
       if (prim.attributes.JOINTS_0 !== undefined || json.skins?.length) throw new Error("skinned meshes are not supported yet");
       if (prim.targets) throw new Error("morph targets are not supported yet");
-      const pos = readAccessor(prim.attributes.POSITION);
+      // KHR_draco_mesh_compression: the attributes come from the decoder, not from accessors.
+      const dracoExt = prim.extensions?.KHR_draco_mesh_compression;
+      let decoded: DracoMeshData | null = null;
+      if (dracoExt) {
+        if (!opts.draco) {
+          throw new Error("KHR_draco_mesh_compression needs a Draco decoder: create one with createDracoDecoder() and pass it to parseGltf");
+        }
+        const view = json.bufferViews[dracoExt.bufferView];
+        const buf = buffers[view.buffer];
+        const start = view.byteOffset ?? 0;
+        decoded = opts.draco(buf.subarray(start, start + view.byteLength), dracoExt.attributes ?? {});
+      }
+      const pos = decoded ? { data: decoded.positions, count: decoded.count } : readAccessor(prim.attributes.POSITION);
       const count = pos.count;
       const positions = new Float32Array(count * 3);
       const normals = new Float32Array(count * 3);
       const tangents = new Float32Array(count * 4);
       const uvTangents = prim.attributes.TANGENT !== undefined ? readAccessor(prim.attributes.TANGENT) : null;
       const uvs = new Float32Array(count * 2);
-      const nrm = prim.attributes.NORMAL !== undefined ? readAccessor(prim.attributes.NORMAL) : null;
-      const uv = prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null;
+      const nrm = decoded
+        ? (decoded.normals ? { data: decoded.normals } : null)
+        : (prim.attributes.NORMAL !== undefined ? readAccessor(prim.attributes.NORMAL) : null);
+      const uv = decoded
+        ? (decoded.uvs ? { data: decoded.uvs } : null)
+        : (prim.attributes.TEXCOORD_0 !== undefined ? readAccessor(prim.attributes.TEXCOORD_0) : null);
       const m = world;
       for (let i = 0; i < count; i++) {
         const x = pos.data[i * 3], y = pos.data[i * 3 + 1], z = pos.data[i * 3 + 2];
@@ -161,18 +192,13 @@ export function parseGltf(input: ArrayBuffer | Uint8Array): LoadedModel {
           tangents.set([qx/l,qy/l,qz/l,uvTangents.data[i*4+3]],i*4);
         }
       }
-      let indices: Uint16Array;
-      if (prim.indices !== undefined) {
-        const idx = readAccessor(prim.indices);
-        if (idx.count > 0) {
-          let max = 0;
-          for (let i = 0; i < idx.count; i++) max = Math.max(max, idx.data[i]);
-          if (max > 65535) throw new Error("primitive exceeds 16-bit index range; split the mesh");
-        }
-        indices = Uint16Array.from(idx.data);
+      let indices: Uint16Array | Uint32Array;
+      if (decoded) {
+        indices = toIndexArray(decoded.indices);
+      } else if (prim.indices !== undefined) {
+        indices = toIndexArray(readAccessor(prim.indices).data);
       } else {
-        if (count > 65536) throw new Error("primitive exceeds 16-bit index range; split the mesh");
-        indices = Uint16Array.from({ length: count }, (_, i) => i);
+        indices = toIndexArray(Uint32Array.from({ length: count }, (_, i) => i));
       }
       if (indices.length % 3 !== 0) throw new Error("index count is not a multiple of 3");
 

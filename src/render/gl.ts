@@ -90,7 +90,8 @@ export function createMesh(gl: WebGL2RenderingContext, data: MeshData): Mesh {
       if (v > max[k]) max[k] = v;
     }
   }
-  return { vao, indexCount: data.indices.length, indexType: gl.UNSIGNED_SHORT, min, max, buffers };
+  const indexType = data.indices instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
+  return { vao, indexCount: data.indices.length, indexType, min, max, buffers };
 }
 
 // Loads an image URL into a texture. Results are cached by URL in `cache`.

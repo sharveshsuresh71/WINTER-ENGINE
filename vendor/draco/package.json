@@ -1,0 +1,5 @@
+{
+  "type": "commonjs",
+  "name": "draco-vendor",
+  "private": true
+}

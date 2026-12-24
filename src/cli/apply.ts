@@ -3,27 +3,34 @@
 import { resolve, relative, isAbsolute, dirname } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 
-export interface ReplyFile {
-  path: string;
-  content: string;
-}
+import { z } from "../vendor/zod/index.js";
+
+// Reply contract: { "files": [{ "path": string, "content": string }] }
+export const ReplySchema = z.object({
+  files: z.array(z.object({
+    path: z.string().min(1, "path must not be empty"),
+    content: z.string(),
+  })),
+});
+
+export type ReplyFile = z.infer<typeof ReplySchema>["files"][number];
 
 export function parseReply(text: string): ReplyFile[] {
   const match = text.match(/```(?:json)?\s*([\s\S]*?)```/);
   if (!match) throw new Error("No fenced JSON block found in the reply.");
-  let data: { files?: unknown };
+  let raw: unknown;
   try {
-    data = JSON.parse(match[1]);
+    raw = JSON.parse(match[1]);
   } catch (err) {
     throw new Error(`Reply JSON is invalid: ${(err as Error).message}`);
   }
-  if (!Array.isArray(data.files)) throw new Error('Reply JSON needs a "files" array.');
-  for (const f of data.files as Partial<ReplyFile>[]) {
-    if (typeof f.path !== "string" || typeof f.content !== "string") {
-      throw new Error("Each file needs string fields path and content.");
-    }
+  const parsed = ReplySchema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue.path.length ? issue.path.join(".") : "reply";
+    throw new Error(`Reply does not match the schema at ${where}: ${issue.message}`);
   }
-  return data.files as ReplyFile[];
+  return parsed.data.files;
 }
 
 export function safeTarget(projectDir: string, relPath: string): string {

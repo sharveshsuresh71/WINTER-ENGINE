@@ -31,9 +31,14 @@ test("heightFieldToMesh: vertex and index counts match the grid, indices in rang
   }
 });
 
-test("heightFieldToMesh rejects grids too large for 16-bit indices", () => {
+test("heightFieldToMesh uses 32-bit indices for grids over 65,536 vertices", () => {
   const big = new HeightField(300, 300, new Float32Array(300 * 300), 1);
-  assert.throws(() => heightFieldToMesh(big), RangeError);
+  const mesh = heightFieldToMesh(big);
+  assert.ok(mesh.indices instanceof Uint32Array, "large chunk uses 32-bit indices");
+  assert.equal(mesh.indices.length, 299 * 299 * 6);
+  assert.equal(Math.max(...mesh.indices.subarray(0, 600)) < 300 * 300, true);
+  const small = heightFieldToMesh(new HeightField(129, 129, new Float32Array(129 * 129), 1));
+  assert.ok(small.indices instanceof Uint16Array, "small chunk keeps 16-bit indices");
 });
 
 test("grass on terrain: deterministic, inside bounds, sits on the surface", () => {

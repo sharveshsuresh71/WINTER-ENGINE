@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <title>Winter large mesh (32-bit indices)</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #202632; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <script type="module">
+    import { Renderer } from "../../dist/render/renderer.js";
+    import { PerspectiveCamera } from "../../dist/render/camera.js";
+    import { parseGltf } from "../../dist/render/gltf.js";
+    import { uploadModel } from "../../dist/render/model.js";
+    import { identity } from "../../dist/render/math.js";
+
+    const canvas = document.getElementById("view");
+    const renderer = new Renderer(canvas);
+    const camera = new PerspectiveCamera();
+    const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
+
+    const response = await fetch("../../test/fixtures/large-mesh.glb");
+    if (!response.ok) throw new Error(`fixture fetch failed: ${response.status}`);
+    const model = parseGltf(await response.arrayBuffer());
+    const gpu = await uploadModel(renderer.gl, model, new Map());
+    const mesh = model.primitives[0].mesh;
+
+    camera.position = [1.6, 2.4, 2.4];
+    camera.target = [0, 0, 0];
+    camera.aspect = canvas.width / Math.max(1, canvas.height);
+    camera.update();
+
+    let glErrors = [];
+    function renderOnce() {
+      renderer.resize();
+      camera.aspect = canvas.width / Math.max(1, canvas.height);
+      camera.update();
+      renderer.beginFrame(camera, light);
+      for (const p of gpu.primitives) {
+        renderer.drawMesh(p.mesh, identity(), { color: p.color, texture: p.texture, normalTexture: p.normalTexture, metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture, metallic: p.metallic, roughness: p.roughness, emissive: p.emissive });
+      }
+      renderer.endFrame();
+      const e = renderer.gl.getError();
+      if (e !== renderer.gl.NO_ERROR) glErrors.push(e);
+    }
+    renderOnce();
+
+    window.largeMesh = {
+      stats: () => ({ vertices: mesh.positions.length / 3, indexBytes: mesh.indices.BYTES_PER_ELEMENT, triangles: mesh.indices.length / 3, glErrors: [...glErrors], indexType: gpu.primitives[0].indexType ?? null }),
+      pixels: () => {
+        renderOnce();
+        const w = canvas.width, h = canvas.height;
+        const px = new Uint8Array(w * h * 4);
+        renderer.gl.readPixels(0, 0, w, h, renderer.gl.RGBA, renderer.gl.UNSIGNED_BYTE, px);
+        return { w, h, data: Array.from(px) };
+      },
+    };
+    window.winterReady = true;
+  </script>
+</body>
+</html>

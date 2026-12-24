@@ -8,7 +8,8 @@ export interface MeshData {
   /** Optional four-joint indices and normalized weights for GPU skinning. */
   joints?: Uint16Array;
   weights?: Float32Array;
-  indices: Uint16Array;
+  /** 16-bit when every index fits, otherwise 32-bit (WebGL 2 supports both). */
+  indices: Uint16Array | Uint32Array;
 }
 
 // Axis-aligned box centred on the origin with the given full size.

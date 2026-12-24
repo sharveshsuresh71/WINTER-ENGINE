@@ -80,3 +80,15 @@ test("--no-skills creates a project without the skills folder", async () => {
   assert.equal(m.skills, null);
   assert.ok(!existsSync(join(dir, "agent-skills")));
 });
+
+test("reply schema (zod) rejects malformed files", () => {
+  assert.throws(() => parseReply('```json\n{"files":[{"path":"","content":"x"}]}\n```'), /path must not be empty/);
+  assert.throws(() => parseReply('```json\n{"files":[{"path":"a.ts","content":5}]}\n```'), /schema/);
+  assert.throws(() => parseReply('```json\n{"files":"nope"}\n```'), /schema/);
+});
+
+test("MCP read_file validates arguments (zod, strict)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "zod-mcp-"));
+  await assert.rejects(callTool(dir, "winter_read_file", { path: "", extra: 1 }), /Invalid arguments/);
+  await assert.rejects(callTool(dir, "winter_read_file", {}), /Invalid arguments/);
+});

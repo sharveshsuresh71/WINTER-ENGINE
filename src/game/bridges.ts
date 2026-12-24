@@ -32,7 +32,6 @@ export function applyPhantomCamera(
 // index limit, and 128 cells matches a Recast tile of 128 cells, so each terrain chunk is one navmesh tile.
 export function heightFieldToMesh(field: HeightField): MeshData {
   const count = field.width * field.depth;
-  if (count > 65536) throw new RangeError('terrain chunk exceeds 65536 vertices; split it into chunks');
   const positions = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
   const uvs = new Float32Array(count * 2);
@@ -47,7 +46,8 @@ export function heightFieldToMesh(field: HeightField): MeshData {
       v++;
     }
   }
-  const indices = new Uint16Array((field.width - 1) * (field.depth - 1) * 6);
+  const indexCount = (field.width - 1) * (field.depth - 1) * 6;
+  const indices = count > 65536 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   let k = 0;
   for (let iz = 0; iz < field.depth - 1; iz++) {
     for (let ix = 0; ix < field.width - 1; ix++) {

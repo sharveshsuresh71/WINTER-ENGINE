@@ -6,6 +6,9 @@ import { relative } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "./version.js";
 import { safeTarget } from "./apply.js";
+import { z } from "../vendor/zod/index.js";
+
+const ReadFileArgs = z.object({ path: z.string().min(1) }).strict();
 
 const TOOLS = [
   {
@@ -31,7 +34,9 @@ export async function callTool(project: string, name: string | undefined, args: 
     return { root: project, entries: entries.sort() };
   }
   if (name === "winter_read_file") {
-    const target = safeTarget(project, String(args.path ?? ""));
+    const parsed = ReadFileArgs.safeParse(args);
+    if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues[0].message}`);
+    const target = safeTarget(project, parsed.data.path);
     const info = await stat(target);
     if (info.size > 512 * 1024) throw new Error("File too large (limit 512 KB).");
     return { path: relative(project, target), content: await readFile(target, "utf8") };
