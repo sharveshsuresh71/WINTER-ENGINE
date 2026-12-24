@@ -8,13 +8,25 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "WINTER ENGINE", "width": 1400, "height": 900, "minWidth": 960, "minHeight": 600 }
+      {
+        "label": "main",
+        "title": "WINTER ENGINE",
+        "width": 1400,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 600
+      }
     ],
-    "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost" }
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": []
   }
 }
