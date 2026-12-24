@@ -23,7 +23,7 @@ async function showOpenFolderDialog() {
       properties: ['openDirectory'],
       title: 'Select Project Folder'
     });
-    if result.canceled return null;
+    if (result.canceled) return null;
     return result.filePaths[0];
   } catch (e) {
     // Fallback: simple prompt
