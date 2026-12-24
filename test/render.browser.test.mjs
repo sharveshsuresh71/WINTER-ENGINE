@@ -67,7 +67,7 @@ test("WebGL 2 renderer draws a lit scene with culling and texture cache", { time
     d.renderFrame();
     const gl = d.renderer.gl;
     return {
-      stats: d.stats(),
+      stats: { drawn: d.stats().drawn, culled: d.stats().culled },
       pixel: d.readCenterPixel(),
       glError: gl.getError(),
       textureCache: d.textureCacheSize(),

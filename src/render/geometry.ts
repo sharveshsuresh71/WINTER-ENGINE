@@ -52,3 +52,40 @@ export function planeGeometry(size: number): MeshData {
     indices: new Uint16Array([0, 2, 1, 0, 3, 2]),
   };
 }
+
+/**
+ * UV sphere centred on the origin. `segments` is the number of longitude slices (min 3); the
+ * latitude count is half of that (min 2). Used for level-of-detail meshes, so fewer segments
+ * means a visibly coarser silhouette.
+ */
+export function sphereGeometry(radius: number, segments: number): MeshData {
+  const lon = Math.max(3, Math.floor(segments));
+  const lat = Math.max(2, Math.floor(lon / 2));
+  const vCount = (lat + 1) * (lon + 1);
+  const positions = new Float32Array(vCount * 3);
+  const normals = new Float32Array(vCount * 3);
+  const uvs = new Float32Array(vCount * 2);
+  let v = 0;
+  for (let i = 0; i <= lat; i++) {
+    const theta = (i / lat) * Math.PI;
+    const st = Math.sin(theta), ct = Math.cos(theta);
+    for (let j = 0; j <= lon; j++) {
+      const phi = (j / lon) * Math.PI * 2;
+      const x = Math.cos(phi) * st, y = ct, z = Math.sin(phi) * st;
+      positions[v * 3] = x * radius; positions[v * 3 + 1] = y * radius; positions[v * 3 + 2] = z * radius;
+      normals[v * 3] = x; normals[v * 3 + 1] = y; normals[v * 3 + 2] = z;
+      uvs[v * 2] = j / lon; uvs[v * 2 + 1] = i / lat;
+      v++;
+    }
+  }
+  const indices = vCount < 65536 ? new Uint16Array(lat * lon * 6) : new Uint32Array(lat * lon * 6);
+  let k = 0;
+  for (let i = 0; i < lat; i++) {
+    for (let j = 0; j < lon; j++) {
+      const a = i * (lon + 1) + j, b = a + lon + 1;
+      indices[k++] = a; indices[k++] = b; indices[k++] = a + 1;
+      indices[k++] = b; indices[k++] = b + 1; indices[k++] = a + 1;
+    }
+  }
+  return { positions, normals, uvs, indices };
+}

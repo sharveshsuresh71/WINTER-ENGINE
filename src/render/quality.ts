@@ -11,15 +11,18 @@ export interface QualityPreset {
   bloom: boolean;
   ssao: boolean;
   maxParticles: number;
+  /** Distance (m) at which the lowest-detail LOD takes over; the middle LOD switches at half of it. */
   lodDistance: number;
+  /** Most grass blades drawn by the instanced vegetation pass. */
+  grassInstances: number;
   maxTextureSize: number;
 }
 
 export const PRESETS: Record<QualityTier, QualityPreset> = {
-  low:    { tier: "low",    renderScale: 0.75, shadowMapSize: 0,    shadows: false, bloom: false, ssao: false, maxParticles: 1000,  lodDistance: 120, maxTextureSize: 512 },
-  medium: { tier: "medium", renderScale: 1.0,  shadowMapSize: 1024, shadows: true,  bloom: false, ssao: false, maxParticles: 4000,  lodDistance: 200, maxTextureSize: 1024 },
-  high:   { tier: "high",   renderScale: 1.0,  shadowMapSize: 2048, shadows: true,  bloom: true,  ssao: false, maxParticles: 10000, lodDistance: 350, maxTextureSize: 2048 },
-  ultra:  { tier: "ultra",  renderScale: 1.0,  shadowMapSize: 4096, shadows: true,  bloom: true,  ssao: true,  maxParticles: 25000, lodDistance: 600, maxTextureSize: 4096 },
+  low:    { tier: "low",    renderScale: 0.75, shadowMapSize: 0,    shadows: false, bloom: false, ssao: false, maxParticles: 1000,  lodDistance: 120, grassInstances: 2000,  maxTextureSize: 512 },
+  medium: { tier: "medium", renderScale: 1.0,  shadowMapSize: 1024, shadows: true,  bloom: false, ssao: false, maxParticles: 4000,  lodDistance: 200, grassInstances: 6000,  maxTextureSize: 1024 },
+  high:   { tier: "high",   renderScale: 1.0,  shadowMapSize: 2048, shadows: true,  bloom: true,  ssao: false, maxParticles: 10000, lodDistance: 350, grassInstances: 16000, maxTextureSize: 2048 },
+  ultra:  { tier: "ultra",  renderScale: 1.0,  shadowMapSize: 4096, shadows: true,  bloom: true,  ssao: true,  maxParticles: 25000, lodDistance: 600, grassInstances: 30000, maxTextureSize: 4096 },
 };
 
 export interface GpuInfo { renderer: string; maxTextureSize: number }

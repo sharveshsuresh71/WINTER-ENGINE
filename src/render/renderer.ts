@@ -1,10 +1,12 @@
 // WebGL 2 forward renderer: depth-tested meshes, one directional light, optional texture,
-// frustum culling per mesh. Model matrices must be rigid or uniformly scaled so the
-// model matrix can be used for normals.
+// frustum culling per mesh, instanced draws, and an opt-in post-process pipeline (HDR scene,
+// SSAO, bloom, ACES tone map; see post.ts). Model matrices must be rigid or uniformly scaled so
+// the model matrix can be used for normals.
 import { Mat4, Vec3, normalize } from "./math.js";
 import { PerspectiveCamera, aabbInFrustum } from "./camera.js";
-import { Mesh, createProgram } from "./gl.js";
+import { Mesh, InstancedMesh, createProgram } from "./gl.js";
 import type { DirectionalShadowMap } from "./shadow.js";
+import { PostProcess, PostSettings } from "./post.js";
 
 export interface Material {
   color: [number, number, number];
@@ -15,7 +17,7 @@ export interface Material {
   metallic?: number;
   roughness?: number;
   emissive?: [number, number, number];
-  /** Column-major joint matrices, up to 64 joints. */
+  /** Column-major joint matrices, up to 64 joints. Not used by drawInstanced. */
   boneMatrices?: Float32Array;
 }
 
@@ -37,7 +39,12 @@ layout(location = 2) in vec2 aUv;
 layout(location = 3) in vec4 aTangent;
 layout(location = 4) in uvec4 aJoints;
 layout(location = 5) in vec4 aWeights;
+layout(location = 6) in vec4 aInst0;
+layout(location = 7) in vec4 aInst1;
+layout(location = 8) in vec4 aInst2;
+layout(location = 9) in vec4 aInst3;
 uniform bool uUseSkin; uniform mat4 uBones[48];
+uniform bool uInstanced;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
 out vec3 vNormal;
@@ -48,17 +55,18 @@ out vec3 vWorldPosition;
 out vec4 vShadowCoord;
 uniform mat4 uLightViewProjection;
 void main() {
+  mat4 model = uInstanced ? mat4(aInst0, aInst1, aInst2, aInst3) : uModel;
   mat4 skin = mat4(1.0);
   if (uUseSkin) { skin = mat4(0.0); float totalWeight=0.0; for (int i=0;i<4;i++) { uint j=min(aJoints[i],47u); skin += uBones[int(j)] * aWeights[i]; totalWeight += aWeights[i]; } skin = totalWeight>0.0001 ? skin/totalWeight : mat4(1.0); }
   vec4 localPosition = uUseSkin ? skin * vec4(aPosition,1.0) : vec4(aPosition,1.0);
   vec3 localNormal = uUseSkin ? mat3(skin) * aNormal : aNormal;
-  vNormal = mat3(uModel) * localNormal;
+  vNormal = mat3(model) * localNormal;
   vUv = aUv;
-  vTangent = mat3(uModel) * (uUseSkin ? mat3(skin) * aTangent.xyz : aTangent.xyz);
+  vTangent = mat3(model) * (uUseSkin ? mat3(skin) * aTangent.xyz : aTangent.xyz);
   vHandedness = aTangent.w;
-  vWorldPosition = (uModel * localPosition).xyz;
-  vShadowCoord = uLightViewProjection * uModel * localPosition;
-  gl_Position = uViewProjection * uModel * localPosition;
+  vWorldPosition = (model * localPosition).xyz;
+  vShadowCoord = uLightViewProjection * model * localPosition;
+  gl_Position = uViewProjection * model * localPosition;
 }`;
 
 const FRAGMENT_SHADER = `#version 300 es
@@ -70,6 +78,7 @@ uniform bool uUseTexture; uniform bool uUseNormal; uniform bool uUseMetalRough; 
 uniform float uMetallic; uniform float uRoughness; uniform vec3 uEmissive;
 uniform vec3 uLightToward; uniform vec3 uLightColor; uniform vec3 uAmbient; uniform vec3 uCameraPosition;
 uniform sampler2D uShadowMap; uniform bool uUseShadow;
+uniform bool uHdrOutput;   // true when the post-process pipeline tone-maps the frame
 out vec4 outColor;
 const float PI=3.14159265359;
 void main() {
@@ -90,6 +99,7 @@ void main() {
   vec3 ambient=base*uAmbient*(1.0-metallic); vec3 emission=uEmissive;
   if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
   vec3 color=ambient+direct+emission;
+  if(uHdrOutput){ outColor=vec4(color,1.0); return; }
   color=color/(color+vec3(1.0)); color=pow(color,vec3(1.0/2.2));
   outColor=vec4(color,1.0);
 }`;
@@ -101,11 +111,15 @@ export class Renderer {
   private uniforms: Record<string, WebGLUniformLocation | null>;
   private defaultTexture: WebGLTexture;
   private stats: FrameStats = { drawn: 0, culled: 0 };
+  private drawCallCount = 0;
   private shadowMap?: DirectionalShadowMap;
   private lightViewProjection = new Float32Array(16);
   private clearColor: [number, number, number, number] = [0.52, 0.72, 0.9, 1];
   private disposed = false;
   private renderScale = 1;
+  private post?: PostProcess;
+  private postSettings?: PostSettings;
+  private frameCamera?: PerspectiveCamera;
 
   constructor(canvas: HTMLCanvasElement, options: { antialias?: boolean } = {}) {
     const gl = canvas.getContext("webgl2", { antialias: options.antialias ?? true, depth: true });
@@ -114,7 +128,7 @@ export class Renderer {
     this.canvas = canvas;
     this.program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
     this.uniforms = {};
-    for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin"]) {
+    for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin", "uInstanced", "uHdrOutput"]) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
     this.uniforms.uBones = gl.getUniformLocation(this.program, "uBones[0]");
@@ -128,12 +142,15 @@ export class Renderer {
   }
 
   /**
-   * Frees the shader program and the renderer's default texture. The shadow map is borrowed
-   * through setShadowMap, so the caller owns and disposes it. Idempotent. Drawing after this throws.
+   * Frees the shader program, the renderer's default texture and any post-process targets. The
+   * shadow map is borrowed through setShadowMap, so the caller owns and disposes it. Idempotent.
+   * Drawing after this throws.
    */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.post?.dispose();
+    this.post = undefined;
     this.gl.deleteProgram(this.program);
     this.gl.deleteTexture(this.defaultTexture);
   }
@@ -174,13 +191,47 @@ export class Renderer {
     this.clearColor = [r, g, b, a];
   }
 
+  /**
+   * Turns the post-process pipeline on (SSAO, bloom, ACES tone map through an HDR target) or off
+   * (null). Off restores the original inline tone map. The settings take effect on the next frame.
+   */
+  setPostProcess(settings: PostSettings | null, options: { samples?: number } = {}): void {
+    this.assertAlive();
+    if (settings === null) {
+      this.post?.dispose();
+      this.post = undefined;
+      this.postSettings = undefined;
+      return;
+    }
+    if (!this.post) this.post = new PostProcess(this.gl, { samples: options.samples ?? 4 });
+    this.postSettings = { ...settings };
+  }
+
+  /** What the post-process pipeline is actually using, or null when it is off. */
+  postProcessInfo(): { hdr: boolean; samples: number; bloom: boolean; ssao: boolean } | null {
+    if (!this.post || !this.postSettings) return null;
+    return { hdr: this.post.hdr, samples: this.post.samples, bloom: this.postSettings.bloom, ssao: this.postSettings.ssao };
+  }
+
+  /** Number of draw calls issued since the last beginFrame (an instanced draw counts once). */
+  drawCalls(): number {
+    return this.drawCallCount;
+  }
+
   // Clears and sets per-frame state. Call before any drawMesh for a frame.
   beginFrame(camera: PerspectiveCamera, light: DirectionalLight): void {
     this.assertAlive();
     const gl = this.gl;
     camera.aspect = this.canvas.width / Math.max(1, this.canvas.height);
     camera.update();
-    gl.clearColor(...this.clearColor);
+    this.frameCamera = camera;
+    if (this.post) this.post.bindScene(this.canvas.width, this.canvas.height);
+    const cc = this.clearColor;
+    // The post path stores linear values, so the clear colour is converted from sRGB first.
+    const clear: [number, number, number, number] = this.post
+      ? [Math.pow(cc[0], 2.2), Math.pow(cc[1], 2.2), Math.pow(cc[2], 2.2), cc[3]]
+      : cc;
+    gl.clearColor(...clear);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
     const toward = normalize([-light.direction[0], -light.direction[1], -light.direction[2]]);
@@ -194,10 +245,13 @@ export class Renderer {
     gl.uniform1i(this.uniforms.uMetalRoughTexture, 2);
     gl.uniform1i(this.uniforms.uEmissiveTexture, 3);
     gl.uniform1i(this.uniforms.uShadowMap, 4);
+    gl.uniform1i(this.uniforms.uHdrOutput, this.post ? 1 : 0);
+    gl.uniform1i(this.uniforms.uInstanced, 0);
     gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, this.lightViewProjection);
     gl.uniform1i(this.uniforms.uUseShadow, this.shadowMap ? 1 : 0);
     if (this.shadowMap) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.texture); gl.activeTexture(gl.TEXTURE0); }
     this.stats = { drawn: 0, culled: 0 };
+    this.drawCallCount = 0;
     this.frustumPlanes = camera.planes;
   }
 
@@ -218,7 +272,47 @@ export class Renderer {
       return false;
     }
     const gl = this.gl;
+    gl.uniform1i(this.uniforms.uInstanced, 0);
     gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
+    this.applyMaterial(material);
+    const bones = material.boneMatrices;
+    if (bones && (bones.length % 16 !== 0 || bones.length > 48 * 16)) throw new RangeError("Skin palette must contain at most 48 mat4 values");
+    gl.uniform1i(this.uniforms.uUseSkin, bones && bones.length ? 1 : 0);
+    if (bones && bones.length) gl.uniformMatrix4fv(this.uniforms.uBones, false, bones);
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElements(gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
+    gl.bindVertexArray(null);
+    gl.activeTexture(gl.TEXTURE0);
+    this.stats.drawn++;
+    this.drawCallCount++;
+    return true;
+  }
+
+  /**
+   * Draws every instance of an instanced mesh in one call. Instances are not culled individually:
+   * the caller sets the count with setInstances (see gl.ts) and is responsible for keeping
+   * instances in view. Instanced meshes do not cast shadows and do not skin.
+   */
+  drawInstanced(mesh: InstancedMesh, material: Material): boolean {
+    this.assertAlive();
+    if (mesh.instanceCount === 0) return false;
+    const gl = this.gl;
+    gl.uniform1i(this.uniforms.uInstanced, 1);
+    this.applyMaterial(material);
+    gl.uniform1i(this.uniforms.uUseSkin, 0);
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0, mesh.instanceCount);
+    gl.bindVertexArray(null);
+    gl.uniform1i(this.uniforms.uInstanced, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    this.stats.drawn++;
+    this.drawCallCount++;
+    return true;
+  }
+
+  // Binds textures and sets the material uniforms. Skinning is handled by drawMesh.
+  private applyMaterial(material: Material): void {
+    const gl = this.gl;
     gl.uniform3f(this.uniforms.uColor, ...material.color);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, material.texture ?? this.defaultTexture);
@@ -231,21 +325,21 @@ export class Renderer {
     gl.uniform1i(this.uniforms.uUseEmissive, material.emissiveTexture ? 1 : 0);
     gl.uniform1f(this.uniforms.uMetallic, material.metallic ?? 0);
     gl.uniform1f(this.uniforms.uRoughness, material.roughness ?? 1);
-    gl.uniform3f(this.uniforms.uEmissive, ...(material.emissive ?? [0,0,0]));
-    const bones = material.boneMatrices;
-    if (bones && (bones.length % 16 !== 0 || bones.length > 48 * 16)) throw new RangeError("Skin palette must contain at most 48 mat4 values");
-    gl.uniform1i(this.uniforms.uUseSkin, bones && bones.length ? 1 : 0);
-    if (bones && bones.length) gl.uniformMatrix4fv(this.uniforms.uBones, false, bones);
-    gl.bindVertexArray(mesh.vao);
-    gl.drawElements(gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
-    gl.bindVertexArray(null);
-    gl.activeTexture(gl.TEXTURE0);
-    this.stats.drawn++;
-    return true;
+    gl.uniform3f(this.uniforms.uEmissive, ...(material.emissive ?? [0, 0, 0]));
   }
 
   endFrame(): FrameStats {
     this.assertAlive();
+    if (this.post && this.postSettings && this.frameCamera) {
+      const cam = this.frameCamera;
+      this.post.compose(
+        { projection: cam.projection, fovy: cam.fovy, aspect: cam.aspect, near: cam.near, far: cam.far },
+        this.postSettings,
+        this.canvas.width,
+        this.canvas.height,
+      );
+      this.gl.useProgram(this.program);
+    }
     return { ...this.stats };
   }
 }

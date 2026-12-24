@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<body style="margin:0;background:#000">
+<div id="wrap" style="position:relative;width:640px;height:400px">
+<canvas id="c" style="width:640px;height:400px;display:block"></canvas>
+</div>
+<script type="module">
+import { startDemo } from "/dist/render/demo.js";
+try {
+  const demo = await startDemo(document.getElementById("c"), { tier: "medium", showcase: true });
+  window.demo = demo;
+  window.demoReady = true;
+} catch (e) {
+  window.demoError = String((e && e.message) || e);
+  window.demoReady = true;
+}
+</script>

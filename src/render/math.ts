@@ -20,6 +20,11 @@ export function perspective(fovyRadians: number, aspect: number, near: number, f
   return mat4.perspective(mat4.create(), fovyRadians, aspect, near, far);
 }
 
+/** WebGL orthographic projection, depth range -1..1 (used for directional shadow maps). */
+export function orthographic(left: number, right: number, bottom: number, top: number, near: number, far: number): Mat4 {
+  return mat4.ortho(mat4.create(), left, right, bottom, top, near, far);
+}
+
 export function normalize(v: Vec3): Vec3 {
   const out = vec3.normalize(vec3.create(), v);
   return [out[0], out[1], out[2]];

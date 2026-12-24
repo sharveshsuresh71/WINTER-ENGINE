@@ -14,7 +14,8 @@
   <script type="module">
     import { startDemo } from "../../dist/render/demo.js";
     const canvas = document.getElementById("view");
-    const demo = await startDemo(canvas);
+    // ?showcase adds the Phase 3 content (LOD props, grass, snow). Default is the basic scene.
+    const demo = await startDemo(canvas, { showcase: new URLSearchParams(location.search).has("showcase") });
     window.winterDemo = demo;
     demo.renderFrame();
     window.winterReady = true;

@@ -19,6 +19,10 @@ export interface OceanOptions {
   waterColor?: [number, number, number];
   foamColor?: [number, number, number];
   gravity?: number;
+  /** Sun glitter strength on the water (default 1.5). Values above 1 feed the HDR bloom pass. */
+  glitter?: number;
+  /** Distance range (m from the eye) over which the surface fades into the horizon colour. Off by default. */
+  horizonFade?: [number, number];
 }
 
 export const DEFAULT_WAVES: GerstnerWave[] = [
@@ -54,6 +58,9 @@ uniform vec3 uSkyHorizon;
 uniform vec3 uSkyZenith;
 uniform vec3 uWaterColor;
 uniform vec3 uFoamColor;
+uniform float uGlitter;
+uniform float uFadeNear;
+uniform float uFadeFar;
 out vec4 outColor;
 void main() {
   vec3 N = normalize(vNormal);
@@ -66,8 +73,10 @@ void main() {
   float spec = pow(max(dot(N, H), 0.0), 256.0);
   float diffuse = max(dot(N, uSunToward), 0.0);
   vec3 body = uWaterColor * (0.25 + 0.75 * diffuse) * uSunColor;
-  vec3 col = mix(body, sky, fresnel) + uSunColor * spec * 1.5;
+  vec3 col = mix(body, sky, fresnel) + uSunColor * spec * uGlitter;
   col = mix(col, uFoamColor, clamp(vFoam, 0.0, 1.0) * 0.85);
+  float fade = uFadeFar > uFadeNear ? smoothstep(uFadeNear, uFadeFar, length(uEye - vWorld)) : 0.0;
+  col = mix(col, uSkyHorizon, fade);
   outColor = vec4(col, 1.0);
 }`;
 
@@ -87,6 +96,10 @@ export class Ocean {
   waterColor: [number, number, number];
   foamColor: [number, number, number];
   private gravity: number;
+  /** Sun glitter strength. */
+  glitter: number;
+  /** Horizon fade range in metres from the eye; [0, 0] disables it. */
+  horizonFade: [number, number];
   private gl: WebGL2RenderingContext;
   private program: WebGLProgram;
   private vao: WebGLVertexArrayObject;
@@ -112,6 +125,8 @@ export class Ocean {
     this.waterColor = options.waterColor ?? [0.02, 0.2, 0.3];
     this.foamColor = options.foamColor ?? [0.9, 0.95, 1.0];
     this.gravity = options.gravity ?? 9.81;
+    this.glitter = options.glitter ?? 1.5;
+    this.horizonFade = options.horizonFade ?? [0, 0];
     const total = this.waves.reduce((s, w) => s + w.steepness, 0);
     if (total > 1) throw new RangeError(`wave steepness sums to ${total.toFixed(2)}; must be <= 1`);
     for (const w of this.waves) {
@@ -147,7 +162,7 @@ export class Ocean {
     gl.attachShader(this.program, compile(gl, gl.FRAGMENT_SHADER, FS));
     gl.linkProgram(this.program);
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error(`Ocean link failed: ${gl.getProgramInfoLog(this.program)}`);
-    for (const name of ["uViewProjection", "uEye", "uSunToward", "uSunColor", "uSkyHorizon", "uSkyZenith", "uWaterColor", "uFoamColor"]) {
+    for (const name of ["uViewProjection", "uEye", "uSunToward", "uSunColor", "uSkyHorizon", "uSkyZenith", "uWaterColor", "uFoamColor", "uGlitter", "uFadeNear", "uFadeFar"]) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
 
@@ -235,6 +250,9 @@ export class Ocean {
     gl.uniform3f(this.uniforms.uSkyZenith, ...skyZenith);
     gl.uniform3f(this.uniforms.uWaterColor, ...this.waterColor);
     gl.uniform3f(this.uniforms.uFoamColor, ...this.foamColor);
+    gl.uniform1f(this.uniforms.uGlitter, this.glitter);
+    gl.uniform1f(this.uniforms.uFadeNear, this.horizonFade[0]);
+    gl.uniform1f(this.uniforms.uFadeFar, this.horizonFade[1]);
     gl.bindVertexArray(this.vao);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
     gl.bindVertexArray(null);

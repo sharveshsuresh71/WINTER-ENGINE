@@ -104,6 +104,47 @@ export function createMesh(gl: WebGL2RenderingContext, data: MeshData): Mesh {
   return { vao, indexCount: data.indices.length, indexType, min, max, buffers };
 }
 
+export interface InstancedMesh extends Mesh {
+  /** Per-instance model matrices: 16 floats (column-major) per instance, at attribute locations 6-9. */
+  instanceBuffer: WebGLBuffer;
+  capacity: number;
+  instanceCount: number;
+}
+
+/**
+ * A mesh that can be drawn many times in one call (grass, props, debris). `capacity` is the most
+ * instances the buffer holds; set the live count with setInstances.
+ */
+export function createInstancedMesh(gl: WebGL2RenderingContext, data: MeshData, capacity: number): InstancedMesh {
+  if (!(capacity >= 1)) throw new RangeError("instanced mesh capacity must be at least 1");
+  const mesh = createMesh(gl, data);
+  gl.bindVertexArray(mesh.vao);
+  const buf = gl.createBuffer();
+  if (!buf) throw new Error("gl.createBuffer failed");
+  mesh.buffers.push(buf);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, capacity * 64, gl.DYNAMIC_DRAW);
+  for (let k = 0; k < 4; k++) {
+    gl.enableVertexAttribArray(6 + k);
+    gl.vertexAttribPointer(6 + k, 4, gl.FLOAT, false, 64, k * 16);
+    gl.vertexAttribDivisor(6 + k, 1);
+  }
+  gl.bindVertexArray(null);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  return { ...mesh, instanceBuffer: buf, capacity, instanceCount: 0 };
+}
+
+/** Uploads `count` model matrices (16 floats each) into an instanced mesh. */
+export function setInstances(gl: WebGL2RenderingContext, mesh: InstancedMesh, matrices: Float32Array, count: number): void {
+  if (!Number.isInteger(count) || count < 0) throw new RangeError("instance count must be a non-negative integer");
+  if (count > mesh.capacity) throw new RangeError(`instance count ${count} exceeds capacity ${mesh.capacity}`);
+  if (matrices.length < count * 16) throw new RangeError("matrices must hold 16 floats per instance");
+  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.instanceBuffer);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, matrices, 0, count * 16);
+  gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  mesh.instanceCount = count;
+}
+
 // Loads an image URL into a texture. Results are cached by URL in `cache`.
 export async function loadTexture(
   gl: WebGL2RenderingContext,
