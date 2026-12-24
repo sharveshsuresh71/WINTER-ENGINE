@@ -1,4 +1,4 @@
-# Winter Engine: native feature status (0.3.0 in progress)
+# Winter Engine: native feature status (0.4.0)
 
 A feature is "done" only with passing tests and a runtime demo. Status below reflects tests that run in this repo.
 

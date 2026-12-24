@@ -1,7 +1,7 @@
 {
   "name": "winter-engine",
-  "version": "0.3.0",
-  "description": "WINTER ENGINE 0.3.0: an AI-driven game engine CLI and TypeScript engine core.",
+  "version": "0.4.0",
+  "description": "WINTER ENGINE 0.4.0: an AI-driven game engine CLI and TypeScript engine core.",
   "type": "module",
   "bin": {
     "winter": "bin/winter.js"
