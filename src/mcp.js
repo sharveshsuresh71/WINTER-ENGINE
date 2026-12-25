@@ -5,8 +5,10 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "./version.js";
+import { GENERATION_TOOLS, callGeneration } from "./generation/index.js";
 
 const TOOLS = [
+  ...GENERATION_TOOLS,
   {
     name: "winter_project_info",
     description: "Report the Winter Engine project root and its top-level files.",
@@ -36,6 +38,8 @@ export async function callTool(project, name, args = {}) {
     if (info.size > 512 * 1024) throw new Error("File too large (limit 512 KB).");
     return { path: relative(project, target), content: await readFile(target, "utf8") };
   }
+  const generated = await callGeneration(project, name, args);
+  if (generated) return generated;
   throw new Error(`Unknown tool: ${name}`);
 }
 

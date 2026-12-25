@@ -15,6 +15,7 @@ import { World } from "../core/ecs.js";
 import { KNOWN_COMPONENTS, loadWorldFromScene, serializeWorld, type Scene } from "../core/scene.js";
 import { createWorld3D, type World3D } from "../physics/world3d.js";
 import { profiler } from "./profiler.js";
+import { createServiceRegistry, type ServiceRegistry } from "./services.js";
 
 export type EngineState = "created" | "running" | "stopped" | "error" | "destroyed";
 
@@ -42,6 +43,8 @@ export interface WinterEngine {
   /** Physics world, or null when physics is off or after destroy(). */
   readonly physics: World3D | null;
   readonly fixedTimestep: number;
+  /** Named services the host attaches, for example a generation backend. Disposed by destroy(). */
+  readonly services: ServiceRegistry;
   /** Adds a fixed-update hook. Returns a function that removes it. */
   onFixedUpdate(hook: (dt: number) => void): () => void;
   /** Adds a render hook, called per frame with the interpolation factor and the frame time. */
@@ -81,6 +84,7 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
 
   const world = new World();
   const owned: Disposable[] = [];
+  const serviceSet = createServiceRegistry();
   const fixedHooks: Array<(dt: number) => void> = [];
   const renderHooks: Array<(alpha: number, frameDt: number) => void> = [];
 
@@ -156,6 +160,7 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
     get world() { return state === "destroyed" ? null : world; },
     get physics() { return state === "destroyed" ? null : physicsWorld; },
     fixedTimestep,
+    services: serviceSet.registry,
 
     onFixedUpdate(hook) {
       assertNotDestroyed();
@@ -235,6 +240,7 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
         try { resource.dispose(); } catch (e) { errors.push(e); }
       }
       owned.length = 0;
+      errors.push(...serviceSet.close());
       if (physicsWorld) {
         try { physicsWorld.destroy(); } catch (e) { errors.push(e); }
       }

@@ -1,0 +1,3 @@
+# Real Chatterbox backend (not used by the contract tests).
+# Requires torch and a GPU. Pin the exact version you run; this file is not verified against a live install.
+chatterbox-tts

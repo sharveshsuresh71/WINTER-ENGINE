@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.build.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "../dist",
+    "rootDir": "../src",
+    "declaration": false,
+    "sourceMap": false,
+    "inlineSources": false,
+    "ignoreDeprecations": "6.0",
+    "typeRoots": ["../node_modules/@types"]
+  },
+  "include": ["../src/engine/**/*.ts"]
+}

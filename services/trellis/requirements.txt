@@ -1,0 +1,2 @@
+# Real TRELLIS.2 backend (not used by the contract tests).
+# Requires CUDA and the TRELLIS.2 package. Pin the exact version you run; not verified against a live install.

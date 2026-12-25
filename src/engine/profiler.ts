@@ -29,7 +29,6 @@ export class Profiler {
   private active = new Map<string, { start: number; frame: number }>();
   private samples: ProfileSample[] = [];
   private frameNumber = 0;
-  private frameStart = 0;
   private readonly maxSamples = 5000;
 
   /** Mark the start of a named operation. */
@@ -56,7 +55,6 @@ export class Profiler {
 
   /** Start a new frame. Call once per render frame. */
   frame(): void {
-    this.frameStart = performance.now();
     this.frameNumber++;
   }
 
