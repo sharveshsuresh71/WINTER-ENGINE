@@ -8,7 +8,7 @@
     :root { color-scheme: dark; --bg:#1b1f27; --panel:#232a35; --line:#384355; --text:#dfe6f0; --muted:#8c99ab; --accent:#4f8cd9; --warn:#e7b35a; --bad:#e0686b; }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 13px system-ui, sans-serif; overflow: hidden; }
-    #app { display: grid; height: 100vh; grid-template-columns: 230px 1fr; grid-template-rows: auto 1fr 170px 24px; grid-template-areas: "toolbar viewport viewport" "hierarchy inspector" "hierarchy inspector" "status status"; }
+    #app { display: grid; height: 100vh; grid-template-columns: 230px 1fr; grid-template-rows: auto 1fr 170px 24px; grid-template-areas: "toolbar toolbar" "hierarchy viewport" "hierarchy inspector" "status status"; }
     .panel { background: var(--panel); min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     .panel h2 { margin: 0; padding: 6px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
     button, input, select { font: inherit; color: var(--text); background: #2c3443; border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; }

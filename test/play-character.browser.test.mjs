@@ -102,8 +102,13 @@ async function openEditor(t, sceneJson) {
   await page.evaluateOnNewDocument(tauriMock(sceneJson));
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
   await page.waitForFunction(() => window.winterEditor !== undefined, { timeout: 60000 });
+  page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push("console: " + m.text()); });
   await page.click("#btnOpen");
-  await page.waitForFunction(() => window.winterEditor.scene().entities.length === 3, { timeout: 120000 });
+  try {
+    await page.waitForFunction(() => window.winterEditor.scene().entities.length === 3, { timeout: 120000 });
+  } catch (err) {
+    throw new Error(err.message + " | page errors: " + JSON.stringify(errors.slice(0, 8)));
+  }
   return { page, errors };
 }
 

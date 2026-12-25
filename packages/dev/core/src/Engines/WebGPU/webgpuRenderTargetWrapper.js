@@ -1,0 +1,219 @@
+import { RenderTargetWrapper } from "../renderTargetWrapper";
+import { WebGPUPerfCounter } from "./webgpuPerfCounter";
+/**
+ * Specialized class used to store a render target of a WebGPU engine
+ */
+export class WebGPURenderTargetWrapper extends RenderTargetWrapper {
+    /**
+     * Initializes the render target wrapper
+     * @param isMulti true if the wrapper is a multi render target
+     * @param isCube true if the wrapper should render to a cube texture
+     * @param size size of the render target (width/height/layers)
+     * @param engine engine used to create the render target
+     * @param label defines the label to use for the wrapper (for debugging purpose only)
+     */
+    constructor(isMulti, isCube, size, engine, label) {
+        super(isMulti, isCube, size, engine, label);
+        /**
+         * When true, the engine skips its render-target Y-flip when drawing into this target: it binds the
+         * non-inverting internals UBO (yFactor = +1) and keeps the main-framebuffer front-face winding, exactly
+         * as if rendering to the canvas. This is set for XR projection-layer targets, whose textures are handed
+         * directly to the XR compositor (top-left origin, presented as-is, never re-sampled by Babylon) and must
+         * therefore be rendered upright. Defaults to false so every other render target keeps the standard flip
+         * that keeps a later-sampled RTT consistent with the WebGL texture-space convention.
+         * @internal
+         */
+        this._disableEngineYFlip = false;
+        /** @internal */
+        this._hasBoundSubresource = false;
+        /** @internal */
+        this._lastBoundFaceIndex = 0;
+        /** @internal */
+        this._lastBoundLodLevel = 0;
+        /** @internal */
+        this._lastBoundLayer = 0;
+        /** @internal */
+        this._lastBoundColorTexture = null;
+        /** @internal */
+        this._lastBoundColorGpuTexture = null;
+        /** @internal */
+        this._lastBoundDepthTexture = null;
+        /** @internal */
+        this._lastBoundDepthGpuTexture = null;
+        /** @internal */
+        this._lastRenderedColorFaceIndex = 0;
+        /** @internal */
+        this._lastRenderedColorLodLevel = 0;
+        /** @internal */
+        this._lastRenderedColorLayer = 0;
+        /** @internal */
+        this._lastRenderedColorTexture = null;
+        /** @internal */
+        this._lastRenderedColorGpuTexture = null;
+        /** @internal */
+        this._lastRenderedColorMsaaTexture = null;
+        /** @internal */
+        this._colorResolveInvalidated = false;
+        /** @internal */
+        this._lastRenderedDepthLayer = 0;
+        /** @internal */
+        this._lastRenderedDepthTexture = null;
+        /** @internal */
+        this._lastRenderedDepthGpuTexture = null;
+        /** @internal */
+        this._lastRenderedDepthMsaaTexture = null;
+        /** @internal */
+        this._depthResolveInvalidated = false;
+        /** @internal */
+        this._unresolvedColorSubresourceCount = 0;
+        /** @internal */
+        this._unresolvedDepthLayerCount = 0;
+        if (engine._enableGPUPassTimingMeasurements) {
+            this.gpuTimeInFrame = new WebGPUPerfCounter();
+        }
+    }
+    /** @internal */
+    _clearPendingColorResolves(forceInvalidate = false) {
+        const hadRenderedColor = forceInvalidate || this._unresolvedColorSubresourceCount > 0 || !!this._lastRenderedColorTexture;
+        if (this._unresolvedColorSubresources) {
+            for (let i = 0; i < this._unresolvedColorSubresourceCount; i++) {
+                const entry = this._unresolvedColorSubresources[i];
+                entry.texture = null;
+                entry.gpuTexture = null;
+                entry.msaaTexture = null;
+            }
+        }
+        this._unresolvedColorSubresourceCount = 0;
+        this._lastBoundColorTexture = null;
+        this._lastBoundColorGpuTexture = null;
+        this._lastRenderedColorFaceIndex = 0;
+        this._lastRenderedColorLodLevel = 0;
+        this._lastRenderedColorLayer = 0;
+        this._lastRenderedColorTexture = null;
+        this._lastRenderedColorGpuTexture = null;
+        this._lastRenderedColorMsaaTexture = null;
+        if (hadRenderedColor) {
+            this._colorResolveInvalidated = true;
+        }
+    }
+    /** @internal */
+    _clearPendingDepthResolves(forceInvalidate = false) {
+        const hadRenderedDepth = forceInvalidate || this._unresolvedDepthLayerCount > 0 || !!this._lastRenderedDepthTexture;
+        if (this._unresolvedDepthLayers) {
+            for (let i = 0; i < this._unresolvedDepthLayerCount; i++) {
+                const entry = this._unresolvedDepthLayers[i];
+                entry.texture = null;
+                entry.gpuTexture = null;
+                entry.msaaTexture = null;
+            }
+        }
+        this._unresolvedDepthLayerCount = 0;
+        this._lastBoundDepthTexture = null;
+        this._lastBoundDepthGpuTexture = null;
+        this._lastRenderedDepthLayer = 0;
+        this._lastRenderedDepthTexture = null;
+        this._lastRenderedDepthGpuTexture = null;
+        this._lastRenderedDepthMsaaTexture = null;
+        if (hadRenderedDepth) {
+            this._depthResolveInvalidated = true;
+        }
+    }
+    /**
+     * Sets the depth/stencil texture
+     * @param texture The depth/stencil texture to set
+     * @param disposeExisting True to dispose the existing depth/stencil texture (if any) before replacing it (default: true)
+     */
+    setDepthStencilTexture(texture, disposeExisting = true) {
+        const changed = this._depthStencilTexture !== texture;
+        super.setDepthStencilTexture(texture, disposeExisting);
+        if (changed) {
+            this._clearPendingDepthResolves();
+        }
+    }
+    /**
+     * Sets the render target texture(s)
+     * @param textures texture(s) to set
+     */
+    setTextures(textures) {
+        const previousFirstTexture = this.texture;
+        super.setTextures(textures);
+        if (this.isMulti || this.texture !== previousFirstTexture) {
+            this._clearPendingColorResolves();
+        }
+    }
+    /**
+     * Set a texture in the textures array
+     * @param texture The texture to set
+     * @param index The index in the textures array to set
+     * @param disposePrevious If this function should dispose the previous texture
+     */
+    setTexture(texture, index = 0, disposePrevious = true) {
+        const changed = this.textures?.[index] !== texture;
+        super.setTexture(texture, index, disposePrevious);
+        if (changed) {
+            this._clearPendingColorResolves();
+        }
+    }
+    /**
+     * Creates the depth/stencil texture
+     * @param comparisonFunction Comparison function to use for the texture
+     * @param bilinearFiltering true if bilinear filtering should be used when sampling the texture
+     * @param generateStencil Not used anymore. "format" will be used to determine if stencil should be created
+     * @param samples sample count to use when creating the texture (default: 1)
+     * @param format format of the depth texture (default: Constants.TEXTUREFORMAT_DEPTH32_FLOAT)
+     * @param label defines the label to use for the texture (for debugging purpose only)
+     * @returns the depth/stencil created texture
+     */
+    createDepthStencilTexture(comparisonFunction, bilinearFiltering, generateStencil, samples, format, label) {
+        const texture = super.createDepthStencilTexture(comparisonFunction, bilinearFiltering, generateStencil, samples, format, label);
+        this._clearPendingDepthResolves();
+        return texture;
+    }
+    /**
+     * Shares the depth buffer of this render target with another render target.
+     * @param renderTarget Destination renderTarget
+     */
+    shareDepth(renderTarget) {
+        const targetChanged = !!this._depthStencilTexture && renderTarget._depthStencilTexture !== this._depthStencilTexture;
+        super.shareDepth(renderTarget);
+        if (targetChanged) {
+            renderTarget._clearPendingDepthResolves?.();
+        }
+    }
+    _swapRenderTargetWrapper(target) {
+        super._swapRenderTargetWrapper(target);
+        this._clearPendingColorResolves();
+        this._clearPendingDepthResolves();
+        const webgpuTarget = target;
+        webgpuTarget._clearPendingColorResolves?.();
+        webgpuTarget._clearPendingDepthResolves?.();
+    }
+    /** @internal */
+    _rebuild() {
+        super._rebuild();
+        this._clearPendingColorResolves();
+        this._clearPendingDepthResolves();
+    }
+    /**
+     * Releases the internal render textures
+     */
+    releaseTextures() {
+        super.releaseTextures();
+        this._clearPendingColorResolves();
+    }
+    /**
+     * Disposes the whole render target wrapper
+     * @param disposeOnlyFramebuffers true if only the frame buffers should be released (used for the WebGL engine). If false, all the textures will also be released
+     */
+    dispose(disposeOnlyFramebuffers = false) {
+        super.dispose(disposeOnlyFramebuffers);
+        this._clearPendingColorResolves();
+        this._clearPendingDepthResolves();
+        this._hasBoundSubresource = false;
+        this._lastBoundFaceIndex = 0;
+        this._lastBoundLodLevel = 0;
+        this._lastBoundLayer = 0;
+        this._unresolvedColorSubresources = undefined;
+        this._unresolvedDepthLayers = undefined;
+    }
+}

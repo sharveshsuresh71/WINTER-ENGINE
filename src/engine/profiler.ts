@@ -1,7 +1,6 @@
 // Performance profiling module for WINTER ENGINE.
 // Provides frame-time measurement, GPU/CPU timing, and profiling markers
 // that can be used by the AI assistant and editor to identify bottlenecks.
-import { performance } from "node:perf_hooks";
 
 export interface ProfileSample {
   name: string;

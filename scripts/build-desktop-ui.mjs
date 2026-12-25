@@ -36,6 +36,10 @@ cpSync(join(root, "dist", "game", "runtime", "editor.js"), join(gameRuntime, "ed
 cpSync(join(root, "dist", "game", "runtime", "audio.js"), join(gameRuntime, "audio.js"));
 // Play mode: the engine's PlaySession. Its only import is type-level, so the file copies as-is.
 cpSync(join(root, "dist", "game", "runtime", "play-session.js"), join(gameRuntime, "play-session.js"));
+// Profiler: play-session.js and enemy-3d.js import "../../engine/profiler.js" (relative to game/runtime
+// and game/gameplay), so the file must sit at desktop/ui/engine/engine/profiler.js.
+mkdirSync(join(out, "engine"), { recursive: true });
+cpSync(join(root, "dist", "engine", "profiler.js"), join(out, "engine", "profiler.js"));
 console.log("editor history copied");
 
 // Ozz skinning for Play mode: the ozz runtime, animator, joint matching, playback and the Play

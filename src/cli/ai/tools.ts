@@ -1,6 +1,6 @@
 // Structured engine tools for the assistant: strict validation, containment, approval,
 // atomic multi-file writes, and rollback on failure. The assistant never runs shell commands.
-import { readFile, writeFile, rename, rm, mkdir, unlink } from "node:fs/promises";
+import { readFile, writeFile, rename, mkdir, unlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";

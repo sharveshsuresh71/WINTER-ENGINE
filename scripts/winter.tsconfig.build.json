@@ -1,0 +1,31 @@
+{
+  "extends": "../tsconfig.build.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "../dist",
+    "rootDir": "../src",
+    "declaration": false,
+    "sourceMap": false,
+    "inlineSources": false,
+    "allowJs": true,
+    "checkJs": false,
+    "ignoreDeprecations": "6.0",
+    "typeRoots": [
+      "../node_modules/@types"
+    ]
+  },
+  "include": [
+    "../src/**/*.ts",
+    "../src/**/*.js"
+  ],
+  "exclude": [
+    "../src/**/tests/**",
+    "../src/**/*.test.ts",
+    "../src/**/*.test.js",
+    "../src/vendor/zod/compile.ts",
+    "../src/babylon/**",
+    "../src/vendor/zod/**/benchmarks/**",
+    "../src/vendor/zod/v4/index.ts",
+    "../src/vendor/zod/v4/classic/index.ts"
+  ]
+}

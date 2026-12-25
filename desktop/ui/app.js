@@ -524,10 +524,10 @@ function playTick(now) {
   const heroPos = hero != null ? play.session.overrides.get(hero)?.position : null;
   const grounded = play.session.grounded;
   const moving = (forward !== 0 || right !== 0) && heroPos;
-  if (moving && grounded) play.cueRouter.handle({ type: "footstep", surface: "stone" });
+  if (moving && grounded) play.cueRouter?.handle({ type: "footstep", surface: "stone" });
   if (heroPos && grounded && !play.wasGrounded) {
     const impact = Math.min(1, Math.max(0, play.airborneY - heroPos[1]) * 0.6);
-    play.cueRouter.handle({ type: "land", impact });
+    play.cueRouter?.handle({ type: "land", impact });
   }
   play.wasGrounded = grounded;
   if (!grounded && heroPos) play.airborneY = heroPos[1];

@@ -10,7 +10,6 @@
 //
 // It is opt-in (Renderer.setPostProcess). Without it, the renderer keeps its original inline
 // Reinhard tone map, so existing output does not change.
-import type { PerspectiveCamera } from "./camera.js";
 import type { Mat4 } from "./math.js";
 
 export interface PostSettings {

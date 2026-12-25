@@ -15,7 +15,6 @@ import { boxGeometry, planeGeometry, sphereGeometry } from "./geometry.js";
 import { createMesh, createInstancedMesh, createProgram, setInstances, loadTexture, Mesh, InstancedMesh } from "./gl.js";
 import { Ocean } from "./ocean.js";
 import { modelMatrix, identity, lookAt, orthographic, multiply, normalize, Mat4, Vec3 } from "./math.js";
-import { DirectionalShadowMap } from "./shadow.js";
 import { PRESETS, QualityTier, GpuInfo, resolvePreset } from "./quality.js";
 import { applyQuality, AppliedQuality } from "./quality-apply.js";
 import { lodIndex } from "../game/runtime/lod.js";

@@ -29,7 +29,7 @@ export class EffekseerBackend implements EffectBackend {
   readonly name = 'effekseer' as const;
   private effects = new Map<string, unknown>();
 
-  constructor(private readonly context: EffekseerWebContext, private readonly urls: Record<string, string>, scale = 1) {
+  constructor(private readonly context: EffekseerWebContext, urls: Record<string, string>, scale = 1) {
     for (const [name, url] of Object.entries(urls)) {
       this.effects.set(name, context.loadEffect(url, scale, undefined, (e) => {
         throw new Error(`cannot load Effekseer effect "${name}" from ${url}: ${String(e)}`);
