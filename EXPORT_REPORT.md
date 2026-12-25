@@ -1,12 +1,12 @@
 # WINTER ENGINE source export 0.4.0
 
-- Files: 2334
-- Uncompressed size: 210949989 bytes
+- Files: 2336
+- Uncompressed size: 210945021 bytes
 - Required files present: package.json, tsconfig.json, bin/winter.js, src/engine/engine.ts, README.md, LICENSE
 
 ## Excluded from this export
 - excluded directory: 12
-- credential or temporary file: 3
+- credential or temporary file: 4
 - excluded build output: 5
 - export artifact: 2
 

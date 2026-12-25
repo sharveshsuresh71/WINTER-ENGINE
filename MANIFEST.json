@@ -1,8 +1,8 @@
 {
   "name": "winter-engine-source",
   "version": "0.4.0",
-  "fileCount": 2334,
-  "uncompressedBytes": 210949989,
+  "fileCount": 2336,
+  "uncompressedBytes": 210945021,
   "files": [
     {
       "path": ".gitattributes",
@@ -451,8 +451,8 @@
     },
     {
       "path": "package.json",
-      "size": 1952,
-      "sha256": "debac1ed69a0815355b9a63870ac7bf9333c30edb77f50fc66cfa4fec748d802"
+      "size": 1974,
+      "sha256": "0958636afba47a023d10de990e5d88f671e484eaf04b982b0bd5621042582ca6"
     },
     {
       "path": "scripts/build-character-assets.mjs",
@@ -511,8 +511,8 @@
     },
     {
       "path": "skills/awesome-gamedev-agent-skills/README.md",
-      "size": 30842,
-      "sha256": "442915480f6c9a7c20e46bca24f98e7e65273d9a78c57a308f7687f5b31041be"
+      "size": 540,
+      "sha256": "76bfde14c27037b940a2a8be35e52c28808b0fa9b29ce7f038976f5f5b77d847"
     },
     {
       "path": "skills/awesome-gamedev-agent-skills/docs/COMPATIBILITY.md",
@@ -596,8 +596,8 @@
     },
     {
       "path": "skills/awesome-gamedev-agent-skills/skills/README.md",
-      "size": 489,
-      "sha256": "90d1884e071ea0c06030a3e6fb2a2e7165110a540770c212c914e396798ddede"
+      "size": 540,
+      "sha256": "76bfde14c27037b940a2a8be35e52c28808b0fa9b29ce7f038976f5f5b77d847"
     },
     {
       "path": "skills/awesome-gamedev-agent-skills/skills/disciplines/README.md",
@@ -1921,8 +1921,8 @@
     },
     {
       "path": "src/cli/ai/agent.ts",
-      "size": 11935,
-      "sha256": "d16253b680d4075b4f71b0bef8a7a636c1a873b56aa0203939c8a0882b86eb51"
+      "size": 12120,
+      "sha256": "dd5302f238f17154360beb80b94dc26b6d9817a7c6cfc2846a811053870f2050"
     },
     {
       "path": "src/cli/ai/engine-ops.ts",
@@ -1936,8 +1936,8 @@
     },
     {
       "path": "src/cli/ai/tools.ts",
-      "size": 3099,
-      "sha256": "5cd4b696126da7906e4bf968ed423012d9e76a1aad074f0c7fb689ed2a41f3c3"
+      "size": 3152,
+      "sha256": "b010bc0daa22d376524d79b14e35c346f87bd216e7877dd360a2a455cd6c0941"
     },
     {
       "path": "src/cli/apply.ts",
@@ -1951,8 +1951,8 @@
     },
     {
       "path": "src/cli/mcp.ts",
-      "size": 3235,
-      "sha256": "6bc276efb1f343d988ebf8db8f5683058ef0b4afa47e2631025d95b7196c9fa3"
+      "size": 7272,
+      "sha256": "dce97f0e7048a3576208c0320e28f668637e002ccf83e63c1871704016d5de26"
     },
     {
       "path": "src/cli/plugins.ts",
@@ -2036,8 +2036,13 @@
     },
     {
       "path": "src/engine/engine.ts",
-      "size": 8875,
-      "sha256": "d6b44fe4968ec3cf4a49b2443c5b786d53a4204a2ecde9bc8b76aee0aba3374b"
+      "size": 9136,
+      "sha256": "aac8468c2512016c8f85ab019d241514642776d68478d6433819dd307c8d2249"
+    },
+    {
+      "path": "src/engine/profiler.ts",
+      "size": 3827,
+      "sha256": "d8ca0d6784413a46cf4dd3aace808c060cf9c7d6b07747c18145b34a59b5f48e"
     },
     {
       "path": "src/game/ai/steering.ts",
@@ -2101,8 +2106,8 @@
     },
     {
       "path": "src/game/gameplay/character-controller.ts",
-      "size": 3151,
-      "sha256": "fdd8919da04e49de7e4be5d9b79a00246857bf6f068750c7449b3fc198a7eec3"
+      "size": 3326,
+      "sha256": "e51c3c99bd9b6e225187521e7eeda76a6c57457c5df4744ad52bcb1e8106e8ff"
     },
     {
       "path": "src/game/gameplay/combat.ts",
@@ -2111,8 +2116,8 @@
     },
     {
       "path": "src/game/gameplay/enemy-3d.ts",
-      "size": 7345,
-      "sha256": "33e872f26ae0da0c14ccf9a3877fbf96fdfbd1bc4c2c0a9767ed3b0f92d145c2"
+      "size": 7491,
+      "sha256": "f1f690b0bd9d68deeeea84e606ef012af11f9b9b92d7de4496156ce6751e93e9"
     },
     {
       "path": "src/game/gameplay/enemy-ai.ts",
@@ -2261,8 +2266,8 @@
     },
     {
       "path": "src/game/runtime/play-session.ts",
-      "size": 7692,
-      "sha256": "f0379babfd0fe0d2788ce9a716324dea00b58f2a67b5b25d168b1e07b6af02a5"
+      "size": 7825,
+      "sha256": "5ff63a4e938f2ceab533d1a416166ef2cfbfb773d0c5406d4f9fa0dbf4131e6f"
     },
     {
       "path": "src/game/runtime/skinning.ts",
@@ -2486,13 +2491,13 @@
     },
     {
       "path": "src/vendor/zod/compile.ts",
-      "size": 2867,
-      "sha256": "ed9b1077dd1e037b406177446bb4f78a25720d8f76bc97c6530005515f292458"
+      "size": 113829,
+      "sha256": "a44029d63c1b9e0f6074125df74c40cd53236b9afe49f6f433bb2b0090f817f8"
     },
     {
       "path": "src/vendor/zod/index.ts",
-      "size": 422,
-      "sha256": "32e7efd49a94a765f6d10a1a0a3c02c50c246def17c80c6f0225f85525d98505"
+      "size": 103,
+      "sha256": "ee5d685b3f7c4e2e80a3e98eb8726e2fcfe88505d5bd5b63928f28f83ca69fd8"
     },
     {
       "path": "src/vendor/zod/locales/index.ts",
@@ -2972,7 +2977,7 @@
     {
       "path": "src/vendor/zod/v4/classic/index.ts",
       "size": 178,
-      "sha256": "7a336836fdf518f78f89673745c982818d032c4819d40cf226b92c0cde87037f"
+      "sha256": "fa26d1f6ba057ce59349542e34b43ce0967346483fbb80d4bf4291172cffe52c"
     },
     {
       "path": "src/vendor/zod/v4/classic/iso.ts",
@@ -3706,8 +3711,8 @@
     },
     {
       "path": "src/vendor/zod/v4/index.ts",
-      "size": 351,
-      "sha256": "5ba6cdbd3839d2a9df5c6d91d2121ef680f3d22fd60ee9d2c0b4611b7cb49a65"
+      "size": 81,
+      "sha256": "455d93e660b61feec18cd4c31e2f394627546ae8ab31f9bacdab6318112ac31c"
     },
     {
       "path": "src/vendor/zod/v4/locales/ar.ts",
@@ -4415,6 +4420,11 @@
       "sha256": "36609d87cd26cc00f9b45690a201560e5496448839114507818a96dbe061dfe4"
     },
     {
+      "path": "test/profiler.test.js",
+      "size": 2291,
+      "sha256": "7456c9ec2509eefe6a3fcf7b18e59e0da528410ce630e9652fedc46d865a615e"
+    },
+    {
       "path": "test/render.browser.test.mjs",
       "size": 4054,
       "sha256": "0502c0e2199091d29f363a1d4f9b65e90758cde82944ea1c37a3a4559689e170"
@@ -4516,23 +4526,23 @@
     },
     {
       "path": "vendor/native/ozz-animation/CMakeLists.txt",
-      "size": 4592,
-      "sha256": "2371814a4c4c9e10cb525951c1cba82fc230919786e3e7e22b52a468dcbafd96"
+      "size": 145,
+      "sha256": "a12a027386e45206f68180aeb2a2ece50272596d0905326c7d0a7f70abe0f4e0"
     },
     {
       "path": "vendor/native/ozz-animation/CONTRIBUTING.md",
-      "size": 1271,
-      "sha256": "3de5ae68fe0cbb1d89a2a6fbd742827f88d3b027f639c599e1b9166a9e189ff0"
+      "size": 1716,
+      "sha256": "50a438d9563f14d31bbc7ada9b6b2aab4c43086cd357000b004b25778bc94d46"
     },
     {
       "path": "vendor/native/ozz-animation/LICENSE.md",
-      "size": 1183,
-      "sha256": "3ddd93e9888fe70b9d61675ceb1c4278a579dc67171678f015de114efe815852"
+      "size": 1297,
+      "sha256": "19fe6a501764fc2f37f998a53d6422c1a64ea16c8e7c844153c617ab4cf6142b"
     },
     {
       "path": "vendor/native/ozz-animation/README.md",
-      "size": 3822,
-      "sha256": "d232578af20d80e38c74d2bcec5641f058f8be343a87b35c1c6ad6180a5a887a"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/native/ozz-animation/build-utils/cmake/clang_format.cmake",
@@ -4656,8 +4666,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/extern/glfw/CMakeLists.txt",
-      "size": 384,
-      "sha256": "ed6914588dbbfc8802834cee0acb601ee960edbfaec6f713bd93124702e8395b"
+      "size": 7748,
+      "sha256": "927b8a8a3f8a23504c4e9d461ac573a29fc96e0388157894b6bd511b9c2efa03"
     },
     {
       "path": "vendor/native/ozz-animation/extern/glfw/CONTRIBUTORS.md",
@@ -5526,8 +5536,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/include/ozz/animation/offline/export.h",
-      "size": 6759,
-      "sha256": "da723bc2a2e3ce0ecd221502d8b98aea2794d9514598bbb4e8e56c6b57aa6953"
+      "size": 6773,
+      "sha256": "dbd74e2322dd06f166efd0ddf2214f979621fc814392b99056f1c5561b031565"
     },
     {
       "path": "vendor/native/ozz-animation/include/ozz/animation/offline/fbx/export.h",
@@ -6741,8 +6751,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/samples/CMakeLists.txt",
-      "size": 19233,
-      "sha256": "ddaee347d2905eab28590b8e15b445cb9da2b240c03d540e085d2538b50dac78"
+      "size": 3269,
+      "sha256": "50548e49254d962b5df5a4045c838770f7dde149a6d0bb60b386d304f9f2da24"
     },
     {
       "path": "vendor/native/ozz-animation/samples/additive/CMakeLists.txt",
@@ -6841,8 +6851,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/samples/framework/CMakeLists.txt",
-      "size": 9894,
-      "sha256": "71ee7121d55361089b5c4bc4b256b6bc3c0db3f70a1a949f9e61b03ee4379818"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/native/ozz-animation/samples/framework/application.cc",
@@ -7176,18 +7186,18 @@
     },
     {
       "path": "vendor/native/ozz-animation/src/CMakeLists.txt",
-      "size": 104,
-      "sha256": "d51deba0d906974d08cd0857a4ae470f15552ca0a312b06e8b8989bd5fb08896"
+      "size": 659,
+      "sha256": "24b6bad5f352a3199e38b40affc460191dd617c83502567b0aab46039f84d00d"
     },
     {
       "path": "vendor/native/ozz-animation/src/animation/CMakeLists.txt",
-      "size": 3250,
-      "sha256": "14863f2b647ceddbb44d368d53d125b973456a956e8362d08c8cc09ac1570e07"
+      "size": 4189,
+      "sha256": "31b7fc35ae1564e080814a7f6dc18da2a32af8375ed7b94d2ff03c589fa33ab1"
     },
     {
       "path": "vendor/native/ozz-animation/src/animation/offline/CMakeLists.txt",
-      "size": 5181,
-      "sha256": "2e5a0826b83bba64b2384044ac0cfb8c59f82dada0a3f771ef433b40be5ae557"
+      "size": 3670,
+      "sha256": "01bc26b63e9c452087bb793c8f779bd22a88c649730d9275cab1ef4c73ffa84e"
     },
     {
       "path": "vendor/native/ozz-animation/src/animation/offline/additive_animation_builder.cc",
@@ -7526,8 +7536,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/src/geometry/CMakeLists.txt",
-      "size": 24145,
-      "sha256": "6548b2edc4a8841dc3174410aef1b4d32fd701c5e403e117d1e8faf8c65d6ca7"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/native/ozz-animation/src/geometry/runtime/CMakeLists.txt",
@@ -7551,18 +7561,18 @@
     },
     {
       "path": "vendor/native/ozz-animation/test/CMakeLists.txt",
-      "size": 5800,
-      "sha256": "894a2116b82305d1a3a57a4b0f4c9def377d40944a3caee2eb0ed2e5c57b1361"
+      "size": 145,
+      "sha256": "a12a027386e45206f68180aeb2a2ece50272596d0905326c7d0a7f70abe0f4e0"
     },
     {
       "path": "vendor/native/ozz-animation/test/animation/CMakeLists.txt",
-      "size": 7060,
-      "sha256": "ce07f66a62db447cb726fa455990a50c86677968a36dc9c3f08d8e926571fb94"
+      "size": 24652,
+      "sha256": "d9e4815b255be396a9e3aca6fbaaa020c25cc177ddd50f9861cd8466502c7d5e"
     },
     {
       "path": "vendor/native/ozz-animation/test/animation/offline/CMakeLists.txt",
-      "size": 3588,
-      "sha256": "e55b5faf8f0ea33f248b516c4cd196b4b9506481e5394e515f64228ed19c3cd5"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/native/ozz-animation/test/animation/offline/additive_animation_builder_tests.cc",
@@ -7751,8 +7761,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/test/base/CMakeLists.txt",
-      "size": 7717,
-      "sha256": "9bee761a441078320badef6a8a5309bfcc4717f9970bc5e307d6e810648a6f42"
+      "size": 4471,
+      "sha256": "cf67d561ebb6eaeadf9c532724b5fb414c053756f549543640ee2a96078c6070"
     },
     {
       "path": "vendor/native/ozz-animation/test/base/containers/CMakeLists.txt",
@@ -7941,8 +7951,8 @@
     },
     {
       "path": "vendor/native/ozz-animation/test/geometry/CMakeLists.txt",
-      "size": 44270,
-      "sha256": "c197074bf1c583299c3cecaca780b7a44801a405f0f115cbd99a329e413ce44d"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/native/ozz-animation/test/geometry/runtime/CMakeLists.txt",
@@ -8006,8 +8016,8 @@
     },
     {
       "path": "vendor/native/recastnavigation/.gitignore",
-      "size": 695,
-      "sha256": "d90e57058770a3b3f460968cdce5b27aa4a6a35d6372866b3fbc8c547d774790"
+      "size": 25,
+      "sha256": "832b4ce4ede8a50796e9fbdb0cf795af1a7bd12f34110d5f7dc6900f19626aaa"
     },
     {
       "path": "vendor/native/recastnavigation/CHANGELOG.md",
@@ -8016,8 +8026,8 @@
     },
     {
       "path": "vendor/native/recastnavigation/CMakeLists.txt",
-      "size": 4311,
-      "sha256": "af12a8a5fcad8fba243e562fe7700e98afb0293385f1380334a814fad721235c"
+      "size": 736,
+      "sha256": "a12786d83b331622ecaa263121a915babbe5ea82837af541acb4428f5af02ca3"
     },
     {
       "path": "vendor/native/recastnavigation/CODE_OF_CONDUCT.md",
@@ -8271,8 +8281,8 @@
     },
     {
       "path": "vendor/native/recastnavigation/Docs/Readme.md",
-      "size": 1533,
-      "sha256": "40878ab94e99f1bd181fab338af65a5fb28fb5a13f817d0aa66f77b2af1727b5"
+      "size": 4295,
+      "sha256": "51ca4ac12de4e6a28b3deb023157651798a761216b65bd4edede1b2620b61235"
     },
     {
       "path": "vendor/native/recastnavigation/Docs/_1_Introduction.md",
@@ -8376,13 +8386,13 @@
     },
     {
       "path": "vendor/native/recastnavigation/License.txt",
-      "size": 877,
-      "sha256": "ffad87821cce7cfd3be00b63ffadd01b04e83a4c6a0bcc68f06362ffd42d705e"
+      "size": 1083,
+      "sha256": "c80c5789748d955c4a650562baa0d750494e2c7128c2ca66aaebe2e3c4e198bf"
     },
     {
       "path": "vendor/native/recastnavigation/README.md",
-      "size": 4330,
-      "sha256": "3e36443648f6f8888ebd2121663d8848b719c37a3118cfd345ca8242e7583ea3"
+      "size": 3449,
+      "sha256": "6521017442931407001d9290a5fc165562c5e34ebf5aea42b0e1818831cef4f4"
     },
     {
       "path": "vendor/native/recastnavigation/Recast/CMakeLists.txt",
@@ -8501,8 +8511,8 @@
     },
     {
       "path": "vendor/native/recastnavigation/RecastDemo/CMakeLists.txt",
-      "size": 3610,
-      "sha256": "b8ead217ba690912bade514d49125baf77a26d492816018c4c3e6f506786bee9"
+      "size": 1361,
+      "sha256": "27b4b4ef5946daba96cd3ca900971bf769912ff02973878d65039fdbdea66fe9"
     },
     {
       "path": "vendor/native/recastnavigation/RecastDemo/Contrib/CMakeLists.txt",
@@ -8631,8 +8641,8 @@
     },
     {
       "path": "vendor/native/recastnavigation/RecastDemo/Contrib/imgui/misc/README.txt",
-      "size": 998,
-      "sha256": "c00e156900bcd0db58bfaee14027dd69fcc33c3cce7533b546fdc00dcc9e58dc"
+      "size": 487,
+      "sha256": "b3e81b9ea21da580e156bae0735281d52a22a2c554185809410ad16b808d26bd"
     },
     {
       "path": "vendor/native/recastnavigation/RecastDemo/Contrib/imgui/misc/cpp/README.txt",
@@ -10266,8 +10276,8 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/.gitignore",
-      "size": 4311,
-      "sha256": "af12a8a5fcad8fba243e562fe7700e98afb0293385f1380334a814fad721235c"
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     {
       "path": "vendor/plugins/recast-navigation/CHANGELOG.md",
@@ -10276,8 +10286,8 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/CMakeLists.txt",
-      "size": 4731,
-      "sha256": "69360fd1e15efb427fa43948234a3fb516ec1b53db2154c1bbf3e0df36f8bfea"
+      "size": 4312,
+      "sha256": "d748c62038260281455b2cd9bfa8d5d860a1f9a6d9174721e4b1139c49374925"
     },
     {
       "path": "vendor/plugins/recast-navigation/CODE_OF_CONDUCT.md",
@@ -10531,8 +10541,8 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/Docs/Readme.md",
-      "size": 751,
-      "sha256": "b93a41a06ae1777ddf80db9feb14658e4d76d2650e172dde372a04f76bc31d80"
+      "size": 1467,
+      "sha256": "c23dd62969c44a063081b1646f3688a59b4d44dd847e44d13dc066bf82698850"
     },
     {
       "path": "vendor/plugins/recast-navigation/Docs/_1_Introduction.md",
@@ -10636,13 +10646,13 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/License.txt",
-      "size": 129015,
-      "sha256": "58d6ef8389dcbb3e676a54d19b71ff41ef611aaa173e5d9cbdb527d1ae85c5d7"
+      "size": 3211,
+      "sha256": "240b4bf61be07c56c6f6694efbd8d5a3d4c4d0735985c9982d771f04d40593cd"
     },
     {
       "path": "vendor/plugins/recast-navigation/README.md",
-      "size": 128,
-      "sha256": "f32f2532a9cb5dc5c78815b949c29fd65793cfbe1d14e8cf277b040e8f243192"
+      "size": 5583,
+      "sha256": "c0b28da336b3084ed416a27ab5babba891cb20d2a631a31e2e95df9aa7b25509"
     },
     {
       "path": "vendor/plugins/recast-navigation/Recast/CMakeLists.txt",
@@ -10756,8 +10766,8 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/RecastDemo/CMakeLists.txt",
-      "size": 5636,
-      "sha256": "7dd8e7c756898d1991795c59c1d0750196c11cc806cb0b1d5dccd9124fe78fde"
+      "size": 127351,
+      "sha256": "083365e7c5d46b7acbbb63fe6f481db0ff3ca86984a542d26a9870b3e2eb0c32"
     },
     {
       "path": "vendor/plugins/recast-navigation/RecastDemo/Contrib/CMakeLists.txt",
@@ -10886,8 +10896,8 @@
     },
     {
       "path": "vendor/plugins/recast-navigation/RecastDemo/Contrib/imgui/misc/README.txt",
-      "size": 994,
-      "sha256": "a42f63e51656ee69a9dcc47aec31c0ddb518b593e3455dfe3e9a1b8cf4c71197"
+      "size": 1859,
+      "sha256": "a96ef1646559efb59f2b6819c4df6d7b91e33fbeb924c4b4d611c3ccd6e4ead8"
     },
     {
       "path": "vendor/plugins/recast-navigation/RecastDemo/Contrib/imgui/misc/cpp/README.txt",
