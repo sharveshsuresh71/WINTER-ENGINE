@@ -32,3 +32,11 @@
 
 ## F-07 Git mode drift (LOW) — ACKNOWLEDGED
 - `assets/wasm/ozz.wasm` mode restored to 644. `tools/bin/gltf2ozz` is a rebuilt host binary (differs from HEAD by content, mode 755).
+
+## F-10 Upstream Recast: zero detail sample distance reads out of bounds (HIGH) — WORKAROUND
+- `rcBuildPolyMeshDetail` with detailSampleDist == 0 leaves `buildPolyDetail`'s hull array unfilled, then triangulates it. Reproduced with AddressSanitizer (stack-buffer-overflow in RecastMeshDetail.cpp, triangulateHull push_back).
+- Workaround in native/recast/recast_wasm.cc and native.ts: a zero or negative distance becomes cellSize * 6. Upstream source is unmodified.
+
+## F-11 Recast partial paths reported as success (HIGH) — FIXED
+- TypeScript used DT_PARTIAL_RESULT = 1<<29; the vendored header defines it as 1<<6. Unreachable goals were returned as `ok` with a path ending at the closest floor point.
+- Fixed the constant; partial results now return status `unreachable` with no points. Regression: test/recast-native.test.js "an unreachable goal ...".

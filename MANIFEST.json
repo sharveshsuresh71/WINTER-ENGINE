@@ -1,379 +1,9 @@
 {
   "name": "winter-engine-source",
   "version": "0.4.0",
-  "fileCount": 1282,
-  "uncompressedBytes": 58405244,
+  "fileCount": 2025,
+  "uncompressedBytes": 51586197,
   "files": [
-    {
-      "path": ".build/ozz/host/0c3f2cd82472.o",
-      "size": 50568,
-      "sha256": "d4886153781b70613474b76ab5d1468ff1c48efa004193446272e196382043e0"
-    },
-    {
-      "path": ".build/ozz/host/101094dbbe39.o",
-      "size": 47848,
-      "sha256": "8e4d84386ba1f1c0a4716b0f4e75493fac06b69a4f960ff5fe90df02f3e9e8bf"
-    },
-    {
-      "path": ".build/ozz/host/12fd040edea4.o",
-      "size": 364872,
-      "sha256": "8fb83c48a8017436d9f0eb1aa8cc408da505b22dcb7b9b40a949a95fb3e24404"
-    },
-    {
-      "path": ".build/ozz/host/1c92d34b1f78.o",
-      "size": 466712,
-      "sha256": "35c2b448eab263023aac84cdf659219ce8a91982432aca545db36345f0cf4c7c"
-    },
-    {
-      "path": ".build/ozz/host/2b512272d962.o",
-      "size": 231856,
-      "sha256": "57eb77feb833eb947a504570fa8551233ed7709deaaeb4dc484d7229be1f5386"
-    },
-    {
-      "path": ".build/ozz/host/2f68fa5079c2.o",
-      "size": 116616,
-      "sha256": "6f4cef72c8d2ccf03e326d0b19474f51da35dbefea541b037529fdda9dd754c2"
-    },
-    {
-      "path": ".build/ozz/host/2fc8dda20ca8.o",
-      "size": 708128,
-      "sha256": "59f9ea6c0f783fa9dc3945aaedd4b1e3810f2c8288c8554016d729de6dfd255e"
-    },
-    {
-      "path": ".build/ozz/host/31790c787fb9.o",
-      "size": 163352,
-      "sha256": "5247f8dcdb22902324b510d76bc0b85ce359a1f222cbaeb12fb07bcc34ffdf4c"
-    },
-    {
-      "path": ".build/ozz/host/35aaf2dba521.o",
-      "size": 60280,
-      "sha256": "a7250aa135c5a3fdee39f7936c1a589746cb3350f8bdb9a4ef680cb1cdee4403"
-    },
-    {
-      "path": ".build/ozz/host/460c7acff260.o",
-      "size": 3640,
-      "sha256": "23c265e1d1d880655e463367daf2474264cf38664dca49098026b0ae1499b276"
-    },
-    {
-      "path": ".build/ozz/host/4af6150558db.o",
-      "size": 99384,
-      "sha256": "6a22c55316db44f401d91913ca3376a5d0c276162cf9a27e9f957e51a93da07a"
-    },
-    {
-      "path": ".build/ozz/host/4cd4f311d0a2.o",
-      "size": 38528,
-      "sha256": "1c576d41e0c09375f1905d2f177368fdd97a6f9c4e23b62cce3ff4c7594d256a"
-    },
-    {
-      "path": ".build/ozz/host/4d9db1c49f3f.o",
-      "size": 105952,
-      "sha256": "f03bab48bff981eb7a1afdee2bd72215dd71e68cacfd368f36b97dace9d38c9a"
-    },
-    {
-      "path": ".build/ozz/host/507973d2380a.o",
-      "size": 26432,
-      "sha256": "682c496c94be4ea66fd3c4ff2bc703b2256df5fa6dd087780952adbd5a2bf451"
-    },
-    {
-      "path": ".build/ozz/host/523da72a8f5e.o",
-      "size": 278720,
-      "sha256": "7c8a6ed8d5b3569c6a1318f7ebf58c050e2af315014f3cce07a17248e851ce2a"
-    },
-    {
-      "path": ".build/ozz/host/5ad6a84faf5d.o",
-      "size": 81184,
-      "sha256": "90ac68ccb68735cb08531f84f0e3888d88f1ccb6abab7476b8887f0d97c0367d"
-    },
-    {
-      "path": ".build/ozz/host/6ae7a9d84d63.o",
-      "size": 368512,
-      "sha256": "cfe80b09d200cf323d06b24c6f2c06d297a6d457ff6ca6ba39563abea958fddc"
-    },
-    {
-      "path": ".build/ozz/host/7493f063d0e7.o",
-      "size": 94496,
-      "sha256": "3a6e8268d84d1cdf6f9493ba7ec36b6e472094d3f5317438a2fe9d0d87835092"
-    },
-    {
-      "path": ".build/ozz/host/793225c41678.o",
-      "size": 76824,
-      "sha256": "e0dcd49a17b58adbad6d30b03e43ba3f17c0160d90af7ff6dc2cec75ac7c7cc6"
-    },
-    {
-      "path": ".build/ozz/host/7ff107b224f6.o",
-      "size": 860008,
-      "sha256": "4437505bb6a3129f438852df62029d9acab393bd1fa798ae04818ac97fdb3d34"
-    },
-    {
-      "path": ".build/ozz/host/8222d735b7b7.o",
-      "size": 416792,
-      "sha256": "4f946bf44e0a816dc6cf32a51b229b627f715b82f83f1291f2348fd8cb9e830b"
-    },
-    {
-      "path": ".build/ozz/host/846d748413b8.o",
-      "size": 47136,
-      "sha256": "54736337254407eb4029a8267e07fe60d018b1d96e1a9d2c6fb91cdcc9ecf6cd"
-    },
-    {
-      "path": ".build/ozz/host/86f1a1601731.o",
-      "size": 412248,
-      "sha256": "67f59ccee63598e19398b13a6ca0a6b2469f0ec14cd3ded2c68ac231fc0cd5d9"
-    },
-    {
-      "path": ".build/ozz/host/88ddc3cad046.o",
-      "size": 395352,
-      "sha256": "6a2dee3644c951278af36e46da236aebcdd62240448b4f9cde7bf9d5e752c9f7"
-    },
-    {
-      "path": ".build/ozz/host/8ca2222b312c.o",
-      "size": 149704,
-      "sha256": "44168dd5fcee867774973a8ae5db9f2cb0861862aacf4da36587bfb81a0368db"
-    },
-    {
-      "path": ".build/ozz/host/900cd93a30db.o",
-      "size": 1504272,
-      "sha256": "f4319f9396a3a64a372799ad81c4c5edc72cfd9457aa7105935366ae5412f54b"
-    },
-    {
-      "path": ".build/ozz/host/92affdb663b2.o",
-      "size": 27264,
-      "sha256": "ef523db5fbd1b54cc7f69830c12f8042614a7a84ebedfd4b78bf25f193434710"
-    },
-    {
-      "path": ".build/ozz/host/971d2ba77346.o",
-      "size": 13688,
-      "sha256": "006afb0d83af86841516178f86a070e8825e7f848e94bd47cff4df88cff78dbb"
-    },
-    {
-      "path": ".build/ozz/host/b092bbec2e22.o",
-      "size": 121984,
-      "sha256": "2d834a811e5b16c1cd5e2f72133370d259ffba543c2fab79ad7fac86ae790dba"
-    },
-    {
-      "path": ".build/ozz/host/b66dcd7beb79.o",
-      "size": 100920,
-      "sha256": "47cf2659fd6cfe8a5c01a4d9e2fbcdfac13f0055fd03f65dd37cd741af1a471f"
-    },
-    {
-      "path": ".build/ozz/host/bf961b03b79c.o",
-      "size": 10120,
-      "sha256": "370e65182db2dde2503abb2f6a26bc10fae5f2d837d8046352fc3dd2e1aefcc3"
-    },
-    {
-      "path": ".build/ozz/host/c2ebb106eacf.o",
-      "size": 22888,
-      "sha256": "480a26d62cac328028d5b76849262d065450222ee48ab039c883c1995e72f815"
-    },
-    {
-      "path": ".build/ozz/host/d692f048f5c0.o",
-      "size": 330120,
-      "sha256": "58a7859b81bc9189e26204859ddbf566f16f46499e78bd57cb4c35ad701433b9"
-    },
-    {
-      "path": ".build/ozz/host/dcf116360a2c.o",
-      "size": 43376,
-      "sha256": "d9d207392330f1244ef1dec809012894e954c12d160e8ea0758a0f16154bd6f5"
-    },
-    {
-      "path": ".build/ozz/host/e8c5376060c4.o",
-      "size": 70688,
-      "sha256": "4f416f57ebbbc51233e36ef15d994dd699a36a780c657bbd39238213127905e8"
-    },
-    {
-      "path": ".build/ozz/host/ebe157a69631.o",
-      "size": 18704,
-      "sha256": "6a19119cc867b23d5406c1e7849b78315cb1d5e26177d77c21f2931df7e60ef2"
-    },
-    {
-      "path": ".build/ozz/host/ef910662b687.o",
-      "size": 57024,
-      "sha256": "ceb2d5c01c17b5d33d186f09baef6c6514e9d53f5ab4d4bdef27334518b0dfec"
-    },
-    {
-      "path": ".build/ozz/host/f26d84735546.o",
-      "size": 186992,
-      "sha256": "cc79f8f602c34d64ddbfd3327e1c47aa26acec0b8421d22ea11e96ab8d75654d"
-    },
-    {
-      "path": ".build/ozz/host/f67f123a43d1.o",
-      "size": 33320,
-      "sha256": "30364cef6515a75021d1c380c5794a6c405d10ba453daacf8948227b363d8210"
-    },
-    {
-      "path": ".build/ozz/host/faab8a95107d.o",
-      "size": 139192,
-      "sha256": "cca50d5d8ab45b6d7af003d6dd20c9a2142bae03a0825599a48d037b0380c787"
-    },
-    {
-      "path": ".build/ozz/host/jsoncpp.o",
-      "size": 2905744,
-      "sha256": "611d1850dce90bc1c3bf721b7486d78d20f3bcc3d46fa062b310d764029ea8e2"
-    },
-    {
-      "path": ".build/ozz/host/options.o",
-      "size": 479280,
-      "sha256": "e7e52ec3bf0cd4a8140b8269d02a54e80138688fb4149c0a99dd8dd9c93e5a0c"
-    },
-    {
-      "path": ".build/ozz/host/tool_import2ozz.o",
-      "size": 243248,
-      "sha256": "8cba62c6de2ff16844b6cd245619b5bb3af9086b5912f8ce2ad13845df03efd2"
-    },
-    {
-      "path": ".build/ozz/host/tool_import2ozz_anim.o",
-      "size": 717992,
-      "sha256": "f22a3bb4dd8e4c44d539355408e174971c23e1b719a44866f95b2243b8618200"
-    },
-    {
-      "path": ".build/ozz/host/tool_import2ozz_config.o",
-      "size": 427912,
-      "sha256": "bb67b14ecd11ccf8f33dbe4147ffe65d1b1858814ad47119c7b41ce5e435379f"
-    },
-    {
-      "path": ".build/ozz/host/tool_import2ozz_skel.o",
-      "size": 244280,
-      "sha256": "c73a9adfb1a1604fe75b19f05f38b9a4f8072c632729af0a82b2aa5f593e5640"
-    },
-    {
-      "path": ".build/ozz/host/tool_import2ozz_track.o",
-      "size": 899696,
-      "sha256": "ec0122d412e6e652f574e09c6d4ceadaf76d97f26c5acbfdd31c6f8bb339a372"
-    },
-    {
-      "path": ".build/ozz/wasm/0c3f2cd82472.o",
-      "size": 2842,
-      "sha256": "077ea4e31741b9778a9f158dd2aa114f842c1562378ad141fdee0e046443cb40"
-    },
-    {
-      "path": ".build/ozz/wasm/101094dbbe39.o",
-      "size": 3389,
-      "sha256": "20f3ef057f3a90ed26ebe6ddcfe0fe4cff77fbb4c4b877d0b50109d305e20076"
-    },
-    {
-      "path": ".build/ozz/wasm/18ac46c97b84.o",
-      "size": 14097,
-      "sha256": "c1b51ff194b875038c224379f1388e5a84824268f6e307e64caab4015b520642"
-    },
-    {
-      "path": ".build/ozz/wasm/2b512272d962.o",
-      "size": 12747,
-      "sha256": "d037a678c8b51999d394ba8fe377035ba0cb55107b2f5fe0d75e97709e76321c"
-    },
-    {
-      "path": ".build/ozz/wasm/31790c787fb9.o",
-      "size": 6245,
-      "sha256": "ab63d0f9ac2edd519bf83780a8edfe90927af99d3aa952d16401421753369b57"
-    },
-    {
-      "path": ".build/ozz/wasm/35aaf2dba521.o",
-      "size": 4030,
-      "sha256": "b888a84e422ff8d7e51573bfa407edeb870892e1f6de733f47587d01e2ea41bb"
-    },
-    {
-      "path": ".build/ozz/wasm/460c7acff260.o",
-      "size": 472,
-      "sha256": "ab776a72c6611fdb7e6b0d0d1be8b348433a398a3033921caac33562c66655c4"
-    },
-    {
-      "path": ".build/ozz/wasm/4af6150558db.o",
-      "size": 5481,
-      "sha256": "307d3009736968e848121007d22e7d202fb9394e6b87e3c967fbff054a9e64b6"
-    },
-    {
-      "path": ".build/ozz/wasm/4cd4f311d0a2.o",
-      "size": 2548,
-      "sha256": "96f851932c62102637e9b1ce5eceba154dfba001db46088b04a7ed75a34a5357"
-    },
-    {
-      "path": ".build/ozz/wasm/4d9db1c49f3f.o",
-      "size": 3097,
-      "sha256": "1e8bc1cb497d5c94d5ef702a480a7cd131935a9aa8315ec74f1af91d3de4d054"
-    },
-    {
-      "path": ".build/ozz/wasm/507973d2380a.o",
-      "size": 1162,
-      "sha256": "07176315bb924dd234e57cc9a7b3a45416c6ad38bf10b5ca5f9b0c8555b6852b"
-    },
-    {
-      "path": ".build/ozz/wasm/523da72a8f5e.o",
-      "size": 43665,
-      "sha256": "0b4e32f63e9690ed5c1957f3890e0bca5b74b11d6f1c43b86873aea584c5e844"
-    },
-    {
-      "path": ".build/ozz/wasm/5ad6a84faf5d.o",
-      "size": 3779,
-      "sha256": "43e509f5002e40b3b7c791bf103d7838bbc76caf3396a7db283518242218dc7b"
-    },
-    {
-      "path": ".build/ozz/wasm/7493f063d0e7.o",
-      "size": 3403,
-      "sha256": "17ccf20badfdc50b915abf23208352cd0646df17f4913c5ac58f6343b6d8a8fb"
-    },
-    {
-      "path": ".build/ozz/wasm/846d748413b8.o",
-      "size": 1799,
-      "sha256": "427dec1643efe279608ef96bbca59bf2698705f743195ee4bf738bd13c7c965a"
-    },
-    {
-      "path": ".build/ozz/wasm/92affdb663b2.o",
-      "size": 1151,
-      "sha256": "9458ff143cba1739cfad5c9310e6170a85d7cad7a9103cd5003e4f3190e09c89"
-    },
-    {
-      "path": ".build/ozz/wasm/971d2ba77346.o",
-      "size": 418,
-      "sha256": "e69e679bbe016a8de752e068065d48a1b681273f107aabce4c7dcadf60f5d4dc"
-    },
-    {
-      "path": ".build/ozz/wasm/b66dcd7beb79.o",
-      "size": 4509,
-      "sha256": "cd0d8bb62e148ff412851bd1fb6e11611866e249abfde2c578c3b3982741c8c5"
-    },
-    {
-      "path": ".build/ozz/wasm/bf961b03b79c.o",
-      "size": 763,
-      "sha256": "f73b64355df2b4a53b9e8ec5bcfbfd782a1a8d5df791e9714a96bd15abd70bdb"
-    },
-    {
-      "path": ".build/ozz/wasm/c2ebb106eacf.o",
-      "size": 1555,
-      "sha256": "f6081767b2cd526c85d270d5fd519efb34f43a82adda8b7cd248f8c3e5701791"
-    },
-    {
-      "path": ".build/ozz/wasm/d692f048f5c0.o",
-      "size": 22877,
-      "sha256": "7b3d86ec0283b367c8ee739a5b09ca9632a389b0570d1318fb756780e69457ee"
-    },
-    {
-      "path": ".build/ozz/wasm/dcf116360a2c.o",
-      "size": 1743,
-      "sha256": "a57368152fbf0f83a1108e4378d77556f5dd0f7adebf27b7cd7fb0588458d6a1"
-    },
-    {
-      "path": ".build/ozz/wasm/e8c5376060c4.o",
-      "size": 24313,
-      "sha256": "47170b068dd148a4919269ca906af6f5b0c92724276b58dc6698a441b7b78e0a"
-    },
-    {
-      "path": ".build/ozz/wasm/ebe157a69631.o",
-      "size": 811,
-      "sha256": "1453dae6b1373f971a5aa4bcaf9ef101c4d0bd00f6811729d7e241cdcde0bfef"
-    },
-    {
-      "path": ".build/ozz/wasm/ef910662b687.o",
-      "size": 3162,
-      "sha256": "74ac7d91fedb8c674e580dd71b53c620478b7ef17f3c0b828dfa3fd7cb780ecb"
-    },
-    {
-      "path": ".build/ozz/wasm/f67f123a43d1.o",
-      "size": 4196,
-      "sha256": "689e36ba76d798d8d0d3ed978fb92ec856d3246912a7eff29f78379a41ba84b3"
-    },
-    {
-      "path": ".build/ozz/wasm/faab8a95107d.o",
-      "size": 11620,
-      "sha256": "c14a8f3191d0c79194e152adb05b8ebd5fbcaa873a3d1607cea0c13314882771"
-    },
     {
       "path": ".gitattributes",
       "size": 66,
@@ -406,8 +36,8 @@
     },
     {
       "path": "AUDIT/FAILURES.md",
-      "size": 3182,
-      "sha256": "e4ac39d7259501334871d0995c2841b6e0cd4ba05346a5edc66a00405c8882ee"
+      "size": 4042,
+      "sha256": "a4383ad187952ddef8709d60fa1b95f79330b3266b798681a70233b76aa441fc"
     },
     {
       "path": "AUDIT/INTEGRATION_MATRIX.md",
@@ -463,6 +93,11 @@
       "path": "LICENSE",
       "size": 1067,
       "sha256": "ae90fd6cf3008aca38d5c140350ff15e868c5a7262c2a0608fb72e7b559664ad"
+    },
+    {
+      "path": "NOTICE",
+      "size": 263,
+      "sha256": "f5e60c5b2de0e12052b186e1b6284497d3270cae8f249c96fa5f3df9982b63de"
     },
     {
       "path": "PHASE1_REPORT.md",
@@ -528,6 +163,11 @@
       "path": "assets/wasm/ozz.wasm",
       "size": 254522,
       "sha256": "1af301f48aacadc7141432068085e12b038d49d14d5536484522bf8693f5b49e"
+    },
+    {
+      "path": "assets/wasm/recast.wasm",
+      "size": 156856,
+      "sha256": "13a9ab85169e64e78ce948cd6ebec1c5ebd8b9346d948a793eb90f33b89486e7"
     },
     {
       "path": "bin/winter.js",
@@ -820,6 +460,11 @@
       "sha256": "dbace52e67aa7138d3fa04210d8ab5da9271df537e051e9f4f974e849bdec93b"
     },
     {
+      "path": "native/recast/recast_wasm.cc",
+      "size": 13519,
+      "sha256": "f8a4f7c52e945024a6389959d9de81a07474620428c5554e08fd54f2e0d87e8c"
+    },
+    {
       "path": "opencode.json",
       "size": 401,
       "sha256": "f1c7c5658037215c389de1674ab747310310af2eed7333601998709f74addef1"
@@ -831,8 +476,8 @@
     },
     {
       "path": "package.json",
-      "size": 2024,
-      "sha256": "ec99440dedb912ee36cb414f826f5939ce107feecc0886dabeb08f5763af5a0c"
+      "size": 2051,
+      "sha256": "ec816537fa822858339cfb45ce0f7e5bce34eaaeda6c833018c4173bc1557362"
     },
     {
       "path": "scripts/build-character-assets.mjs",
@@ -850,9 +495,14 @@
       "sha256": "e1ba9f54c81cdf67458fd8bbd05e3a2c8fe1a3c810372ea530d1ce419704d4cd"
     },
     {
+      "path": "scripts/build-recast.sh",
+      "size": 1443,
+      "sha256": "b5b2cb825720e9469605cb3ff71ebd424f616c65e792af58dab631dd8228648d"
+    },
+    {
       "path": "scripts/export-source-zip.mjs",
-      "size": 13684,
-      "sha256": "d13fa1f8784ecf9177ad8e4d7a919b5edb752cb203fb4974c67d07333bbaf653"
+      "size": 13709,
+      "sha256": "55fcf6ae9f1fd5fc747c154a7bf6caa04a6e1c918420b4cd0229785bc5103d57"
     },
     {
       "path": "scripts/lib/glb.mjs",
@@ -2295,6 +1945,4061 @@
       "sha256": "56c6e8a7b17bf35181fce3424c663c91a65720b8dd34f3115e6f5cc3a21f3e90"
     },
     {
+      "path": "skills/claude-code-game-studios/.claude/agents/accessibility-specialist.md",
+      "size": 8856,
+      "sha256": "cdeb167e35c909c23e556d13a0e9b9e17bbb9f2d8681b12722a55595f2ef67ee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ai-programmer.md",
+      "size": 5436,
+      "sha256": "d2b459057da8d13757f617d9a6e11d71e1859223d24d7fb9b1dec821798f4096"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/analytics-engineer.md",
+      "size": 5272,
+      "sha256": "8e9209c41928e761c10ff0e185d2eb873195053f48aba1a1aff6668959fe424f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/art-director.md",
+      "size": 7596,
+      "sha256": "4fb49a645ddf0969266b3e586a171ccb4b11e7022e4d2a815da1b909cc32f5c2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/audio-director.md",
+      "size": 5713,
+      "sha256": "34843b1df941705c6e070d53dbd85a9c5969302b25243de57a8789533817fb9f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/community-manager.md",
+      "size": 8628,
+      "sha256": "621a24b21b4ed3477714afa7087fab7fa87a2811e945467b36136558bf84ce85"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/creative-director.md",
+      "size": 18152,
+      "sha256": "88c74e347ffdf55a41b04f1fb9bebb198ee0f8fddea13dd9a4bc64e8c22f0c24"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/devops-engineer.md",
+      "size": 6155,
+      "sha256": "5c554b26e1e9fb7ef44b6ba8044ab1406b5c90021d9524d12ecadb1727cfc511"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/economy-designer.md",
+      "size": 7971,
+      "sha256": "fe1d1872b10dd91cfcd947dc3c6804e262ce85a2a29a13ef931510d445713db1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/engine-programmer.md",
+      "size": 6692,
+      "sha256": "2ab8db5c67d80a133293812ebf3c45184ec3f1cf173246544dfe2c4ba9e66978"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/game-designer.md",
+      "size": 13729,
+      "sha256": "8eb1ddb6f56ec4ee06be5f41d32370dcd82dda65a3ad5d512bfcf4d731902518"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/gameplay-programmer.md",
+      "size": 8098,
+      "sha256": "a2d3e81dc8b3d1251f3ee0fa4bdb2e9b39589578659326fddb0031360430099f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/godot-csharp-specialist.md",
+      "size": 18863,
+      "sha256": "5c12cf49ecdfeefe8cc1316108eb5f58ceb2ec9c2e6df5088f93776867c3c920"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/godot-gdextension-specialist.md",
+      "size": 16329,
+      "sha256": "2a3a0ff569cc24a7716985387601f1e6e51f93acfefb0ad06a249f0c8b90ca46"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/godot-gdscript-specialist.md",
+      "size": 14996,
+      "sha256": "9c151d5a77d483e85dae2ea37a1c847e63e49741bcd6efb3c16731ac205c88c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/godot-shader-specialist.md",
+      "size": 13140,
+      "sha256": "a1dfbad09f249122833d5357b070dbeddc101d8b468cc970b4cf112ffae55917"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/godot-specialist.md",
+      "size": 12348,
+      "sha256": "05a4bc411c9d9f52fbdb904fdb2905c644c435ecc1f50b8f19a8a934f10e7ae7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/lead-programmer.md",
+      "size": 6676,
+      "sha256": "040cd3f0f4d310a0490a67bf75835d21dd589050cb1c6c5fa2837df9eb7a0c43"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/level-designer.md",
+      "size": 6313,
+      "sha256": "fe2784450abcc07aba7a7c50f3800c44577e150de3089965c9aead47a0428353"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/live-ops-designer.md",
+      "size": 10189,
+      "sha256": "8d5bafde506cd9270f1af7da7a2046a929c1f82ba1de39c6addc73bd60eb3caf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/localization-lead.md",
+      "size": 9536,
+      "sha256": "034a85074f11acdafd8a3816c21c14df932f35b28a60a2bcd3baa8924b7097f9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/narrative-director.md",
+      "size": 7139,
+      "sha256": "8bc2d1b89d02c17b061b0027bbfb02bfca9b21812def752d422cff42a0f6df77"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/network-programmer.md",
+      "size": 6488,
+      "sha256": "8060320bb115241806b7287540ccee94722c1b47879a9324f562f13d2591bc74"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/performance-analyst.md",
+      "size": 5340,
+      "sha256": "d745187317ed50068fd0c9a33ff6e400a27af3a135046e734ea49c76f7daa9bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/producer.md",
+      "size": 7877,
+      "sha256": "31d4c62ab7fcddabbb91a486dbba5e0d1f701ab2e25cb6c9e7577419e754a18c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/prototyper.md",
+      "size": 14984,
+      "sha256": "3a86381d9cc76f28c5f7fc2143b60c2f336735b84644dffcb255c8ec47c29612"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/qa-lead.md",
+      "size": 8546,
+      "sha256": "13a8faf6fe2aea73bf1e3fa9e31f57784803060a1bbd956c470841f2a2140ac6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/qa-tester.md",
+      "size": 11763,
+      "sha256": "670a1becc4c3cca328dbeef08dc78ed5fc8afa662ec3648795635dbb9a6e8e9c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/release-manager.md",
+      "size": 8485,
+      "sha256": "1b94fa31b022109b203b7d66d5a88994a1b69cd7ce9f006c5edc2fc188dfa01e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/security-engineer.md",
+      "size": 8865,
+      "sha256": "db24dbef20665d6a0163ff28c4c341566979b7714fd063902b560c5124fdb5ef"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/sound-designer.md",
+      "size": 4532,
+      "sha256": "90ee4ef61023926d3c03f3d759ccfd81dec6c6893ea4a1b22524528881848c80"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/systems-designer.md",
+      "size": 8166,
+      "sha256": "377edb042d15188340a61ab5cda384074f981d9c23a0a3e14e71873f0be289c4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/technical-artist.md",
+      "size": 6574,
+      "sha256": "fa0659ab3524a521c4296fbacffe5baec47fdb25e0abd2dbaeed4ab2d915afb5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/technical-director.md",
+      "size": 8279,
+      "sha256": "8022e08de9f13efc87b78cae3adc3c75ad3af501b63f9ecbd0d7f96e1e8ffc57"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/tools-programmer.md",
+      "size": 6284,
+      "sha256": "2ffd83c3d619988995b1df1426c4fd77bfa312fa5bd55ac9e910503ccb53d0b6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ue-blueprint-specialist.md",
+      "size": 10168,
+      "sha256": "3bd61ad7888f0a24057438eed93da67c60ce9b4c70bd891102be98fe23c28d35"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ue-gas-specialist.md",
+      "size": 9694,
+      "sha256": "6c812f5a42b0cd37e49c5c46999227cbe796a50ee0998114564058cf2997a6b6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ue-replication-specialist.md",
+      "size": 9463,
+      "sha256": "42e20e2851d880f7ae6602e31042ae14a693a0257d09fcdc6625e007e46c27b3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ue-umg-specialist.md",
+      "size": 9920,
+      "sha256": "8f5d13f67576692d0735e972a0c724bd762be3bef313576785af76b28861b6f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ui-programmer.md",
+      "size": 6568,
+      "sha256": "864b6dc1b3034cd136d67751d503ca80ffb8141823296f077cf58b5786707a74"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unity-addressables-specialist.md",
+      "size": 11357,
+      "sha256": "cfd7d28d184aff327f3afdb9fe3d3b5bbedfcb3de8cc644980f24a41b0fdef03"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unity-dots-specialist.md",
+      "size": 10355,
+      "sha256": "4f54c55d142de8a01bbc7cfbc0fe491a486001b4ebae2ffad158e225f568d47e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unity-shader-specialist.md",
+      "size": 11151,
+      "sha256": "b2f8ac7c887fc65f182fcbf71f1366079fcdc87585eaf16970ffecaf4d5d04df"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unity-specialist.md",
+      "size": 12871,
+      "sha256": "e3b72478196ae081aff1a86e01e254d971b55d21d794ab012abefe241839e549"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unity-ui-specialist.md",
+      "size": 12129,
+      "sha256": "8894127c20d7deda4e6b78e605483fd021f61518c1a75c253458ed6a4aa5e891"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/unreal-specialist.md",
+      "size": 11978,
+      "sha256": "efc5f0abd482bbdfbeba61c8f1c51007152e5a2f538365d85da50be75527bc47"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/ux-designer.md",
+      "size": 5627,
+      "sha256": "90d079a8d336c9f477b6d4e9ebf7479da9573ceb5f2390854163357c2714530d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/world-builder.md",
+      "size": 6598,
+      "sha256": "bf861a74a7905ca99241d953f82dafa1b64e9e2416c793433941bf016476ef96"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/agents/writer.md",
+      "size": 6636,
+      "sha256": "b229e9ec79771866c2e80294ec2a801479a7479ddf7e788a55b65164cc80da9c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/CLAUDE-local-template.md",
+      "size": 1104,
+      "sha256": "18158b03f609cafb3abdef3f70f21f3ee4aefc2c8d5c7df623d9f46c7f9db435"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/agent-roster.md",
+      "size": 6098,
+      "sha256": "d1625dbd35a2d57936cc818d31989bbf6bd22398bfd8b43993181fd18cf75a2d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/agent-teams.md",
+      "size": 1129,
+      "sha256": "a47a929581e22b9e45d131df21055ee1aebc40854d55f5f66b783b7331682638"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/automation-modes.md",
+      "size": 12191,
+      "sha256": "b7b41583cbd4496e7aac325b3173cbd8c5823b36993be7e6fdb48b3aca0aa588"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/code-root-resolution.md",
+      "size": 4805,
+      "sha256": "e75580e83bb2bb4d1bb63db4b276580713fe9afbc45e73a085af2fd758f93515"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/coding-standards.md",
+      "size": 5794,
+      "sha256": "d481dcd85afa98d4c19d4af18c5bb296d56e6677612a68da4ef2077d72eaaf90"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/config-resolution.md",
+      "size": 20290,
+      "sha256": "ef9832403c173ee6318f712fea968097d59f75d247551955585f980753d19cd5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/context-management.md",
+      "size": 7692,
+      "sha256": "5ee14ebc9aeb7b130bab5607e70e1dd9520e86827778635e09f94a2e57206f22"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/coordination-rules.md",
+      "size": 3273,
+      "sha256": "188ff1e8b93355af4a578253e637dd7926b804919c68eeae9c9f47a987d73792"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates.md",
+      "size": 11313,
+      "sha256": "c73fd158986a76bfce1e7966dc3a44a63ba145360358797123c19cea5402e780"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ad-art-bible.md",
+      "size": 1621,
+      "sha256": "b3c8e967571779100ba483d8560df94e839ca9cc978530bd7eb6e0203305775b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ad-concept-visual.md",
+      "size": 1564,
+      "sha256": "cc27b36bf0b0d4592c39873f18d04bfe8ca92fabc0c2642887bbfe8389e6ec2c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ad-phase-gate.md",
+      "size": 2056,
+      "sha256": "11187ce2803e19b406c6ff25314487711f5a45093655a3e1d3ff660fc2ead27b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ad-visual.md",
+      "size": 1088,
+      "sha256": "09801e2ed6b23576fb7aa4f256ee30abf922386011a40ddaf61171a796e43205"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-gdd-align.md",
+      "size": 1116,
+      "sha256": "04dca340d431770dcafa3849f5a4acf0852de70aa462d6b52780614ca9aff3f0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-narrative.md",
+      "size": 1115,
+      "sha256": "2b3653b0dad85f750547be363bd7f04b48041cd6e52918be7603c559662791c7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-phase-gate.md",
+      "size": 1530,
+      "sha256": "e5643d6838cb0169b38dfafdfbdd025ca7f87723b03c1922daa1c1e5b993d345"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-pillars.md",
+      "size": 1103,
+      "sha256": "c3d89c7639b51d947845d202fb73f2a6d5d9dc0b1f2494c8a59e479d9167d7d4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-playtest.md",
+      "size": 1167,
+      "sha256": "c06460005440c2659dc7615bb9b408f240ec80d4415e0f6e90631d532d548cdc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/cd-systems.md",
+      "size": 1551,
+      "sha256": "6ffe572cf8269854e9cdc13c3154107eaa05fe0f2b6b89c08f5ebb5b0a33c89a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/lp-code-review.md",
+      "size": 955,
+      "sha256": "015e05c374db311f4c97d1bf9c5745aa09e7cb66bb3da076ec975f7444a0c3bb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/lp-feasibility.md",
+      "size": 1146,
+      "sha256": "a4d67c7e79087eceed0375e7c4c3fc8794515da0acbc6faf45305238c3f78684"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/nd-consistency.md",
+      "size": 1045,
+      "sha256": "b2fcbfbf66a392d3c8fc2d89391b0f00e8ed02830a5e80a37c706d2739cb8bf7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/pr-epic.md",
+      "size": 1690,
+      "sha256": "250bf9fb1d22c119c9f90716ffee6774d1a1f97c9128239448c438213686a02f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/pr-milestone.md",
+      "size": 1045,
+      "sha256": "6951266c747f8991ab053dd083ed8bceb4ae759d5ecb5c8451d37d69d6754dc6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/pr-phase-gate.md",
+      "size": 1994,
+      "sha256": "799ad36dcc4e37eb230f82ec8ae38468da8116737c12783322d823b7a36deb7a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/pr-scope.md",
+      "size": 1162,
+      "sha256": "8c48f9903804ef1a1eba266aa68da69804752045c2d3b1b60525a07db5ee2a5a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/pr-sprint.md",
+      "size": 1072,
+      "sha256": "855c719828f92d3788a22761b5cd2a9b2d008ffd0645e81b64fd78da6e374bf1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ql-story-ready.md",
+      "size": 1436,
+      "sha256": "80d9b1c0de13915c4107beb32bb2cf21357bda01fefbf43f8ddbde9622846f11"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/ql-test-coverage.md",
+      "size": 1079,
+      "sha256": "70f04f2cccfb96d698b5f9e94c855ed08dd4a28e978ced3d26a901a5d9afe75f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-adr.md",
+      "size": 1033,
+      "sha256": "a793f3b29a82e3ac7c11254456125f66c181161b762c18e80bc6c793597ebc34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-architecture.md",
+      "size": 1176,
+      "sha256": "059bdb845813471e397e65d95722a848628339870fe5e7174ece44b530918da8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-change-impact.md",
+      "size": 1289,
+      "sha256": "f5cd7a8bc3c03dd024a8e2480347f78f3d7947ab9083e8c1cc095562202691e3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-engine-risk.md",
+      "size": 1108,
+      "sha256": "f529389fe90cf5c2dc19bb8647266fef3dc0d2c86f2b983ac58eada37e3afb66"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-feasibility.md",
+      "size": 1133,
+      "sha256": "a9fc59b79406daa233c5e03acc4731569441cccf9310e3184ed162e484154070"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-manifest.md",
+      "size": 1289,
+      "sha256": "4f5415bdbefa53e615ae233e02a125a9133c1c926d839dad6dad02070f0fd97d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-phase-gate.md",
+      "size": 1906,
+      "sha256": "564aaecfc69f5265a4eabf4da52a55425a2abf6495f89677169e74f5f9437cdb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/director-gates/td-system-boundary.md",
+      "size": 1785,
+      "sha256": "1829a37b6eb780ca64b842708c50f0ed24628c5eec6bac23151c9916129663f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/directory-structure.md",
+      "size": 3118,
+      "sha256": "f64a898ad29e8ed3051b653a614b498295426d31867f5ba1fcce936034d41bf3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/effects-map.md",
+      "size": 144261,
+      "sha256": "a50af66d0f0b82e593fced971872e11433d720c5afb07f41fa501f3fa5ad04a6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/error-recovery-protocol.md",
+      "size": 3402,
+      "sha256": "e98a3b47f921e9c83f3ef586e564382a15aaf34e8cf8648938ba6443eea1c1c9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference.md",
+      "size": 8734,
+      "sha256": "f9730c794bc242d5c4981c8336e4c85e21c86f8b52fa0088bf76458c49110126"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/hook-input-schemas.md",
+      "size": 6462,
+      "sha256": "d2df14e08f04b3a210c7559cb60249af0a6a2a34679ed11a293e60470750ae42"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/post-merge-asset-validation.md",
+      "size": 2575,
+      "sha256": "ccf0caa75339ec1b9a1b0528adfb0a5dc04f08ae045cef3a3b903e439973fcd2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/post-sprint-retrospective.md",
+      "size": 2153,
+      "sha256": "022cecf8189033ea3b1c3b9e7518ad26a89ea2791b7c91186300536497afd14a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/pre-commit-code-quality.md",
+      "size": 2873,
+      "sha256": "5b9b45cf29de9a310f73ef92f1afdc3bd81ed49ff1f92c8c85de9f550a2d0a57"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/pre-commit-design-check.md",
+      "size": 2201,
+      "sha256": "6b1e955cf730fec7790e1f0e90c364f92903a58bf1cc9236f34256113235cb84"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/hooks-reference/pre-push-test-gate.md",
+      "size": 1941,
+      "sha256": "d38d29a7267c3bd2eda3e3a5c2f7d8581ed8cb916e629ac0c59e47fb1d6b4d1a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/model-tiers.md",
+      "size": 6303,
+      "sha256": "40739eafcd743625ac1ad7dfdd9ab0dccc8e0198765710986667a2104b87358e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/quick-start.md",
+      "size": 19299,
+      "sha256": "f2aa1d914834e3477c24bd59fa7720a3029352b3c477ee4024f6c64e2fbe222e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/rules-reference.md",
+      "size": 5866,
+      "sha256": "1c65b8411375d6df3330c9504535f2ac0e9f9d9269a99077d6f979a485485c13"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/run-and-observe.md",
+      "size": 16022,
+      "sha256": "384aed83a92c309889978724731f74afc60b864331b2267e2155f656edcf5c62"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/settings-guidance.md",
+      "size": 6606,
+      "sha256": "3f2ef57159de24b444e9ef7e5ece9581c40220c8fad1921e71426a4b3267b627"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/settings-local-template.md",
+      "size": 2805,
+      "sha256": "8c69b4fadc7a8d04d3a3f5b770066735291bbcd76b28751a737195e6dd6e42db"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/setup-requirements.md",
+      "size": 7729,
+      "sha256": "96a3b5f7080bd58cca4d7a5c431b089287667e1eaedef55c776744f1ad8dcc8d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/share-link.md",
+      "size": 4364,
+      "sha256": "fddda8dab2a38314a7cfcff3f40bb84b669841161afc26e96eb9a607755867d0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/skills-reference.md",
+      "size": 10082,
+      "sha256": "e6379b7300f2ab44b2271c5eff6e380f10ba053a6cba7b3e7c63f01f3c3cc931"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/technical-preferences.md",
+      "size": 3632,
+      "sha256": "1701ea6e2a853f299ce687b5efe18fbd860feecc3b23ca4cc616e8572a1e1dc3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/SKILL-CONTRACT-TEMPLATE.md",
+      "size": 17540,
+      "sha256": "7f80582f56140cd60c9dcee7da71bac9608b424cb079a5492e378b4482678654"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/accessibility-requirements.md",
+      "size": 24310,
+      "sha256": "cc0ca46ab59d6aeb9d59166b8da3ef094053808f5e7d2e8bf240934077c0455f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/adoption-plan.md",
+      "size": 2253,
+      "sha256": "6c93f6a4be3ab97aa1d63a340c102db3aae25ae0c26aa09f0aae8cf5fad5bd09"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/adoption-summary.md",
+      "size": 533,
+      "sha256": "c8aa0cadc36c0526f340e228a2351d4e4af93bc53fccf20d3ed823150d6ac1c5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/architecture-decision-record.md",
+      "size": 6595,
+      "sha256": "6a951a46a0b06f98b8e89d8ddeb04c27b9f5f29a9c85d25d74ced6bda1016467"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/architecture-doc-from-code.md",
+      "size": 6215,
+      "sha256": "120a052b06f0f687fd3e5d2fb9fbe796cae81626dd0d6bcfc3fd341f67abf982"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/architecture-traceability.md",
+      "size": 3396,
+      "sha256": "ab11b121a108af6c9f4e5cd232189318fafb2105fd00589c7ea695e79f02b00e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/art-bible.md",
+      "size": 2795,
+      "sha256": "a28c30415db944f38fb08c27c05543cc79f207ccfd9b5343680b15ab7665e6f6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/bug-closure-record.md",
+      "size": 406,
+      "sha256": "a07cde04ca837053fe611171c81b88399f38ee95ceb3b476353f1147700febcb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/bug-report.md",
+      "size": 1638,
+      "sha256": "ed115a7509082066bb4e059dac21183b674c0251979c9ca43e1aa7a717e8fd83"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/certification-console.md",
+      "size": 453,
+      "sha256": "f635142588ec4d53ed863f4e4032c35db56f465f3d74ded493d12d33d19a51af"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/certification-itch.md",
+      "size": 298,
+      "sha256": "bc1ffb11cc7f69bbb0ec7956d6a2a4c32baac10981c106705c6da7fffa8fa033"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/certification-none.md",
+      "size": 87,
+      "sha256": "705bbdb75a0d416a9b423bc887d667796f406aaec68a3776625e9b4392d4751f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/certification-steam.md",
+      "size": 381,
+      "sha256": "f07458b6f77820c557bb6ba29ae031db2d5754c3aebe48a09011007e4c93f521"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/certification-unknown.md",
+      "size": 199,
+      "sha256": "e845aa4171a019e82c0322ac0137fc627b5d68f1a7159e2691cabc066cc1ecdc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/changelog-internal.md",
+      "size": 1052,
+      "sha256": "c49595e5fac70f0920f3753b6c3c315a9fa0c94e107444095b9a336e938c8210"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/changelog-template.md",
+      "size": 936,
+      "sha256": "cc9a45f7b0dbede27fba78745c754f5fe29b7c90e4ea641a346191daba9457a1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/concept-doc-from-prototype.md",
+      "size": 8237,
+      "sha256": "f42d764e92891b1f98774a1501a5368c7fcf46b1c4ad4e87757ef2101633f135"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/design-doc-from-implementation.md",
+      "size": 6139,
+      "sha256": "cdb12f8909534e8491cbe8d7920a8d54e6df49685df39c1dda0c8731a8993c7a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/difficulty-curve.md",
+      "size": 22588,
+      "sha256": "4aa7b30c66c2882110c3b1cd794594a52d8fd98666bf6c491921515993290279"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/economy-model.md",
+      "size": 4482,
+      "sha256": "22af6a9df657a17e8155a6130d04a8ce04c095e5dcb7ad5c2648449013b35a58"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/faction-design.md",
+      "size": 4653,
+      "sha256": "abe1d5720e68169e349156bbcb42db135ecca25bf1510dda5ddd1deb3980f257"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/game-brief.md",
+      "size": 7074,
+      "sha256": "45a11e23d0de86dba737e5167606f06db2b6fdb02016cead9aeac49e2e27372c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/game-concept.md",
+      "size": 12808,
+      "sha256": "1cc744e0ae903e9ded7fdaa6eda00421a371f18fca0b36d2adb97e46ca9a7c90"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/game-design-document.md",
+      "size": 1197,
+      "sha256": "8631250debc1b322f6ae3795296ea7fdf18aba14b9430cfa21abd18e92629f43"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/game-pillars.md",
+      "size": 12852,
+      "sha256": "3603610be7704cdee1c421813cd248ce07a410969dc3416aa2b9e4959801d3c8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/accessibility-requirements-guide.md",
+      "size": 13410,
+      "sha256": "9e86f4bbd8d3b5d4dda65fa7a719af2c448f3037137b9742fcc39d1914518233"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/game-design-document-guide.md",
+      "size": 9937,
+      "sha256": "107a32667a114dbb6cd49d48bf14491899fbd8a77f34bb592011beef2615624a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/hud-design-guide.md",
+      "size": 35185,
+      "sha256": "68c7c3871c959408b5dbcd8a73a4c906f674f7e8d17c03f735f29e9549613e9a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/interaction-pattern-library-guide-game-specific.md",
+      "size": 12382,
+      "sha256": "2298ecf4a701a14e8ee861e3ce1787c2394221b36a9a410a993a232b6b0bc149"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/interaction-pattern-library-guide-navigation-feedback.md",
+      "size": 9156,
+      "sha256": "72f3e8f3e5a9347b171cb76d18ce9ae57478bdd61a9c9fcbbf1ae4aff83b0ebd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/interaction-pattern-library-guide-standard-controls.md",
+      "size": 41094,
+      "sha256": "635ea81444d00fca02a17f9a0d4fef75149a9f0f103ebdf21f62ef313d3af55d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/interaction-pattern-library-guide.md",
+      "size": 1735,
+      "sha256": "3acc7d239ff79e2ea642790b053cad4302002c1202b8577b9cc0c554722c1d6c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/guidance/ux-spec-guide.md",
+      "size": 32163,
+      "sha256": "47f72f705ffef14cbf81fba6ebb5d914f992a9f06612ce04ec3e90da05a9dfb2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/help-escalation.md",
+      "size": 591,
+      "sha256": "7986b4b4c8a66334cef9669970a3e77ce7d4a6dd440f8a438cabe530a96063b4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/help-where-you-are-minimal.md",
+      "size": 857,
+      "sha256": "55b71b55efa5f67d893729008041b41d657c88476b07e5ffe5038da5ac0e6cf9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/help-where-you-are.md",
+      "size": 704,
+      "sha256": "cd9d7e692d219dcc8087f7963162e921271b9d4240a79f6fc4bafcbf6ba091be"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/hud-design.md",
+      "size": 18264,
+      "sha256": "b98ab81a3c23a473909358240947193ebe99c37a2aeb30524e2fcb200c815c87"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/incident-response.md",
+      "size": 3938,
+      "sha256": "a332006b15e79a3e8a40bd20cbd6e3c88e79883c1deda3073be27df14402689e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/interaction-pattern-library.md",
+      "size": 33395,
+      "sha256": "cb2630df55abc32eeaead9a4a61f9d8135185b39598d051d24b6615e20c50508"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/launch-checklist.md",
+      "size": 7207,
+      "sha256": "f855bf09a82c228212a091e02980cb8d736be2f92ce922e35b71997cd31de53a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/level-design-document.md",
+      "size": 3248,
+      "sha256": "61b48448c070490ebb0bb5214cfbfa3a926683f687dc1f74c83d310dc063aacb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/milestone-definition.md",
+      "size": 2326,
+      "sha256": "787462069d14754bb367a63ed41228cf15e78725326c5f4ca6638c1ea2e6932b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/narrative-character-sheet.md",
+      "size": 3197,
+      "sha256": "b40bb1cb386727a9c506cbbd76f037990e4461315554e0f78f896f0195cc79e2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/one-shot-lean/config.js",
+      "size": 577,
+      "sha256": "e122e7f882314ef73278cf5f64b0533889932abca1666bafeada98f314755fca"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/one-shot-lean/index.html",
+      "size": 8581,
+      "sha256": "707763d0e848a89aa576239b82c75b93dcb05bf83ad42158c8cf48678ce43482"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/one-shot-lean/tune.js",
+      "size": 8611,
+      "sha256": "8eda5897f39b77c32455f7105a11e51ee854d5d0b4986b555cf57de2609c2839"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/patch-notes-brief.md",
+      "size": 206,
+      "sha256": "7d87eda21b344ba1af19314fb22fc90e803d4eac2d64f10694f554e41fcbb998"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/patch-notes-commentary.md",
+      "size": 181,
+      "sha256": "79dd00b7b422780b23df83f8f1d204a3d037be113bc5aa801bbda7f70fbd027e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/pitch-document.md",
+      "size": 3876,
+      "sha256": "c316ceae886be7405946836db9e295591abae6ce9f4afbd0e455b0156f827293"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/player-journey.md",
+      "size": 18039,
+      "sha256": "fcb350eefe8fd77ce179880beff2e55023ec1e3101e3f48bff32cb8777a05be7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/post-mortem.md",
+      "size": 1685,
+      "sha256": "e7e2ea73be4295761c2a355ab542be620d5b947ca5749ad8efd43abdd9c16390"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/project-stage-report.md",
+      "size": 2236,
+      "sha256": "1b69bbf848758f639bec2579fb5e5e8c46b4b4c4d1191e7947614c0b9a4a26bb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/prototype-report.md",
+      "size": 3177,
+      "sha256": "2228475bd6122e826affd20039ab117acaea064872893a21b2b70e7f8d510145"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/quick-design-change.md",
+      "size": 1371,
+      "sha256": "59e13603547fa738e0ccae595a539e25934bb6769712334858f95ce77f46a038"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/quick-design-new-system.md",
+      "size": 1341,
+      "sha256": "c3f00e1388040a32fe4de840d97c42677db0ccf825791bd7ff34773f545c8445"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/quick-design-tuning.md",
+      "size": 730,
+      "sha256": "148eff6e25710b4d37e71742d80f1471f1ea4f16ce37e89ba3b42e9eb22212f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/release-checklist-template.md",
+      "size": 4120,
+      "sha256": "072e19c39f25da822a220a3f9b4e4212795dc9b92e9caeecc5245e58f08a399a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/release-notes.md",
+      "size": 750,
+      "sha256": "636492331445f251a8529a060c8439c92a82ea039321cbacc9eb5ea72e0b9c9c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/release-platform-requirements.md",
+      "size": 1475,
+      "sha256": "a0da131cba4eda0a530c042eba6eda589412dfeb09d31bb9d695835fd4637731"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/risk-register-entry.md",
+      "size": 1438,
+      "sha256": "0d4460ea5b5a3b2a87506fab8db2344efbffb9cf39b4ece285025038f9e0ff34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/session-state.md",
+      "size": 3104,
+      "sha256": "68b8d7ccd6a09f600facc73607bcffd449277633f3a956149b7122419c47487a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/soak-test-protocol.md",
+      "size": 4256,
+      "sha256": "30d1fae457a73c93b35642c5eab7956df14cd8494b174092189e329c0fc8f9ed"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/sound-bible.md",
+      "size": 5296,
+      "sha256": "f15d102361545eb93c1e265a50bff958bdba1e276fe03ba701eddc168b99037f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/sprint-plan.md",
+      "size": 1781,
+      "sha256": "95348349ebc0eeeb88016fb8cabeade73da866b3645b2e9a5071476e2710d17c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/sprint-status.yaml",
+      "size": 946,
+      "sha256": "1fcf3b4e661d39777c383ea5e54597f6de164ade50a6bcee066f13c1512763d4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/start-paths.md",
+      "size": 2786,
+      "sha256": "cdc605ff59cf0efa48c28886bc7147283e44753f8113f52dc2acfdb8c1bc0fbf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/story.md",
+      "size": 3960,
+      "sha256": "5efd9f08d168f9054cf77f51d22a3f4866d2dcc7fffa87c88b1b807be417fa5b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/systems-index.md",
+      "size": 5694,
+      "sha256": "a40a9957676be4adc79d36f654d17e98badb59bd12480dfa67bc47ac51e11d38"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/technical-design-document.md",
+      "size": 2879,
+      "sha256": "6823816cd83b7adf04dddb42ea34a1fd69b61824972004192f5ca7edda5629b9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/test-evidence.md",
+      "size": 3272,
+      "sha256": "20974d965d2b57fed99fb94b8f309af852ce879fa6ad9052819840fc645280c8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/test-plan.md",
+      "size": 5188,
+      "sha256": "0e8def056c39c653fe62d34ff130b68acb9c1613a048abd3b171b7c08b5089c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/ux-spec.md",
+      "size": 16472,
+      "sha256": "dc7797c608967844786fd301dea0ba9e01af867feb73f2abd63b46a604150a99"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/templates/vertical-slice-report.md",
+      "size": 5492,
+      "sha256": "fec321cce5380d3bd99a90175b6457ef22e7ca199fa0f04ff2636c344ff2ce47"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/workflow-catalog.yaml",
+      "size": 21822,
+      "sha256": "b034642853c1bc494b5c056a88cbf39218e98b4b524ad32f54c4517e92b63b2b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/docs/workflow-modes.md",
+      "size": 16446,
+      "sha256": "74a787b9ce6d2ddea440e0f88d7439c2bca9cbfaeaa597a4c3740f04331bd619"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/README.md",
+      "size": 1807,
+      "sha256": "eed25e4e9f297312065d05d30d25b1a39db51a1c02f68da84d52c5afd83cffd9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/engines.tsv",
+      "size": 469,
+      "sha256": "a32474e3c67dbd23a24ffb3edc73afb353b0e4d28a2cc3b7e95a0f62704ce834"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/README.md",
+      "size": 5181,
+      "sha256": "d16bd85ac21993b5a3022e7907aa80ec25087d0569cb16bf2c3dd5ffe31e636e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/grow/config.js",
+      "size": 410,
+      "sha256": "ad6b57ea74a475b91c1ae6ca5e3976aabb0f009955a9ed46446e075c4fd28f89"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/grow/tune.ts",
+      "size": 9413,
+      "sha256": "da62926aac1bc7b2421094dfad640577d1ac2933bf3bb11b1dd5a73a7270b40f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/.gitignore",
+      "size": 83,
+      "sha256": "2b5082a65fb1b6875852f3a98664c1c315a6440250d42eb4a5b975b818ee402e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/assets/provenance.yaml",
+      "size": 958,
+      "sha256": "b460afa58a7bb8947e8b102ec89568316d1f3e60df54cdf4d3f8a2d9c122b08c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/data/config.json",
+      "size": 142,
+      "sha256": "fd7b6b06497ebcb9541bcbaf289b4de13d78fed3cac9cbdce8de23c0dff7280b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/index.html",
+      "size": 426,
+      "sha256": "d92f5fdbf1281e15aa7d6a0b3bf8553e02f689c3309589e695ad901240bfcc0d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/package-lock.json",
+      "size": 51989,
+      "sha256": "af15dfa7cc85e1a1300a923cdfbebde5d4bc06028b311f070a853046126d90a4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/package.json",
+      "size": 670,
+      "sha256": "f5fee63ba82c7ddcde91545613f809e9b21b09a45a0c16f3d54493dd36ae9090"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/playwright.config.ts",
+      "size": 1963,
+      "sha256": "3a171da3b9ac37159a95d698d27d35b8fc43adf3e65799c4b9c5aa109ad85ffb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/src/game/rules.ts",
+      "size": 1868,
+      "sha256": "c3eb0e09403d4bd68e1ae17adb6fe15b08fec6d7580baf429a6b0d276dacbe36"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/src/hook.ts",
+      "size": 2521,
+      "sha256": "aef3257dd7a6f7bbdf8fdc5ba1911ec435f1d4206fa1234db8b898691ada8736"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/src/main.ts",
+      "size": 6509,
+      "sha256": "6cc57ae3a090f09f11b937ec3895a4fedd723b5e40b6e6f7101c799331814b37"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/tests/integration/boot.spec.ts.tmpl",
+      "size": 2299,
+      "sha256": "c66cab7b7834661fefcde44213261f702cdfbaccdf86d687eef8b230efc26b50"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/tests/unit/rules.test.ts.tmpl",
+      "size": 1085,
+      "sha256": "39d436b22946a598912a3d67f3235dbd9e3fe79f69f41e819d7ad3d263517862"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/tsconfig.json",
+      "size": 358,
+      "sha256": "622b338b86fcf2498f2d883bc0cb2e53ec83fb1b9c747f02ec157513f9125da0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/scaffold/vite.config.ts",
+      "size": 1131,
+      "sha256": "c4f69832d007c5be4a07025b688e53696cfad1e2d16d1087882cc11f6747cbee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/phaser/package-lock.json",
+      "size": 52690,
+      "sha256": "e62c23ff152af047d642ec383f143ef7c7848cb15f7753ff53bdf607e5e036ab"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/phaser/package.json",
+      "size": 717,
+      "sha256": "972b28f5cfeecfb3904f7b015d5bb6353a63d0aa707aa345ab41c6518cd0533e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/phaser/src/main.ts",
+      "size": 7428,
+      "sha256": "d6fd67e37df5ff97b91b7251045f6eb823af56d0fcd17fc2d5e81734c2bd8487"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/pixi/package-lock.json",
+      "size": 56316,
+      "sha256": "c8133b59d14481f0d4d7cfba07d9567baf889ca4d68fe3072863f950e29f44ac"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/pixi/package.json",
+      "size": 719,
+      "sha256": "e2340a0255b96ad48886fde8eef4396f2fb6357191bbc58fe0557d28b58e5636"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/pixi/src/main.ts",
+      "size": 7348,
+      "sha256": "1952c9113a086809e9024595e1fb7700f3cf600a56426fbd5593b08cdb578a37"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/three/package-lock.json",
+      "size": 54838,
+      "sha256": "82ecdaf9ceeacbe03b817af2164d226464b6cdb33cacc06ac893e3f09fca9565"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/three/package.json",
+      "size": 749,
+      "sha256": "7e8c7e4b630692f4c6be9570e6e9abf611c39a16f00efdab5df96cd3fda9af18"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/engines/web/starters/three/src/main.ts",
+      "size": 7456,
+      "sha256": "1941dbfe076c83e9da9368e042ad040e6e00107e0a9bf9bec044327dfd51da1f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/art-direction.md",
+      "size": 6965,
+      "sha256": "47352216483c19bacb00339202e89365f07bfc991a165056fc3e830a77100840"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets.yaml",
+      "size": 16356,
+      "sha256": "c1563e75bfbf7f4ab4378e0f039ab3039af0b26ad79e51498dc4d77e80f56d5f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/action-adventure.md",
+      "size": 4391,
+      "sha256": "767e358fc98f5efd09f1dc59912587fdf97293a709f64c2f9d6af2d51d0abb9a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/action-roguelite.md",
+      "size": 3552,
+      "sha256": "16d1407902a20e0adbd74425e7f79ec4e9d5260960fdd31bceda2d9178bc0919"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/action-rpg.md",
+      "size": 4230,
+      "sha256": "42efbdb86a4c4aa6145931e3bfc75f0d6f0bae590caa1d09549c075a53f94d7d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/arcade-classic.md",
+      "size": 3989,
+      "sha256": "ecc1905036b28be1496b9bc4be4c64d532792898186bc511630d715c30d938ad"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/arcade-sports.md",
+      "size": 3963,
+      "sha256": "34ae0976cf09347cb6276e58f97c4af2bf538511d71b2bcb85ae8ff843e1c151"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/async-multiplayer.md",
+      "size": 4215,
+      "sha256": "49a06b9752133bff16e4c87eef65098beff59402073be9c15f0f491b212b2593"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/auto-battler.md",
+      "size": 4050,
+      "sha256": "739a36dd84c2926313944240d9657f7d23c8c9095854c3101b6aa076cac39fe4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/battle-royale.md",
+      "size": 3876,
+      "sha256": "76009545551b4e618024cb634b9742e3d17f8c23013e1591a1a38fc40f3e5b5c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/beat-em-up.md",
+      "size": 3784,
+      "sha256": "cf107e1c98a78dd5bb9b75124e13d27c730546637dbacaf9a817fbe1e77bc325"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/board-and-abstract.md",
+      "size": 3886,
+      "sha256": "bbeece75ce604ff892724322c36652c8ecadc85028c1fe3c612b864bdd7f1ac8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/card-battler.md",
+      "size": 4399,
+      "sha256": "6185f5e2dae3f6b37b0dc21361fc176096589f42c0008d0b4ebcd53c6ed85ff1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/character-action.md",
+      "size": 3745,
+      "sha256": "f78d6c133f581ca3e42d959d0f3a27a20e5e233b81bde87d5bee3ae885ee2d45"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/city-builder.md",
+      "size": 4270,
+      "sha256": "0261f2e82bac981b875881c16fe93e939109244738ff79764cf2bd5634bbe1ce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/co-op.md",
+      "size": 4489,
+      "sha256": "3096ec0c0f358fc83f5cc0012628eb3ef9b8e86414ac2d01dcb15537c5101e7c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/colony-sim.md",
+      "size": 4276,
+      "sha256": "8f1f190eb0f0ead7de54ed47182e9e28ae6b8a61f19921ba716cb8e1b0c59798"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/competitive-multiplayer.md",
+      "size": 4217,
+      "sha256": "1e67518bb5cb7d6a6453b8aacb27ebe481f4ecf851cb93b5eda7a76a806671bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/cozy-cleanup.md",
+      "size": 3788,
+      "sha256": "28c63a1cad4e86c9696faf7f5ad7fcbb2edad26e30e4b08e33e90529dd3f6071"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/creature-collector.md",
+      "size": 3871,
+      "sha256": "9e7e3af6ae53401363b390aee2e5bc71c97792a57be8e122d5e8ac787f58f9e6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/detective.md",
+      "size": 4060,
+      "sha256": "32b3ed9f968b1bf222f7c1a9adad6d741440cf93adedfa33285e9c312140ad19"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/dungeon-crawler.md",
+      "size": 3230,
+      "sha256": "71792e7f81cf183e1e26c33a8be6247795b1a178b1c62f2f419f90226e2e9ee6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/endless-runner.md",
+      "size": 3543,
+      "sha256": "02a64ddff67913126b1d68d1375496b344e33c42a7c40fae86a036e2584b1d10"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/extraction.md",
+      "size": 4260,
+      "sha256": "a571b96789bbe7170fe6c2995c1c2ae3a5c4112730f2149784457b62f9ba2e53"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/factory-automation.md",
+      "size": 4214,
+      "sha256": "f4f9f8e4b763aca24855dee3234662915b89c15eec3ccd7cab736d90d77d31d2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/falling-block-puzzle.md",
+      "size": 3227,
+      "sha256": "ef220818d1128c3b0ec3c1708a69276d5de38b007d2dbae623557749cab78f9d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/farming-life-sim.md",
+      "size": 4360,
+      "sha256": "6a3500a2f35e4b08c1fb8cffbf7a005de8793093754fd40124664ea5f5e10fb8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/fighting.md",
+      "size": 4050,
+      "sha256": "e4746d77858f1a3ca3dc8dbbae039342199d153c61198c7f45a8970fe13096b1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/first-person-shooter.md",
+      "size": 3830,
+      "sha256": "043b98a878427ae30908e3237f0b922dcf588a8492edc5145190e09ccf04d852"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/fishing.md",
+      "size": 3763,
+      "sha256": "5280555485947ec48e19be17bdb3fed64d603b018b763955488f798080fb2747"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/flight.md",
+      "size": 4187,
+      "sha256": "25ab104a04673c0d73b7100c68b67a2515db1cb72fb16f2b0e93a79ec9165f1f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/grid-puzzle.md",
+      "size": 4228,
+      "sha256": "a7e40d4b35698d5808d3b87ac6a9333e8da8f19a2d970d4ead1c687eec0c85f1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/hidden-object.md",
+      "size": 3159,
+      "sha256": "8c38d199a1494f1301284f78d7f6363ec831a17cefac2e80e0840a808b2139da"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/idle-incremental.md",
+      "size": 4219,
+      "sha256": "1241f3da5b969d9b9a1b93ca0288a6a496d8765261ba579c2556b55ec67b0cd3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/level-maker.md",
+      "size": 3825,
+      "sha256": "18f715fcd0ea7da43683c71c0578469ff7acaec3d5353f5b3c369b9d72039eff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/logic-puzzle.md",
+      "size": 3570,
+      "sha256": "32a6865594812783f5b0f7cd026a236a16319ce644ff1dc6b4c8626749cdebc6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/management-tycoon.md",
+      "size": 3920,
+      "sha256": "9e2f348ab496e9b08211ac5877bf2886f33f333bf28ac27766f2b63560a91c0c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/metroidvania.md",
+      "size": 4009,
+      "sha256": "302e63459463af7b2cd37f9a60a4f65d6f68bfbef633e3929d56d21000080d03"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/mining.md",
+      "size": 3894,
+      "sha256": "d0df05709a85e1555ed9f9d59782c8c8e5088e2d9810ed0b8806d1be7bc75957"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/mmo.md",
+      "size": 4647,
+      "sha256": "efdcf745afab30b92c9d55e2d661c3e936dbb44d6afc599cd2377d1cd39b0e80"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/moba.md",
+      "size": 4009,
+      "sha256": "92df5e41f379f518b9d3f9e9252ab1c7430327f20eb35f22ba38d4462eaca639"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/parkour.md",
+      "size": 3888,
+      "sha256": "5d5e840434a3dae13c88e4a7417e34eedb65dc57baa3930081eecee6432b0d87"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/party-game.md",
+      "size": 4560,
+      "sha256": "3f78aa289d68f7d42b0d4301475122ac85ab488fbe6d7af600d8650f510782f8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/pet-raising.md",
+      "size": 3358,
+      "sha256": "2e46977d95623251bd67dbdf5ce17885f6a97716dcde5240903de2c14c475cd4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/physics-puzzle.md",
+      "size": 4141,
+      "sha256": "3a4d1899bdccfdb9f7aa84bd02952628986295c56d67d9db8a2999225252943a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/platformer.md",
+      "size": 3156,
+      "sha256": "ba415c89dd02da089b458b46cd6844a88fb58ce226689a858484c4779ef160bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/point-and-click.md",
+      "size": 4169,
+      "sha256": "2f21ee5c3d4031082114e631ea0bb39206ee33237e048d27d1110ea9b9d9e8b7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/puzzle-platformer.md",
+      "size": 3963,
+      "sha256": "7e92325b71a9e3f598d8272fe22c9cd706cbbca43c7f24102b5cb02a03f42fa8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/racing.md",
+      "size": 4303,
+      "sha256": "cc4322eb31e913a084ec24880d8aed93a538e2dbcb15562831928acd440af805"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/real-time-strategy.md",
+      "size": 4257,
+      "sha256": "634abdeda4ad1d06148e6cb55ac68ce81a2e1bdf27eafbfc40e0b89128de88d6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/rhythm.md",
+      "size": 4420,
+      "sha256": "faa16faab62170963d33a105ae778446af92f9e6a2e27b2185f0658595350154"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/roguelike-deckbuilder.md",
+      "size": 4400,
+      "sha256": "b049426e03b3529e285ce1f7b87133cecb77b2a70f6731dac10afb1415541c34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/sailing.md",
+      "size": 3410,
+      "sha256": "582c53b67e475930a7c3c94256a69da3ba84d857a47a0c5f303ea528ebe0dd0c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/sandbox.md",
+      "size": 4416,
+      "sha256": "17326bacb47f196de05d18b7196c4979c7ce6357bc52402993f3c868c8b5066a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/shoot-em-up.md",
+      "size": 4042,
+      "sha256": "197ea131b659a959545cca7442cd280d847a62fafe4618db3a9a6c0cedaf212c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/skate-and-surf.md",
+      "size": 3683,
+      "sha256": "09710b9db2d392a61a6e81e33dd4adf5ee3d9a459f19f792802a5ef93b5f41ba"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/soulslike.md",
+      "size": 4078,
+      "sha256": "3a7fb901243f4112ca37e08fb1429f67a947be81f4bcdede80b35c89a03caf54"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/stealth.md",
+      "size": 4544,
+      "sha256": "95d5bc90be1bc80796891bed55291c137dc52c4af636cd87acb204c568498875"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/survival-crafting.md",
+      "size": 4313,
+      "sha256": "e3547728aae45c6f7653dcae7e40e00c9be6ede942bc23d76b21214919986b4c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/survival-horror.md",
+      "size": 4195,
+      "sha256": "a484a8aa1c31969b686d6a21d349fa6a58c1259f98bc140c8e2baba3441e8086"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/survivors-like.md",
+      "size": 4284,
+      "sha256": "727ee12caf8f58baca0961b51d64724fad02d9e09e84159d0bd5196e36c34ec2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/tactical-rpg.md",
+      "size": 4114,
+      "sha256": "88359427346e7b7fe623da2187d2bfb845c4e8eba68f379bfc139a8de1fd207f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/tower-defense.md",
+      "size": 3962,
+      "sha256": "00a7f31e4f41ded66413f236351756faab79ba030541a227b6a0cafebe3ecc4f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/traditional-roguelike.md",
+      "size": 4514,
+      "sha256": "797cb484d8f70d30cd9601cb7099882c1c3a9d191f33a2d96367473a91da59f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/trivia-quiz.md",
+      "size": 3150,
+      "sha256": "0cc4ae601e8eef50dd5eca9ce8cb3002a5b21557e02f3fac8de5a08cca97dd55"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/turn-based-jrpg.md",
+      "size": 3823,
+      "sha256": "da87a90cb4f52e761e075ab83ca3e08b186fc3e19fb948552cacd5de99aee97e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/turn-based-strategy.md",
+      "size": 4371,
+      "sha256": "6444601992afe7273e843726ccc6f83b553adf20fc70d98961fce500652433c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/twin-stick-shooter.md",
+      "size": 3787,
+      "sha256": "5607aaa148ed8a1fa1ff58ab53bf61762431cf76a97341141b0bfac12326bbce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/visual-novel.md",
+      "size": 4319,
+      "sha256": "ad1d82b4b087190e1759ecf645de7e7b65a9135db1046e532388ab6dbd20d8a7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/walking-sim.md",
+      "size": 4461,
+      "sha256": "9518043ce27db4a39fe017fe64b28a9da0f164464b03034474e94a727513efb2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/chipsets/word-game.md",
+      "size": 3579,
+      "sha256": "198e7f66f0a44e6d4d83b0520da66e7ebc40808746d8ee2623845608c090009b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/mashups.md",
+      "size": 8758,
+      "sha256": "23eb81de24e854c6f316d5b201a6fbfe34ef709b91ce5605500b87ea4b825df0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/online-and-devices.md",
+      "size": 3017,
+      "sha256": "758f467fcde8519318f0c04c464dfc8a00eb6088d2484c66b020abf14f55cbf4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/genres/sources.md",
+      "size": 17565,
+      "sha256": "bb2a20d9d6a32a774f657171137960cd26ffd452b17e6f7de633c27c28125575"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/detect-gaps.sh",
+      "size": 17578,
+      "sha256": "c4134d4b6b9e15580d086aa884c8b8b18b11231053db15cfc1fc9d67d9abf1c6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/log-agent-stop.sh",
+      "size": 4397,
+      "sha256": "4a08f9fb1cfa228037d312b59a473f93d0a3a595cf24998b492a1b76a8803953"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/log-agent.sh",
+      "size": 4683,
+      "sha256": "332ef30195ccd17850e0c444e26d77f6b1cbee29a2cbdcd65c211524e775317c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/log-instructions.sh",
+      "size": 6573,
+      "sha256": "997685aabb431126128561cf1dd79002d643e88fa3ef9168c4175bdd025b24b4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/notify.sh",
+      "size": 3965,
+      "sha256": "4aa332e92dda279566b0a91f39e08cfa07949640589ff0b03b6a2ba76239492e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/pre-compact.sh",
+      "size": 2785,
+      "sha256": "6fa5cb8f7a61f179765cf34a52f8678098d67cf25044695ae50d64ea223c4665"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/session-start.sh",
+      "size": 20656,
+      "sha256": "2ffa698fcd6c002f13acef453dcb200a5b6aa559eadc75cc27e0838bcd10e613"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/session-stop.sh",
+      "size": 8512,
+      "sha256": "096f57e4d980e1222385dfd52ac8bf35d783d161ee7a6a76aeb79f0b3d005797"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/update-check.sh",
+      "size": 8053,
+      "sha256": "dd1a159664e045b66c582d4191f7724397c6103610d750e2f47a1a573c6e4c16"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-agent-artifact.sh",
+      "size": 5875,
+      "sha256": "936660d0f89c03e5d5d5ef1546973f4d5949f65ad6fce0e669d048701888bd1d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-assets.sh",
+      "size": 8814,
+      "sha256": "ea1a5d4b39812a873d6cd3cec7a7ff8f0294e1804440a37cd126ffac3a162b2c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-commit.sh",
+      "size": 48373,
+      "sha256": "cef08f63557c6a26699bcd5668115beb280d910e854927111cb40b3691d9f648"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-push.sh",
+      "size": 17240,
+      "sha256": "312fdb8062274b6203428067794117a18b95302b69d574793b53e897d802f4bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-read.sh",
+      "size": 5659,
+      "sha256": "3b5aa4b3528558206d2fd85e580d7ba3fdb22be9bafc2d93ed74910f1fcb6103"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-registry.sh",
+      "size": 6675,
+      "sha256": "883062e2015650986894791026d86c4df49cfee0226a2f4fc043c8b07ecba3af"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-skill-change.sh",
+      "size": 5181,
+      "sha256": "a444036686a525f7c8930d4bf134dfc4dd2c6d2b00fe7c3229f9b5aa71917be6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/validate-write.sh",
+      "size": 8396,
+      "sha256": "b9cfc93b1f29fcd316c319a8c309f454d17cc646e34f8cf848af7d4ff9b7c757"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/hooks/yaml-helper.sh",
+      "size": 105718,
+      "sha256": "c2f074715e7149b6592a9887d05a9fb33544ad1126180748c3c4471876ff018e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/agent-memory.md",
+      "size": 3161,
+      "sha256": "bc90082e19462371518fd2fc48bcfe18860196bef2a4a2917fb990c7931f1ff2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/ai-code.md",
+      "size": 753,
+      "sha256": "23719730e64627bfd5f07dd75a8b1dcfc7f1b35543c24bed78e518430542b1b5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/data-files.md",
+      "size": 2491,
+      "sha256": "1639325ba78b04e7a447faae101932ea3bddf8a4d0917e920551691e7175eac1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/design-docs.md",
+      "size": 2202,
+      "sha256": "bbd53d0ff0b740d420c1218e4a47cefcc5f1a535c30b0fbcbf3fddaba5eb1b28"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/engine-code.md",
+      "size": 2035,
+      "sha256": "0c4d68da1f3ae79619001e1115c054a9e6cdeccf02dee98d16c7fc4f5da757d5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/gameplay-code.md",
+      "size": 1482,
+      "sha256": "4f10ff5d6d0897a0301d8d8707fd806c42fe8fca113f9cbb218002467e9da366"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/narrative.md",
+      "size": 755,
+      "sha256": "be8925e4d9a6242eb7db40fd918bdc94aa6f40e498f9e3aa8d7ffe27ede4a819"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/network-code.md",
+      "size": 811,
+      "sha256": "ff65f01bdaa2e571caca0dd025001fb6e043b3f2e16454eba36e24fbff8d12ca"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/prototype-code.md",
+      "size": 3170,
+      "sha256": "99a075a65adea8f13a651edf26eab50dd8b9ea0b568228d0f8e59d92b3c1b619"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/scene-files.md",
+      "size": 1859,
+      "sha256": "c184c693e5f31a21faa66512d305881f446b62209aaabfaf6b78749907ea480c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/shader-code.md",
+      "size": 2179,
+      "sha256": "e52f3a5fc123771c333038d141fc0053a34cf36495798e352b97e710e1c44e33"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/skill-authoring.md",
+      "size": 4127,
+      "sha256": "dbe76f99ce4e5b3ae4492799c3e9903d932d72dc67e2eaf386847bc5c8ef38d7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/test-standards.md",
+      "size": 4362,
+      "sha256": "0589654cc8e3c271f2511cb45e453a5a687856cddeae0f250efd3dfad65b8fea"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/rules/ui-code.md",
+      "size": 716,
+      "sha256": "3e956ed2b2995a3e20022f0bba08f6d8074e43c08fe3a1164801201271a9a524"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/adr-dep-graph.sh",
+      "size": 8853,
+      "sha256": "c528ac4e69ef000ee7fe576bdfc49590f95843db3a7b141b447c3319fe3d12ae"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/adr-status.sh",
+      "size": 13605,
+      "sha256": "92c2c02283aa4c8a76ba7c2c0cf36dabacc1d3ba2c618878322fde21d4bc13ff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/agent-check.sh",
+      "size": 17050,
+      "sha256": "b8a1b78415ddc29760f21bb14f0c4502b0d49b8135ff70c7f2377c001cbb24f0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/artifact-check.sh",
+      "size": 13464,
+      "sha256": "0520b8a80fa475cc84bb712eda5e13b525324998469f95bc28f9ccf4d579a06f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/asset-scan.sh",
+      "size": 33809,
+      "sha256": "41b5999c7949e10a052831dbf0307527822bda992e18e0e2808c5c8914095faf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/bug-stats.sh",
+      "size": 10673,
+      "sha256": "7502e1824b6df79b39c6a31effe1412bb24dd640eddc076766b48512e381f439"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/code-markers.sh",
+      "size": 10541,
+      "sha256": "954275f71ebb58412bbdd049a6ad53b1932b8b605c089ec6386984fc12b16b59"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/compat-inventory.sh",
+      "size": 24086,
+      "sha256": "4d1f2a7951d8ad54ac5d72a79e4939ec601742792a61d691b87e736e27799cb1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/config-set.sh",
+      "size": 25886,
+      "sha256": "7e304314cff11bdc648d99e2c06412a03beeb5fa2c33d60a44046716cd6c50c7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/content-count.sh",
+      "size": 19961,
+      "sha256": "290d483c5767dbe0c6a31918efbc69d48a0c4a814901f62e3af4974cb1b62480"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/cut-apply.sh",
+      "size": 17202,
+      "sha256": "01ad8f6004b0daf4b9a7959bab68822c705b6dea24ddfe9c32a6d384e80af8ab"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/cut-read.sh",
+      "size": 13013,
+      "sha256": "c9927348543edb147152f3e354bc749cc6ab2b2d76a9d0575d9d398457ff8ccf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/debt-register.sh",
+      "size": 22402,
+      "sha256": "808d60c6072dab3c8f217283a59e43525ced47dd54dffada4af48269c4b85a37"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/door-in.sh",
+      "size": 19053,
+      "sha256": "0a5e26de3756129ea9f80f6190ef461699155fb0f9db08dd9dfb480889ef436b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/engine-row.awk",
+      "size": 1501,
+      "sha256": "3a529792fc3ee314aa5a630fbdaf5ef10d4adfc6ed6b711410d3e7210a3ba910"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/flaky-stats.sh",
+      "size": 17863,
+      "sha256": "58dd299af50695589b8c75483ebd58d96d5b0c6bad37d85d7cdc908f1f83d565"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/game-read.sh",
+      "size": 12637,
+      "sha256": "9532e66f30040f626e1a6a211b78b2e858347c944fe214c4afc7d9d3c72df40b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/gdd-structure-check.sh",
+      "size": 6038,
+      "sha256": "82377364dc0855c2c6a4133944cc2934d8f652bf57796214a86d76f45246c8d8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/godot-parse-check.gd",
+      "size": 1241,
+      "sha256": "c009f12256161f64d0eaf031ddbcf177dec4b02eb8ff469ab7e6d12632705c5e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/hook-input.sh",
+      "size": 12290,
+      "sha256": "b0fe850dd456f6bd36135565c141fc557f626a11485d8ef4f8909e91c0b1e464"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/inputs-check.sh",
+      "size": 7502,
+      "sha256": "c1528088c3c2a33073eeccffa2d8b316668a8c27306e7d1ec0ab6105e0eae19f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/itch-zip.sh",
+      "size": 6674,
+      "sha256": "6dc5505f2aa0125ca074ec241ddefb34dd7541077bacf33dd28b430c0ce24943"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/json-flat.awk",
+      "size": 3429,
+      "sha256": "9ea94aa603a3e09e9932f5eb22ca9aeb88f50996a9a437e996fead92ee471919"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/md-section.sh",
+      "size": 17794,
+      "sha256": "0ffa55a3f7215fda020c4070c160e7992577005b00aad3d7b6d527870dd7cfa8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/migrate-v1-config.sh",
+      "size": 36220,
+      "sha256": "b690ebeb8126c3b0884d1516eb5aa1e24388a00bea225a88db6567aa5a6662a5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-check.sh",
+      "size": 31116,
+      "sha256": "562afdcd2d19a6b4ef0bcadb8740cb998c61e14c73ddfadc842e6c019726ffa0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-driver.js",
+      "size": 44979,
+      "sha256": "3effaad08fbed1be6aa44ccd607ce7395b79283c5063f45bfef33aaec4ac36b7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-grow.sh",
+      "size": 28686,
+      "sha256": "4897b03deabe0b5318d200f55ded1f570878cdecad86b7d4f3c2f6029e9cf19f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-new.sh",
+      "size": 7831,
+      "sha256": "6bae7ca3779a8cdef7648448a0f3dbc65cda2ec142b38c2c6cf12a23bed1e9cd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-run.sh",
+      "size": 13069,
+      "sha256": "695d1dfdc58dad33ac0cf7f0ed68572ff0a55476220377cf85741c08af5097bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-share.sh",
+      "size": 4164,
+      "sha256": "ab70d5962717081477947f50dec8e18aa139003192521c7ee5adb4d698ee55c6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/one-shot-tune.sh",
+      "size": 11236,
+      "sha256": "e0d0bbc2e96214b8dc47e14153bbe21f515149242a6b16dd9bf32be0b2680395"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/page-shot.sh",
+      "size": 15235,
+      "sha256": "5957db41d3ce9b602bac905e46d4a9c8c2e49c94ad9f1acb2bed56130a6980f1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/plan-math.sh",
+      "size": 11451,
+      "sha256": "5324f4f48156b36d82eb70cd0c735ae3d57375d791125cae792330e0621657d4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/project-coherence.sh",
+      "size": 17669,
+      "sha256": "4e77559b6954e83509309deec73dcaa6e59aaa5b23dfc2088b1b6b220f7d5b79"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/project-state.sh",
+      "size": 14070,
+      "sha256": "287dc5cd2eb67ab2d4ef3ddec5d888a9ebd5071683415fca65f3a25417261630"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/read-guard.sh",
+      "size": 6325,
+      "sha256": "04a899c956373c77451e3b44d47f30dbac5860715f3d6d37ace94b47390d3813"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/references-save.sh",
+      "size": 6123,
+      "sha256": "a0f1051e5c679444ede822319e35f56f2635673dcbd7fa5aff926ba521d0df9b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/registry.sh",
+      "size": 35486,
+      "sha256": "4b698b1af5ec413da992a459dba2cdb71b505e50fbb1972c80b4e8f33105959e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/review-receipts.sh",
+      "size": 17776,
+      "sha256": "b40d18a950e3173487bdf675a34971e4560eae7460404e572b2b6406ebbc0c6a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/review-scope.sh",
+      "size": 5126,
+      "sha256": "cb45e02862d469ed0eaf1805e8a6c8cf25007feebbb3ec7843f94b949285624b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/rotate-session-state.sh",
+      "size": 6416,
+      "sha256": "f5eba7fb0f7528f5ec7706c5a67303cbf092dc4912bab54b6f70bb97cf6d6046"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/session-state.sh",
+      "size": 9935,
+      "sha256": "0838a0cc1c2c23240af3ba569a360e6f7959361ab2c16ae91d093cad03874a13"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/set-stage.sh",
+      "size": 13821,
+      "sha256": "717aae86e7fa76f8cb7d0b5ba7b451a2f754e6e949cf8add7400be9174d9e346"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/skill-lint.sh",
+      "size": 12730,
+      "sha256": "15a49fd625d5782b373ab154581d8c228d7e16a2ba01bd7c9189a7793cbd8a5c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/story-facts.sh",
+      "size": 15769,
+      "sha256": "234f648bd2f4888d6eec361f8db88254c65672e4252d43aad5e4ce13ed376e22"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/story-status.sh",
+      "size": 3608,
+      "sha256": "af606e2a4e35185321313faacfc466d6b93935df32c87e7cfceeda475b7a2130"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/test-run.sh",
+      "size": 38852,
+      "sha256": "2f49919381d2c045f529f30ad99fdeaa2cc649c80575a4b77eb06f6d7a12ff90"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/test-scaffold.sh",
+      "size": 33247,
+      "sha256": "18545e527fafde3cfed097b1cd7bca92823efdc0338f05428113659cd48a4235"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/vendor-three.sh",
+      "size": 6671,
+      "sha256": "1cb27b9b522cf9d09fcd22478febfb141047a9f3725c6423a696b408ce67192e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/web-detect.sh",
+      "size": 17358,
+      "sha256": "e638e014193ec00fbc0a8ac66c3fdca6eade6ec3e02d7b63484fd13d6effc853"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/web-scaffold.sh",
+      "size": 9135,
+      "sha256": "bc63a290d9af460486791c349dd4117ae3f6e25c562d82cc4a87980cf4f22467"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/write-guard.sh",
+      "size": 21427,
+      "sha256": "5b12424ef91a984019f83cbf3daa88c514711e2d1eedab0e7bfe4979553c070b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/scripts/yaml-get.awk",
+      "size": 3518,
+      "sha256": "a8a354eca92398689a28b53554f315b3a87122725bd10a1dfdcaae458f7935ad"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/settings.json",
+      "size": 10961,
+      "sha256": "3ab03c78bdc1d1e2c26567f5af640157b2691c5014a46e4bd19573057d2026ff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/SKILL.md",
+      "size": 4979,
+      "sha256": "79547d656e76fde14f1761a6840cb3a6fbb058f69f33d7829d5e073390f46b98"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/1-detect.md",
+      "size": 3864,
+      "sha256": "d5dd0f50b52f1600edd2cfb9ddb87025cf99f22109623b9c81c37deb3021acc3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/2-format-audit.md",
+      "size": 10124,
+      "sha256": "b9dca7c03ef0dcbb391f7a56294ba668c9046928b1a9634db83e247355c4d582"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/3-classify.md",
+      "size": 1298,
+      "sha256": "ba708873c7a72055da515a7f290be80b6a6b8e63610b4f6a1549fab82ed9e042"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/4-migration-plan.md",
+      "size": 2767,
+      "sha256": "27386c73a5fde71606320013f80d55d093c3cbbdca0318dbcbf70d13a9f7b99e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/5-summary.md",
+      "size": 1879,
+      "sha256": "0661b1c4feb24d630ad4a1fd6a888cee699d907fbe01cef18e8dc658b0178622"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/6-write.md",
+      "size": 3484,
+      "sha256": "41237efc5d0dc90ebe41d77a0e457f0d9fe73bb34e12de30e8a22c2023475de2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/adopt/references/7-first-action.md",
+      "size": 2746,
+      "sha256": "290607da90ceea57ddceccf45c4444c1136fc8e258a8bd631658121ec55462bf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/CONTRACT.md",
+      "size": 10803,
+      "sha256": "f295ec9326ff3050d71219be899bc4a75a97fff28a1221ead0693006c8f8a2be"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/SKILL.md",
+      "size": 6849,
+      "sha256": "b550883ebd9973ad6534c2984a77fdb6229f47eb8d2b2c31e7501d8a89f2cdf5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/0-accept.md",
+      "size": 5134,
+      "sha256": "abc2ab957854d947d7ee01c132cebf9c19c851aef3dfa788e3ee21ce82881016"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/0-retrofit.md",
+      "size": 3734,
+      "sha256": "f41ba65eda577623b3dbcef762495672924bf8ab382e7c2650e61006a378d0ce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/1-engine-context.md",
+      "size": 1788,
+      "sha256": "0e0e4e96781ee752bff34d705c1dc26359fd662b50087ae7780495ddfaea353c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/3-gather-context.md",
+      "size": 3561,
+      "sha256": "f226269d8c23f6d9fbc784fbc0dbf050d12a860ec20be0a3388b9b9345ff2d55"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/4-decide.md",
+      "size": 3727,
+      "sha256": "14a595f2efc8c0fdbbd9dbf6c0912250b817073db2a1de17ebf1c831d0822f8a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-decision/references/5-generate.md",
+      "size": 12829,
+      "sha256": "eb42f7b288c3adf8b8a205cc72f52f135913457426f4b907ee6e1f00533b253c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/SKILL.md",
+      "size": 6171,
+      "sha256": "6399e55ca408e644db44f8209705ea762fba404c458cc4a5738dc2c42ba534c2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/1-load.md",
+      "size": 10130,
+      "sha256": "d866809875b0d6499cb9ae243ea28643c6d7a72bb06a0dec0894853c45f807ce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/2-extract-requirements.md",
+      "size": 3505,
+      "sha256": "c34e4466059db1c71ccbd42946a91ee62964db38f761f333288cb59db2a84263"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/3-traceability.md",
+      "size": 5918,
+      "sha256": "dd90c9669632cb844d45ca3a1ce2007fd0f34dbf8b13031f22db100cc8961a75"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/4-conflicts.md",
+      "size": 4011,
+      "sha256": "b20b53754a69064941366d5ab8ca34cc1aced6f0e40ef09b4d39a0b6d48d2d57"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/5-engine.md",
+      "size": 5587,
+      "sha256": "e286c87c840b412f2303cf7a68260a324701462f197616460fac76e37748ea75"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/6-document-coverage.md",
+      "size": 1044,
+      "sha256": "f902dc64c01721cee13fd880a3670704c409cc82b9686eb7c0b7609dbdd5fcb7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/7-report.md",
+      "size": 3777,
+      "sha256": "9e94874eaf3fc6252fc763dda1dc3798fdb90230ed4a3e0042a929b1743aca4c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/8-write.md",
+      "size": 8548,
+      "sha256": "f7c34fad5198874728b61cb23faae6555debaa63bed376082ed2da1f24e165bc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/9-handoff.md",
+      "size": 2102,
+      "sha256": "d2e5a7e1395faeb6edee4013cf04226210be6c0af4e5998615343250d24a8452"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/architecture-review/references/lens-engine.md",
+      "size": 3886,
+      "sha256": "86fae08efe3f23927d8203fd09c29899ed9bf7da0088d0a45842138babd85e2c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/art-bible/SKILL.md",
+      "size": 25726,
+      "sha256": "52840ec169b256ccee0a320d2b65a8ec676bdf05afa1450c2ab3c2d25934d682"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/art-bible/references/lens-art-director.md",
+      "size": 4215,
+      "sha256": "db431cde424bd1dd439e3c6797c388e8859c939c8c1b72b4bca95b285adb7b71"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/art-bible/references/lens-technical-artist.md",
+      "size": 1486,
+      "sha256": "478e248dfd2cd58767f4529f1270e6b6d27cae2010e3edb9d2e4e46b7c391b36"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/art-bible/references/lens-ux-designer.md",
+      "size": 1249,
+      "sha256": "a7381144df5014ebbfc115be154924553e9ff1b2397ca1be95b6fa88a2fd9398"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/asset-audit/SKILL.md",
+      "size": 8235,
+      "sha256": "9aaa056c533cd0d61af1da5332fd26065fbfa6937db4bd117ac0692f8c65a3f4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/asset-spec/SKILL.md",
+      "size": 20579,
+      "sha256": "151235216747982563075e0c3e1d37c714d76772b7a007e05343d812e0e50cb5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/balance-check/SKILL.md",
+      "size": 9246,
+      "sha256": "4eafe0eb9569c953b75ed639eede35310663598933e62e2039cfd1bf39292bd5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/brainstorm/SKILL.md",
+      "size": 7241,
+      "sha256": "ec5d4da62dd2cb98ed703c7910719b4612cf0bc9b04674d1d54e0fac150c0d34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/brainstorm/references/full-concept.md",
+      "size": 12816,
+      "sha256": "614ea764eb466d7785eb78130dd980e0996709430ef4c6283cac69d3bfa32fc9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/bug-report/SKILL.md",
+      "size": 10578,
+      "sha256": "ea3098fc5de983c667831cceeb4346bfceb210fa6a1abd9c86484fbe2348e41e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/bug-triage/SKILL.md",
+      "size": 9483,
+      "sha256": "818f27203a1adfe2f5a6bc3a351a2673d5297d2fd3e69d773c228c98c8a83b01"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/changelog/SKILL.md",
+      "size": 727,
+      "sha256": "d14f48f7a9012ff23ce3431140660a310a7afee11876c466b322b502dfc98c11"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/code-review/SKILL.md",
+      "size": 14142,
+      "sha256": "230550f59ebfc2b8d1bbac620fb70e9ecbdf67c1bb4c8e1594fe31d9199b12cd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/code-review/references/lens-engine.md",
+      "size": 3774,
+      "sha256": "5fb9b0bb370c62dbc4929309983627cbcc8dbb4e43f8462a0940484df8bc844c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/consistency-check/SKILL.md",
+      "size": 15433,
+      "sha256": "7fcdd74e370662c4ba6c8917460e46c61a1e1778cf7edff0e768114edb55a5de"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/content-audit/SKILL.md",
+      "size": 14867,
+      "sha256": "9f5c56ea2e32b5a96e00c135022e7f4b708d02d5eb31177a778c6dba54e4c509"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/SKILL.md",
+      "size": 7259,
+      "sha256": "0613360ba1247bbfc53f840b0f97d15430f38799b4a67498c6efabe53763c23d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/0-load-context.md",
+      "size": 10563,
+      "sha256": "2083798d7784c597ca8b9c0933f13d3fd2161936c0fc6771a351f98ab0b56481"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/1-layers.md",
+      "size": 2542,
+      "sha256": "889231d49bd42e96bb0d4cd3bb052434bce83f5567ebf2d1567b82b3712a0f46"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/2-module-ownership.md",
+      "size": 1147,
+      "sha256": "1c373de52748ed4941a223092f6a6d17b251df32cac500f275672f4742ee5dff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/3-data-flow.md",
+      "size": 990,
+      "sha256": "33664f68c24c751182df4a95eda3ae2740a94381d58a7806b1d2a40c2b96506a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/4-api-boundaries.md",
+      "size": 1017,
+      "sha256": "dc914d8fa14cb7e80b46fbc4702d327ba473284744425272f854237645f6d0fd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/5-adr-audit.md",
+      "size": 1923,
+      "sha256": "f2dffe08fe962b555cf87f62141cd82b12928ceb7fa67544f5a6c8f485b58e51"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/6-missing-adrs.md",
+      "size": 715,
+      "sha256": "d88aa82cabb0803e6b8d989664da8b219eed7f8e39de7fe66b9c635aefdf1ade"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/7-write.md",
+      "size": 4864,
+      "sha256": "e10e9fb89a6b09bd0cd41791d8da83dd79f996a83847982daccf144e0960ee69"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-architecture/references/8-handoff.md",
+      "size": 2466,
+      "sha256": "dd6f3eb676c4497cf61383cee696d94db1dc7d22c73d5baa574a1f215229bf77"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-control-manifest/SKILL.md",
+      "size": 13476,
+      "sha256": "a487bb167b3154b19fe76ac618625ef0bfeb65a2a90432804e96e0a83271b75a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-epics/CONTRACT.md",
+      "size": 7533,
+      "sha256": "a48adfb04175d21ba016118e614c11def9477ad76c06ca26acf767d3ad4139b3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-epics/SKILL.md",
+      "size": 12485,
+      "sha256": "65df2bb38d25c0e6d33cf1c9189ba0f6fe223d28d9ea7111c0b40199667cdd67"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-epics/references/pr-epic-gate.md",
+      "size": 1657,
+      "sha256": "990efdfb2d6955ace5c3562e4753a5a8599f63cb39a48e51366124bcbca4f6d3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-stories/CONTRACT.md",
+      "size": 9005,
+      "sha256": "f273445220bb18f0e4664ce3b97a62b1c0e5773f9d5b451d1eb0df66164beb4b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-stories/SKILL.md",
+      "size": 20700,
+      "sha256": "a3631badeb0595ca02fc2cc1876706ff9bbf7fb036aa3ece6333e51a9611f3d8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/create-stories/references/qa-lead-gate.md",
+      "size": 3110,
+      "sha256": "752d3bc7d4d5de0fa36031821d00128d5c7eb3f3bf66fd6f9e869e943e51eb98"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/cut/SKILL.md",
+      "size": 10538,
+      "sha256": "68e9ba619bcfb9e36370bf191b98b25003bad573aa2e1e503820ffbb0cd0d928"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/day-one-patch/SKILL.md",
+      "size": 11437,
+      "sha256": "d3bd1e47339cfd7bc16778a25c6c87da1352e7d2557cafcf34e7d3945d496f63"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-review/SKILL.md",
+      "size": 28089,
+      "sha256": "db33649d74589979c48ed3a2b5b9511cbbf5627dd3145694625e849292e8fbfc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/SKILL.md",
+      "size": 9296,
+      "sha256": "396e2538228e23bdece0746b9ad968dd20f7bb2372232ec70a0fe939c7fee6a7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/1-parse-arguments.md",
+      "size": 6943,
+      "sha256": "7fa53f3742a5a21ff42e58e8f54a823112d0817172714c361df34960e54c7970"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/2-gather-context.md",
+      "size": 12289,
+      "sha256": "149f349250ed5c49c8fbe9cba92f4f1f750b9d5dce96c9a98267cfe29d8a0040"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/3-file-skeleton.md",
+      "size": 3169,
+      "sha256": "95dc956f90e443d15f4cd0ff4f7709f70c9068d5da5b163c9226220ac7d89e52"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/4-section-design.md",
+      "size": 29671,
+      "sha256": "20e2a4c04d52a8a375c9d3408b67b97263bccd9f5b50ceb58778ba5d77636a13"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/5-post-design.md",
+      "size": 10850,
+      "sha256": "a220b1ab6528e31d792ef42398c15ff0bf5513f8cfce00d8893efd097c29bd93"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/lens-creative-director.md",
+      "size": 1836,
+      "sha256": "783ae4cb2a19bc79f9ced53cc8da5b19bc77a6a7fc08f83881e42bebcefbb9f7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/lens-qa-lead.md",
+      "size": 1274,
+      "sha256": "7a6a6e93a1d203039ab7e51da686cdfe93610c7361e71be7ffd1995d2a085dbe"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/lens-specialists.md",
+      "size": 3305,
+      "sha256": "b48c95abe63f8d630762b89ad8d42f195f94c71fea480728ff287f265ff3c76a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/design-system/references/lens-systems-designer.md",
+      "size": 2619,
+      "sha256": "0a779d324fa54981188dd4c144dcb97de53712f8363bddfebd7fed795d9a37f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/dev-story/CONTRACT.md",
+      "size": 13050,
+      "sha256": "5499e9ce229080246973a5d2142e06ead75cdebf1274eff81afc6926b90e7a8c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/dev-story/SKILL.md",
+      "size": 21989,
+      "sha256": "1ec6aed96ad3539c018266d75ffb3da9db52ecfc817e6495d9a473464d11af40"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/dev-story/references/engine-checks.md",
+      "size": 1528,
+      "sha256": "c3ec789cc1c424366e5e85ebc56e5df317b5dfdd011f9e944e6242235640fdb4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/dev-story/references/version-mismatch.md",
+      "size": 2124,
+      "sha256": "2f38c7964569cba3b22bfbfc0cc702ecb1c4580e7aa294994b3047cae9318a41"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/estimate/SKILL.md",
+      "size": 5876,
+      "sha256": "61d821627b3db4f4038f60b7ce799599a219b864036023ce15d5fc85348874f0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/CONTRACT.md",
+      "size": 11734,
+      "sha256": "0901f2e46665877d8a70354caedddeceba6148ca34f8705a10242f570286dff3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/SKILL.md",
+      "size": 9199,
+      "sha256": "05106c2d19fe92f6074662ca245a3c499dd4312222740e1fb3dfd14c6ea355f3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/2b-workflow-tier.md",
+      "size": 7310,
+      "sha256": "3daee07be4df4801b2d5295dbfee80d04cccb526ca37552fd32a3d3b101fc055"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/3-run-gate-check.md",
+      "size": 9380,
+      "sha256": "7bf00524fd8b3c84cbceb91e57f051e54b6f01e228017a305b9ce51e59ac6e34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/4-assessment.md",
+      "size": 8124,
+      "sha256": "1a9f903ad984ff6dde7ad4fc46992068d3a8e27127ac269a1c4fe21e5b9604ab"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/5-verdict.md",
+      "size": 9027,
+      "sha256": "d23968436c962f985c726ed73189864d8e7d2aa177bf8593e68cc025ab7faab8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/6-update-stage.md",
+      "size": 3276,
+      "sha256": "1e85a5785c7cdf8fab50f7b2879a40fdf5c57cf18703da09223007f57a8314a0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/7-next-steps.md",
+      "size": 8005,
+      "sha256": "ef245f448a24ba5cdbefb9f5152ec3b97aed0c945bdb76305db993da21ccd15e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-polish.md",
+      "size": 3549,
+      "sha256": "74f62e880cc9a12e6ee8230245a4ecc445bd0a404aa9b53af86a7e64d22ee20d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-pre-production.md",
+      "size": 5947,
+      "sha256": "8d3a76481995ce40a1c1d4f791c103a7b5476d4bdb359f5a48afc3ab5274ce4c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-production.md",
+      "size": 7995,
+      "sha256": "8457c5c37cb79ebb2dfc3ee98eae5c39fd50ac8a7c7af6cef8ff7a060f035833"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-release.md",
+      "size": 3567,
+      "sha256": "3b8a069361c6945cf4c3ae3e5ae4ddd81e1dfb675e3336d11b282d5def15319d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-systems-design.md",
+      "size": 1819,
+      "sha256": "6d54c2530016a7c8819b0b86eed180c100eac11c5c1cd43d8c18c25b5deb17ed"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/gate-check/references/gate-technical-setup.md",
+      "size": 2473,
+      "sha256": "8b84b1bc6940c44901e4be0ed89ec05462e81f4f7b2130b7e3aa3536239807c9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/help/SKILL.md",
+      "size": 710,
+      "sha256": "48cb6e4b1632d16227bf035875231ed2647f2a71a57f299f1136e2296f718b56"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/hotfix/SKILL.md",
+      "size": 11740,
+      "sha256": "20233b7851f526da3ad80ee9acb9e2ec9b99bd15e861252eddef04c0d7aaee6c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/launch-checklist/SKILL.md",
+      "size": 16696,
+      "sha256": "ce8813df00b1b1f513c935fa6fcefd560c293e96fee02040a7705063a6afa7d2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/localize/SKILL.md",
+      "size": 21117,
+      "sha256": "49bf8d1f6c12e4aca16f15c7d6f84c7e574f9d34322a1e3475fe9b02b4ffa02a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/map-systems/SKILL.md",
+      "size": 22585,
+      "sha256": "d27959d0043bd8c9f08c0f3fb56aa66de8e6ce84812a7e43d5f2d2c43cae01dd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/milestone-review/SKILL.md",
+      "size": 11033,
+      "sha256": "1028ff3cc2f0f1ad609efb5c91d62b40be9644a0d39cc1fb3bb8c0fd42ca29df"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/next-step/SKILL.md",
+      "size": 23282,
+      "sha256": "0781318ec190efc05b7b35ee1a48af8cbc5e48b534c037cf8a41e802df7b9552"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/onboard/SKILL.md",
+      "size": 5484,
+      "sha256": "85c6a168fc9f83d1f355dff070ff277bda3f5116875327ac4e4589eb8c4bc389"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/patch-notes/SKILL.md",
+      "size": 9676,
+      "sha256": "01f6a24bbcc95f1db801fc96ddf1e0f062e35657bfd773f74adaa911ea39ff19"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/perf-profile/SKILL.md",
+      "size": 10266,
+      "sha256": "34845c7dea542741161557517a25288bb1c5a5bdf5bd580f56986bb8969b6f03"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/playtest-report/SKILL.md",
+      "size": 6855,
+      "sha256": "19dca36ed40705bb95dde1d1d49f743ba8e7c3e8657c8e139ba0b89b345fe9bb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/project-settings/SKILL.md",
+      "size": 22142,
+      "sha256": "c73abd78a6905ab6fc90c1bb12f1e86314d3038bbf8bc3081e390d3f1bd4175b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/project-stage-detect/SKILL.md",
+      "size": 13085,
+      "sha256": "c5cd0d12c1ee1a1d180b9b9f0bbdf6f5ed38b5432c6efdf30ad570ef56388db4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/propagate-design-change/SKILL.md",
+      "size": 11361,
+      "sha256": "bf110550ddd1ca9c8bbd266cda2808b40aec02646b6ff9886d850ab9f1f1d7c9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/SKILL.md",
+      "size": 9901,
+      "sha256": "80f4212c6f3081e501a0527d23b88d5989cfa8fe2d9d3f80531162cf96e7a326"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/1-question.md",
+      "size": 3403,
+      "sha256": "f18b6fcf27c13a3645e3d1e61ae3562415b2e7e4ffe84697abbd07cc6be5686b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/2-load-context.md",
+      "size": 969,
+      "sha256": "88b28b8d0dc3132c8e668ccdd84cb3f9eaeb4b33933f18907aa5e649572fad46"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/3-choose-path.md",
+      "size": 6464,
+      "sha256": "ff29a05f7fef9491cee9366db3e50e435a8bd9fe604b0378c29a145980784762"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/4-plan.md",
+      "size": 1336,
+      "sha256": "8e2c9901b370d38506cfc9253d6035de4f5796e91da2088b1511f51f5b9e0072"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/5-implement.md",
+      "size": 3934,
+      "sha256": "4800a122afc9e64746833789ddc5257e904eff3c4cceaed21d4c2226221d1742"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/6-debrief.md",
+      "size": 2342,
+      "sha256": "d43732bfbcc0d4f50da5d63b50eea5db580ed55c5d32bc6c0ce45512f153e3fb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/7-report.md",
+      "size": 1244,
+      "sha256": "a2cc11c358bc59fdb5fb8be543f5806c67ea4f7e28d03466346bfa66cf8e9fc2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/8-cd-review.md",
+      "size": 2570,
+      "sha256": "a3b2da073a0407e93d1511c8132f96abdc797a029925badef478e0d4a5954afd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/9-summary.md",
+      "size": 3713,
+      "sha256": "f503d0283f84a27b2d45862d8922fc17a0adcdcb36ef69649350875976eb96f0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-0-door.md",
+      "size": 9343,
+      "sha256": "c0c62fde52f1db925fba8d6baf7c7e618b20d32eba61b005d837264d3892f85b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-1-card.md",
+      "size": 18203,
+      "sha256": "974ca2b4ae2b4b8ac0a2ab15c060cd046dc99f15af2757169eb4749a708b74ed"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-2-build.md",
+      "size": 10434,
+      "sha256": "b2f3ec40e52d25b8ef4db949fd93a7d12dfb45d93aea9b880b54d2ac7e4650ec"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-2c-self-check.md",
+      "size": 5693,
+      "sha256": "29c5bf2dd6cb6874768aa5465f78e6121267360ec473b15365f1ec0b63ed589a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-3-handover.md",
+      "size": 7231,
+      "sha256": "c53a0b91052be73ecf2b8d71cf05993927b8a8325394291682e6c9ef17ab3458"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-4-change.md",
+      "size": 11194,
+      "sha256": "3153068f503b216af097a875217cad9fdac37b2aae92ca048a0f4514b07b228a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-5-grow.md",
+      "size": 13603,
+      "sha256": "eb270c3a8b0cdcd43a858ed039708409a521ba1bd24a4c6f6fa05dfb03a53560"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/one-shot-files.md",
+      "size": 8325,
+      "sha256": "2f9694230f1387a04de74677933f310fe4362bdc0457286f3390aad82c52bbf4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/prototype/references/spike-mode.md",
+      "size": 4038,
+      "sha256": "16d03a37e1ae3a082bd17adc120dc3120c1df59c90262877eb0d1d9fe97e9b0c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/qa-plan/SKILL.md",
+      "size": 17505,
+      "sha256": "fa3a333c9f0e298979e8e174165bcd58042d686b788327644487644c25c8efa5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/quick-design/SKILL.md",
+      "size": 11921,
+      "sha256": "98ca1db62d0cf04bdb8e486fe7cf742f45e4d597efcc856c9905ea2d9f074444"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/regression-suite/SKILL.md",
+      "size": 14092,
+      "sha256": "65b91a43cfc319b8f369d31f78686549a84cbfaa32ba2c125b9b3abce7f29717"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/release-checklist/SKILL.md",
+      "size": 14909,
+      "sha256": "86b0fa29ba147e84106ff0eb32f0ac90906872ee176ee5dcb83c0d1631815599"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/retrospective/SKILL.md",
+      "size": 12408,
+      "sha256": "29b136a0f3ea57c09acbc6e97e18df413444305f26e2eeac35c7c99de9f9dc61"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/reverse-document/SKILL.md",
+      "size": 16317,
+      "sha256": "3626441f583adfd86f8382f94803bb572987d9f90dad0546f7193c4448a2d525"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/reverse-document/references/from-a-game.md",
+      "size": 6299,
+      "sha256": "d34e6e479323c3873bf6d1ec75d17953392bf3e22e8df3238ceaddb9b99ac308"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/SKILL.md",
+      "size": 7461,
+      "sha256": "b8c32178939feb494a860a2ddb575af0eb8802fa529d7f0ffe9c3ba2c1b748c0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/1-load.md",
+      "size": 5046,
+      "sha256": "db1b6e59f09522e6fb4134f7498954e73c28fa878b390380b5793ada0eff82a5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/2-consistency.md",
+      "size": 6503,
+      "sha256": "38596caeb557efbca1ecb7b767f558865453b2266a35a59f7e34f173b44a2351"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/3-design-holism.md",
+      "size": 7695,
+      "sha256": "8855ba326fc36a2406c15afbcbdb22f01875ed079e4cd1446d8ffed668e819ee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/4-scenarios.md",
+      "size": 4485,
+      "sha256": "6cbabdb03c253ab2c2fe384ae075d68fbeeef705fc5acd60fcb60f9784ae286d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/5-report.md",
+      "size": 4662,
+      "sha256": "ae51d4b943c57dbedb5f08a78ec7b4608324c0a9bb97b509c40bb1772e4040cb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/6-write.md",
+      "size": 2487,
+      "sha256": "e4f3a48fd218f010138b5ef0453178dc7d4617db93044a1c57b7f2d35cbd2942"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/review-all-gdds/references/7-handoff.md",
+      "size": 2050,
+      "sha256": "76a11e26daef756825db1aabf6380c3781a1ac479eea38a63104ad697163b4c6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/scope-check/SKILL.md",
+      "size": 6882,
+      "sha256": "60f0026168faa09b346d4fd83540c9c1610c24be3ba1cea19264c1d3bc4e55a5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/security-audit/SKILL.md",
+      "size": 22380,
+      "sha256": "cbb680a1a55a5ce9f17560613312a5f2cd6065875e9ee9161bf1537b982cabab"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/settings/SKILL.md",
+      "size": 746,
+      "sha256": "eb547a6431e99ac8548ab4f536311a46fe5dfe9e4f3f912e2b0e769f19c8e1bf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/SKILL.md",
+      "size": 8294,
+      "sha256": "a5b6f8cf758aa9c2aa95b9e34163ad1f275262471457ebe511f3ce0c80049c19"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/11-upgrade.md",
+      "size": 4496,
+      "sha256": "317bc0eb662673c6f8b3890827598432ce8c036539d957e98e041ce88586bcea"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/12-output-summary.md",
+      "size": 1711,
+      "sha256": "cb997943c00a9e2de1e75bf76765b2ab022d5bd5910d8941545f2386db1f379e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/2-guided-mode.md",
+      "size": 10167,
+      "sha256": "a8c29bef998bad2fdd0c0041a0ca6ec2fb6e6f4f7b68d3378ca5691b4eb4c76d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/3-version.md",
+      "size": 2663,
+      "sha256": "3d8017fc0c9198915b017908b1d90fa486c4ceba43a0b6db8047056a2079af7c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/4-claude-md-stack.md",
+      "size": 3592,
+      "sha256": "8783e2b0bf80201f084f15ac47729dc9273e1dce1e3609a5c3b41d6ec668a0f1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/5-technical-preferences.md",
+      "size": 8735,
+      "sha256": "2bb1744c5bf557a58b1b80b2e5961c9fe5fdd0477269a34d2cceb666b06d6494"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/5.5-project-yaml.md",
+      "size": 29341,
+      "sha256": "869d8fe7fced78b1eb0de241e5c4eae7c74ccd520c4ff03503fb3cea4bc70d4d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/6-knowledge-gap.md",
+      "size": 1939,
+      "sha256": "1c274bcfe1a986219b96fb863ada349c40c1d8b90bdfc6f6053c9ea1c7ea11f2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/7-reference-docs.md",
+      "size": 6099,
+      "sha256": "8e4642bcc0e043d0fc9076ce5a06153f653960524564466fc2c34b617c2101ce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/7.5-scaffold.md",
+      "size": 4192,
+      "sha256": "f27167c5c630b3e21c6d4182c5d543df85883e980c72ea29044a669853071bb0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/8-verify.md",
+      "size": 2743,
+      "sha256": "cc0d97051177e32d715816380898f54788283716929ec53cd8f383e564a982b4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/godot-language-config.md",
+      "size": 7516,
+      "sha256": "82b2aad2ad6a63616c30a5168f720eb6e83ca40e585bddf82dc13395a0a7d404"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/setup-engine/references/web.md",
+      "size": 13370,
+      "sha256": "785d42767f422530302d9b57545c260ca467b01535be4fc075fb1cede604bc86"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/skill-improve/SKILL.md",
+      "size": 7352,
+      "sha256": "79b9febba255d732e2e722d45be8e2b90f7182b7ce5bdb772195e22c1ad8c65e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/skill-test/SKILL.md",
+      "size": 28942,
+      "sha256": "8121f3b12ac56e01fa5ea425e179954be9fed3c7538118a5972040a540fb9852"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/SKILL.md",
+      "size": 5252,
+      "sha256": "b7e5c02b0d9fae8648fa23235ef5138f98d5456196fdd983a7fab7b9272715e0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/1-detect-setup.md",
+      "size": 5664,
+      "sha256": "07af6a1dc13f17fddb6f1877e578969471ffa37e3e5b1845334ca216a36fdff3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/2-run-tests.md",
+      "size": 13531,
+      "sha256": "c3cec04703f7a7573943ad2b5df6fe41dbdef273f4a157783f3006bd76742ca0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/3-coverage.md",
+      "size": 1656,
+      "sha256": "34cee3af8199169ed5771a889174c96f955ed3a56cf26fd56077fada46d62224"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/4-manual-checks.md",
+      "size": 5774,
+      "sha256": "160d773ed338bf51eaf3f801ad4c64f05ef4b00f507e3c7fbeee58c8389aa979"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/5-report.md",
+      "size": 6780,
+      "sha256": "8db03263162f860f9c9a6cd79c18de7e30b9f951fc92ebc1be5288aa5b5b6b31"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/smoke-check/references/6-write-gate.md",
+      "size": 4618,
+      "sha256": "35510aaea59e83332a5eccc98a417afed5327114a6180fe62f2b7344cd716192"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/soak-test/SKILL.md",
+      "size": 12935,
+      "sha256": "cd1ad9ab08b98b978f7dc5188822597b602e4f8170a811f0ca2ccab2f7f96122"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/sprint-plan/SKILL.md",
+      "size": 19632,
+      "sha256": "5f13a36181c02c5d10c55eca5ca8b89da794e3291fe1f726637200da7cf459c3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/sprint-status/SKILL.md",
+      "size": 12074,
+      "sha256": "ec4dc5f397dd52fbba01da9e3d24fab2e3382a85914a179b5a5f3b7e6a076b80"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/start/SKILL.md",
+      "size": 19549,
+      "sha256": "a0c25e4f3560da88dca9c2fa60d994754ccc2739e38d6cadb845c4f550df991c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-done/CONTRACT.md",
+      "size": 11877,
+      "sha256": "b805929ac2ad562172f5ff9d0492268b172cd7db0f3043a94bf35dc7eec9117a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-done/SKILL.md",
+      "size": 22519,
+      "sha256": "7e28072fe673f13af95ae9834be3e64bd65ba1d87bec57bf7782d33d8659e780"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-done/references/review-gates.md",
+      "size": 2464,
+      "sha256": "49618b4e574a5db5dd9b25bc681b92d357b513ef9e05c760a4509d0471913741"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-done/references/sprint-next.md",
+      "size": 1492,
+      "sha256": "d18331c32a0e15ac6858d60ac4c9b220b81da607c3f5c83f69eaa691cc932c10"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-done/references/tech-debt-row.md",
+      "size": 1329,
+      "sha256": "9bc9090f96ee6b1e3e03a99fee382dcd5029647f07ce1bcdb6d730a492f8c31e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-readiness/CONTRACT.md",
+      "size": 6616,
+      "sha256": "9f72e5fad1591d91ddb19f295ef392ac31d227908c248354b7584327ebd73891"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-readiness/SKILL.md",
+      "size": 15437,
+      "sha256": "1b86f15e42acabf467311168fc32a3d0cb70195d4348befbdb383e943bbd9aee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/story-readiness/references/qa-lead-gate.md",
+      "size": 1643,
+      "sha256": "f919c5e0cfc94d1caccd0c68c4ab5b97b64fca75c24d1632ab6f2297a534c226"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-audio/SKILL.md",
+      "size": 17644,
+      "sha256": "9bfb647a0d9a68bff9923207f4a042c1f4196cd46ce94b7d489da71da7bc1ad8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-combat/SKILL.md",
+      "size": 19201,
+      "sha256": "144ef1bf2473d5bd5a716f34e26286ab45a38289d44fa524c2fbdf7b687a0c3a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-level/SKILL.md",
+      "size": 19133,
+      "sha256": "226bbc8a01b071761fedc60ba222bb51b62818e2ceacc792c6c898fd90311fd4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-live-ops/SKILL.md",
+      "size": 17049,
+      "sha256": "ac1996365db5638b43ae25dd92cba785bdd33333929a43614149c68d0e1a7f03"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-narrative/SKILL.md",
+      "size": 18020,
+      "sha256": "66b923ff3dd13b9e633d3ba05885bb5f53b1294c5765ab3a891205dbd8dea8c3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-polish/SKILL.md",
+      "size": 18309,
+      "sha256": "396ea7fe51903e712b4967ec1dd63b71e32f5fdd0738a639532b6eb353be25dc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-qa/SKILL.md",
+      "size": 26121,
+      "sha256": "dd8fb88c5aa7e117f3c81dd5535910b173f4383f58b3251aba78a0fdb3483684"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-release/SKILL.md",
+      "size": 22573,
+      "sha256": "fb03b1b5aa1e3037d3dbd2cf09a2ca07a9e7a9a71632e46d2b9086b96dccf2c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/team-ui/SKILL.md",
+      "size": 22744,
+      "sha256": "dce06487831bdcea7f62ead4f47de38c6b6acd877fb047655bf82ed28cfcfb36"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/tech-debt/SKILL.md",
+      "size": 10139,
+      "sha256": "11299c8a170286b24a040e965fc19d74d9d631b32a021678286e4480a24d1408"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-evidence-review/SKILL.md",
+      "size": 16721,
+      "sha256": "a7ab49090d3018910d1efc2a43bb16f8239c9150bc3b180bdfdaf8bca208c96f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-flakiness/SKILL.md",
+      "size": 10494,
+      "sha256": "382ee117ffbcade9c0b598db075a43087762da6873c5e7c7af67b0472e1d42b3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-helpers/SKILL.md",
+      "size": 17891,
+      "sha256": "b368b009a8abd6fd9282ce55b6a88aaccb512535cd9622b405b1f5a3f98053c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/SKILL.md",
+      "size": 3419,
+      "sha256": "ef6ccb22b9ff8e61a3469ee7c7967e2a0cc1acad07a0f53b2f2fc5bb50727fca"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/1-detect.md",
+      "size": 1943,
+      "sha256": "db091629bad368d40b069fd0415e8b0f874738a13746d60f1177249d0787c85c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/2-plan.md",
+      "size": 1704,
+      "sha256": "75554e9eba090bb8a2d9a2e0e0c68583deaae6960e2adc7e0e80f88b5a924e58"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/3-directories.md",
+      "size": 13466,
+      "sha256": "2c097fdc41cabdd472673d6fefcea0528249a9aaf695bd59734e65cc8e09e568"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/4-ci.md",
+      "size": 6689,
+      "sha256": "504a26128cde3c2d60d57d01cc3763a479040de2e551ef0aa685a615c016980d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/5-smoke-seed.md",
+      "size": 1295,
+      "sha256": "c2c4dabcf16bca70fa3d4170b5fbb6ea9ae92dae4567a23fc0066025f5c9ba6e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/test-setup/references/6-summary.md",
+      "size": 2088,
+      "sha256": "68024b370fff56598affeb99726f71207df1dd2cf33efd941360709e032a855f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/SKILL.md",
+      "size": 9708,
+      "sha256": "4afc2b07ed5c854906f6a6bebd06f7f10ddc174a80ce30d0df2beddb80cfe101"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/2-gather-context.md",
+      "size": 8420,
+      "sha256": "b8c7dac24f6ea2fdd7ef278bf5074a4cba6c068e500154099231dad0997d2b8e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/3-file-skeleton.md",
+      "size": 5063,
+      "sha256": "ec58c4982148229b4d336f217c92f9fdf71029e22e68b9d0d0e51e909b22a901"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/4-authoring.md",
+      "size": 1650,
+      "sha256": "c0df1eb0c791565c660e93ee813cc96dcc4a5f687ac25406cd75f8801f3abd40"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/5-crossref-handoff.md",
+      "size": 2911,
+      "sha256": "b1785beef772c20984ce2f545edd29104a5587df8fca57f1d4d7d547af5aaa00"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/sections-hud.md",
+      "size": 7330,
+      "sha256": "41f737fdc05271030b85f8d8af1e2030d9558eca831376bb4fd92a3d4243b054"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/sections-patterns.md",
+      "size": 2018,
+      "sha256": "f22f4012b3d7e7a78ebe3b18d7aee67319aef65b2799405d6a8e5a5717e8fe75"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-design/references/sections-ux-spec.md",
+      "size": 12166,
+      "sha256": "fce8ca3eb9ab452328e2f1b20ceb01c707a3be9d6a74b5acf481ecdb6a1e9219"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/ux-review/SKILL.md",
+      "size": 15126,
+      "sha256": "064b9ce2ad6b8dd954448dab6e5130da6c8bfc784e368c852202a71bf5a2c619"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/vertical-slice/SKILL.md",
+      "size": 21392,
+      "sha256": "9a96211f830f5b413188bf44a2dceaf93fc1051052291993bfee704b83748f7c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/skills/write-changelog/SKILL.md",
+      "size": 10323,
+      "sha256": "532aac96745ef61f5cc77441790e854f451a8baaf7e6a814609a6df9c58f2544"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.claude/statusline.sh",
+      "size": 13712,
+      "sha256": "ff44780fc037004807c1a01962d25c517d39329cc3104f8c6d3891ee090a4e06"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.gitattributes",
+      "size": 1514,
+      "sha256": "3fb3adac355d9739a80e0ea572b68dadf5d3afe2df86935f61d81bf16d150010"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.gitignore",
+      "size": 3333,
+      "sha256": "841f2b534a5b0a77c33ce08235cab6703fb4dfaaf3d1890f258814598043fcd3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/.worktreeinclude",
+      "size": 417,
+      "sha256": "0cc4edfc3bb181891a3d56857325cb0589e82068643e3873bd068d25f31570c7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/CHANGELOG.md",
+      "size": 109249,
+      "sha256": "4ab55b9729f1e8bbe0b03cd97393116ae0ae97cc8076b874c50d5df35264bb93"
+    },
+    {
+      "path": "skills/claude-code-game-studios/CLAUDE.md",
+      "size": 3416,
+      "sha256": "f3009779b291829d8624003b31a8d656f5453dd20753ef3f7677354bede7c3e1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/CONTRIBUTING.md",
+      "size": 3808,
+      "sha256": "beefd1be433e0a504c45f297b343009430f9ee89b65fab846e534fd1482f2c01"
+    },
+    {
+      "path": "skills/claude-code-game-studios/LICENSE",
+      "size": 1066,
+      "sha256": "6ecc068715c0edffc4bc21e5dca450803e0a45af145f72221da23d14e7588359"
+    },
+    {
+      "path": "skills/claude-code-game-studios/README.md",
+      "size": 29935,
+      "sha256": "97e1e304719718c83de08616951eb62144951c5c26d2d290f7cce6519898e423"
+    },
+    {
+      "path": "skills/claude-code-game-studios/SECURITY.md",
+      "size": 3096,
+      "sha256": "d04afef63882f3b057dd1c2fb8827c9513fbef8ca3ea157a4657259709f254ff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/UPGRADING.md",
+      "size": 101138,
+      "sha256": "cbf2ab384a9392b5e886417da640acefeb46c373edcd04c3718ce8a3fc8bd168"
+    },
+    {
+      "path": "skills/claude-code-game-studios/design/CLAUDE.md",
+      "size": 3024,
+      "sha256": "d412339372d4921be67add5caeba39814a52468b76d11e7742678b3ad1516662"
+    },
+    {
+      "path": "skills/claude-code-game-studios/design/registry/entities.yaml",
+      "size": 8119,
+      "sha256": "381c23f6e9ca11375b73a0840a50839091612fb868dab35e5b94d2ddd1234d5e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/CLAUDE.md",
+      "size": 1512,
+      "sha256": "795a68243fae4df203065fb55dc9e35972ba4516ead9efc3a81067fa94ab0e69"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/COLLABORATIVE-DESIGN-PRINCIPLE.md",
+      "size": 22455,
+      "sha256": "6cc6e8759e1f91586f9a9132b47f00285aa1a2acac7edc15c1d0e2daf6503213"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/WORKFLOW-GUIDE.md",
+      "size": 70223,
+      "sha256": "1be03ea85cc217d90befc69630ab12b9af72e42756f8d4101f036cfc60dd0149"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/architecture/tr-registry.yaml",
+      "size": 2882,
+      "sha256": "a3131e91ce72fa8c30f1d0690d9a693007b4bf14d9ae5a5a3a9ba30a975d01f6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/README.md",
+      "size": 2791,
+      "sha256": "560b591a92ee7094f40368476c0f77f73b807121134abe1d31724282fe52c0e1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/VERSION.md",
+      "size": 2394,
+      "sha256": "ca3522430fd4e93d2d786f1d9292c5debb264208fc2067092e1cf6eafe44897f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/breaking-changes.md",
+      "size": 10616,
+      "sha256": "6d566ed89500235f1935aef48ddf66bb7677e16d0f98ea4de2a977e21eeafdca"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/current-best-practices.md",
+      "size": 12063,
+      "sha256": "78785e6957f3f15dbff33a7563bfd0f8fa00a085e292dab1f082329413eb9ed5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/deprecated-apis.md",
+      "size": 3872,
+      "sha256": "1a66684256189c9e11900a9ce1e948a9ad84459dcaaa26ef76bc775499832f98"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/animation.md",
+      "size": 3061,
+      "sha256": "3f309b298a442ee5e19b9d3f036a12f5f0d5cc8c70b76c9f148542471421ebbf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/audio.md",
+      "size": 2671,
+      "sha256": "e346e34f63b48d04b04d055bdc64f02767f06368065d959940d923212215b18f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/input.md",
+      "size": 3058,
+      "sha256": "2aada941fbd899c7d16651d0fc29658010fd38f8ffa8b2c1b6587193e9d12dc4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/navigation.md",
+      "size": 3446,
+      "sha256": "75bab2ba713a946ffe1dff6438179205b9743193b27013d791ca6d359fc748ef"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/networking.md",
+      "size": 2579,
+      "sha256": "0c268b5fdeb6c592c19fb9e342a419ef3ed4436fbd490bd4c73e0bd7bad43259"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/physics.md",
+      "size": 3290,
+      "sha256": "c4a3ef5417e634a207e2ecedc1ff457512c50974534cae2d7636536bf52eef77"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/rendering.md",
+      "size": 4468,
+      "sha256": "a504d88f0536dda804e819373b11624669bce245f74c90292461c9efb9ec96aa"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/godot/modules/ui.md",
+      "size": 3677,
+      "sha256": "cdd6f0d69706c057a7c051a80eb60262fc2c5348ffdc62d9f59139a2269dbb1c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/PLUGINS.md",
+      "size": 8693,
+      "sha256": "e3fc38b36dc94ba19440a48c7e2d0cce75458f1bcaefc15fa9d1916b32d451ba"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/VERSION.md",
+      "size": 7839,
+      "sha256": "115bd52ba5009cf3590c80ebba801fcccd15a3d460855b6a7dafcac1d3f321d2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/breaking-changes.md",
+      "size": 4051,
+      "sha256": "18552463ef012450a493ec20046e0722bc53b629116caf1b482c0e076aa41391"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/current-best-practices.md",
+      "size": 10182,
+      "sha256": "4a49203b4f33d35fded2771758d4dab0b0d28fc75de3a3191fc5a2c31b7af1e8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/deprecated-apis.md",
+      "size": 4409,
+      "sha256": "e72ebe44b37c85aa9bf45123aad31425d3170889b59723ce3420cea2558ba691"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/animation.md",
+      "size": 6460,
+      "sha256": "a34f5c692dee08f1f1f3d805fd79a14957ca5443ecf6a06e446ec5af5bdd882b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/audio.md",
+      "size": 6029,
+      "sha256": "a4b9cc6ea8d8e4d662698cebad19739d5d044440148e05bb37e82098ce971002"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/input.md",
+      "size": 7575,
+      "sha256": "5763459442ecbbb843b90e6deb8955e76f4dcc5c44ce9911d2300994a1ad390a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/navigation.md",
+      "size": 7277,
+      "sha256": "fa9fa5e442a97282c83ab17a86a22b5afd610ab604f7f4c516953d77f32edcc2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/networking.md",
+      "size": 7531,
+      "sha256": "bae4446e74e369bc0d854f3f1db0627a2c761a44414cb951d429547e4893be32"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/physics.md",
+      "size": 6145,
+      "sha256": "695a063419773551158803d264e2fea534cdab8f7638e4a4052af8e3201252b2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/rendering.md",
+      "size": 5682,
+      "sha256": "0e92faf290529cf7d01512e40b501fb8fd908a5a65eb24512bd541aef875e47f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/modules/ui.md",
+      "size": 7676,
+      "sha256": "eb562e228579a79d5bd7cd90dbfe3b885098f413399a50e56b920811ecd0e34a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/plugins/addressables.md",
+      "size": 8222,
+      "sha256": "7d816932c765ddde59e1c0739ad813c9dccb3d8b9d098c761469300f8b9e8286"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/plugins/cinemachine.md",
+      "size": 7179,
+      "sha256": "015401a08d7e56729b57d58509ba73c31265134b6b75c33f9fb896e81192571a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unity/plugins/dots-entities.md",
+      "size": 9193,
+      "sha256": "2f25288586c23be8ab02d8d575fa4ec0ffda1bc9b767f60ccbe21d6c7fc7b9e1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/PLUGINS.md",
+      "size": 11768,
+      "sha256": "63858fb906de0d264df0e4accaf96d7ae972c1042a9b5f4cc001bc7cd2064ae2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/VERSION.md",
+      "size": 7051,
+      "sha256": "ede0f05e5e932f9dd3c95f3cabb25922b20b6d8eff1001c8e995ad2d46b606da"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/breaking-changes.md",
+      "size": 10437,
+      "sha256": "a09644018f1d4a44d6230f4001d8bfb75e52c13dfabd068d2ee247a5e87c844c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/current-best-practices.md",
+      "size": 16698,
+      "sha256": "3a368803c41a2d798b560a76633a18a7c684a9c538b33f08949897761a6856bd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/deprecated-apis.md",
+      "size": 8572,
+      "sha256": "0241d87b3e535fe5a9f01dff811534ada50073165e1caa3e4cdd5c36a4deb400"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/animation.md",
+      "size": 7446,
+      "sha256": "cdcd87543de1af981725c3cd6f799a265d8d4c655cb597c6ada51199701b4212"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/audio.md",
+      "size": 7063,
+      "sha256": "9921b8365938258d013562260342024dbdb22124cd6b1af12cde41118e5881d2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/input.md",
+      "size": 8154,
+      "sha256": "9028f94eba067676e67334ff45b243c00498e7a2ff8b040fee797a365f05707a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/navigation.md",
+      "size": 7887,
+      "sha256": "36386a8039dd01cb2caf523721b7f24b99b7b8b43c52c727468daae9da67d2e8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/networking.md",
+      "size": 10247,
+      "sha256": "7a93652c397952bc621db78835cf3b5625775b916846c4880bb41dcdbc273830"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/physics.md",
+      "size": 6981,
+      "sha256": "1b6e37e0cfb7082801a84c9b6b388de3c72a4790f0c304a52be4d9b9f489574d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/rendering.md",
+      "size": 10126,
+      "sha256": "f482041dd302712d15d1dcccf4822ac8551c6359fbcfcbbbf119016626623c7b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/modules/ui.md",
+      "size": 7571,
+      "sha256": "ce3dd69d610a7421c5310dbe92d64e6f07aed8e0c8b3b1c902726ea1f128c2a3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/plugins/common-ui.md",
+      "size": 10261,
+      "sha256": "22670acf08273611d853bf8c5e54aa4c65247ddced56a596e49da12de8e16806"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/plugins/gameplay-ability-system.md",
+      "size": 13493,
+      "sha256": "479e58deafd02521d7b1fc9172e0dd657004843d9660681307633762e0ff2624"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/plugins/gameplay-camera-system.md",
+      "size": 7695,
+      "sha256": "e5e7b45e383eba6f8c9d2f59bc58440e63edb360df6d49b7790997bb7dcac067"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/unreal/plugins/pcg.md",
+      "size": 7939,
+      "sha256": "85d602c2457c95b8e484393a9ed6950e662a595e23fa8d5eadbb2e2390c0098f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/VERSION.md",
+      "size": 5241,
+      "sha256": "bab209fc097443133a6788571f7c8829aab19a00d3e39d641b477d63b1c237e2"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/breaking-changes.md",
+      "size": 9615,
+      "sha256": "b85eb829bfef60ae01db3e7cc85f159029dd1348c7cc8bd92b92fb3090d0a30c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/current-best-practices.md",
+      "size": 7089,
+      "sha256": "5e8325198ee808413e1a9abf11d2c6796740e1f5b6e63dcdcf26f38bc37ae623"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/deprecated-apis.md",
+      "size": 5633,
+      "sha256": "53b2b77643689099030f6d43cd61bb6ada30d7fbba762c7c3e5c6d4e4a57d8ba"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/phaser.md",
+      "size": 4472,
+      "sha256": "6aa95f1e9f0fa6b6660419809c425ce863721bcd6356f3b2c16b2d85e538c6e9"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/pixijs.md",
+      "size": 3719,
+      "sha256": "f772e3973cdcc1e0bc412fe1c32b0dd67ace5bd9425381d9f74347995b62fd88"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/engine-reference/web/threejs.md",
+      "size": 4504,
+      "sha256": "1cc64612b744fc9094a1f3a40dd603c4a72d2669a94550f70e838ae9e514090b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/migration-guide-v1.1.md",
+      "size": 6770,
+      "sha256": "ae822479875f3e277fa1311ee5613903a7aec58b297e8a9e2ac5b9e00e4a8406"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/registry/architecture.yaml",
+      "size": 8939,
+      "sha256": "8ccaae65fd39f29ba36448bf0c9e4484dd39498a6ff18468239ea003191eefe4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/docs/skill-flow-diagrams.md",
+      "size": 26130,
+      "sha256": "3a4346620059a8c3b6d214377795fa649ec8456d9a82733ab2fc94fd891f6f84"
+    },
+    {
+      "path": "skills/claude-code-game-studios/production/.gdignore",
+      "size": 159,
+      "sha256": "fb2bc70c9ed16996ebef2a5d9cb94940551cccfebc7c57b984d5c9896e14f8fb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/production/session-state/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "skills/claude-code-game-studios/project.yaml",
+      "size": 1168,
+      "sha256": "91761faf7566aa56238fce765823ff79dfc7f56182846a96ff7f0774fd679a58"
+    },
+    {
+      "path": "skills/claude-code-game-studios/src/.gitkeep",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "skills/claude-code-game-studios/src/CLAUDE.md",
+      "size": 1475,
+      "sha256": "00894e1e3d24d400d1bef345e7767bf97ea8063d963119723d156671a93bae80"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/CLAUDE.md",
+      "size": 6987,
+      "sha256": "c845a2b34e74a8b21b48742852b7a467c8930636cef9a9d07ef00b1c9bfa44fb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/README.md",
+      "size": 8341,
+      "sha256": "6fa5c47bca7ba52267820e4b6b6140612b981e05d93f78ed4f998b8d6607ef42"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/directors/art-director.md",
+      "size": 8664,
+      "sha256": "ff914b35762187f5f145ce305d303bd87d3852c436daa1716ffaffd84d997403"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/directors/creative-director.md",
+      "size": 8644,
+      "sha256": "2b7191b958d6e98aa2b3ae4947ba68c52302fc217594b1a6c089c2eb446926bc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/directors/producer.md",
+      "size": 10498,
+      "sha256": "eae5600fc9eb10a096766b7f3c2b6135c76bfbe42458eab22328e25935361096"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/directors/technical-director.md",
+      "size": 11111,
+      "sha256": "765fff34c827672ac1f649c4be4cc4406dde983b539ed290906ba08741656f0b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/godot/godot-csharp-specialist.md",
+      "size": 4961,
+      "sha256": "0018533052d4ad5e8d9f52782068dd1e0680893b5776bb6325db000c410959bf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/godot/godot-gdextension-specialist.md",
+      "size": 5622,
+      "sha256": "dbe150464e0fdc67b761c3936c1c9a6c2e6f45a2b213b2cb502b87a314edd265"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/godot/godot-gdscript-specialist.md",
+      "size": 4983,
+      "sha256": "3b5241333d283085eaf8a79344b2c4f7c0bdf9c14ec25db7e1f9322f32e51dd1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/godot/godot-shader-specialist.md",
+      "size": 5647,
+      "sha256": "94ef53fb3daafc973ac10930401e60abb186198253413db4c262a9b2a9688df4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/godot/godot-specialist.md",
+      "size": 6153,
+      "sha256": "6927a15231190b1ec26bc417f14f732fc7c2a60f7f2218257e52e73cd99c00ae"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unity/unity-addressables-specialist.md",
+      "size": 6480,
+      "sha256": "78c8ad2ef002e23d33611eaab96636f2c3970937f134b2eca44350bccff63506"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unity/unity-dots-specialist.md",
+      "size": 5940,
+      "sha256": "000b41a35ff88e8985d8332c5baeafd890630a0d288c8b6f61f005445e6b9f1c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unity/unity-shader-specialist.md",
+      "size": 5379,
+      "sha256": "0ab9a50f54c4c8171efca4dbc8bf6252dd70899d35ae6cd4645327fb1175fe58"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unity/unity-specialist.md",
+      "size": 6222,
+      "sha256": "bba9f068d3476d7974baaf162fba3bbd4442f6433b089856f17809a5b1f036cd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unity/unity-ui-specialist.md",
+      "size": 5392,
+      "sha256": "9c1e32dd243f96e449da5eb3bb393bfbc9628deee9a2ef62b3c00bc6fa80b744"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unreal/ue-blueprint-specialist.md",
+      "size": 5961,
+      "sha256": "770009cc57a5bbbfb222da1fa4043b51fea5e2f1bd3c6ce0f8e8be3a6e8bcbdd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unreal/ue-gas-specialist.md",
+      "size": 7068,
+      "sha256": "18836f53711028bc71f2154993c007f1685947b2d35c5543c1dca319c53c6ba1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unreal/ue-replication-specialist.md",
+      "size": 7012,
+      "sha256": "3d738de7bbc06e80f20b9cb20da9647d3a50009884f6a5240d49a82013110256"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unreal/ue-umg-specialist.md",
+      "size": 6322,
+      "sha256": "d566f86dbe4dffea5e16c2e532c803e5c67c0a27bba8403e463af9891a37fd66"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/engine/unreal/unreal-specialist.md",
+      "size": 6104,
+      "sha256": "1775b38632578e9c178d30600ea7c33417dc184797cb3c37c078beb361c5342d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/audio-director.md",
+      "size": 8102,
+      "sha256": "1af7969527fb9844f727f370ecf2750b79978d317304baddbf114d2b603a4696"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/game-designer.md",
+      "size": 9149,
+      "sha256": "4d39c44677ad5567a1b1874ff81a1693230b40a22f40e726e589ab8456ed263c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/lead-programmer.md",
+      "size": 8992,
+      "sha256": "0cc6614d3bc2af296a7fc7bff9ac1122360fc65a3c383367ac357ece8b175a1e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/level-designer.md",
+      "size": 8205,
+      "sha256": "9454e7ca66a7b9fb397065c60e5e3623ec555065419e9c1bc3982542f1477c1a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/narrative-director.md",
+      "size": 10031,
+      "sha256": "5be1f6b2d8dc4a6e7b45b3c038ea9d77d3dc119fd0923f224460bc10171b2bfe"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/qa-lead.md",
+      "size": 10151,
+      "sha256": "ac61142e20a2ebd311e2d69aba3e8787dc1141b5334cfd80ed0d03092eaf5a2a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/leads/systems-designer.md",
+      "size": 8202,
+      "sha256": "efaa4c8b432f1e1ce9db26fc2bddc962c7bb9cc29759f94360ba5206b085dce7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/analytics-engineer.md",
+      "size": 8440,
+      "sha256": "b094b99c64563537bb0188ae8264e274dcdd692d5f8501f14b7989d3e6ddc609"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/community-manager.md",
+      "size": 7792,
+      "sha256": "99e73e68bd44a2d67e97ee85f2388e359c0e325988037b6edfdf1d6a9b3799b4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/devops-engineer.md",
+      "size": 7949,
+      "sha256": "c46604fdaa69d9525c351c2e6d1b73295301913a8463791c0539ce1d066304a0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/economy-designer.md",
+      "size": 7391,
+      "sha256": "a57ae0bc106b1d35951d3e15498dbfdddbd0fd91f9af8ea91617fa37dfee7f09"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/live-ops-designer.md",
+      "size": 6718,
+      "sha256": "9ad49dff0ffdef52e25ef57f26a344f31305f36601d99332a917431ac583812e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/localization-lead.md",
+      "size": 8059,
+      "sha256": "5f598d50966d3b9f3e91b23462dbc4654a0d9059a5ff1f432d2549d31d0fb77f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/operations/release-manager.md",
+      "size": 8092,
+      "sha256": "5f33842aee2404e81fa1a3477cd173ef128cd0c3209375b4bac2b4d250a6da00"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/qa/accessibility-specialist.md",
+      "size": 6378,
+      "sha256": "2638f33bcca880a745537758512f2a2b869c605d82467f6662cf5f08c29bd850"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/qa/qa-tester.md",
+      "size": 8550,
+      "sha256": "94a9da1150f9640cd717fa7c46060a3a61da3b9d5af398f96a1dca4c66c4813a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/qa/security-engineer.md",
+      "size": 7837,
+      "sha256": "fe2e51d1caf9eec3f5784b7dabd475f7ca2e02c72fa2d15a092f5cb50fe6ccf8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/ai-programmer.md",
+      "size": 5399,
+      "sha256": "bff8320eedbd02ac816844515361d4420e2647d592ea3b1d6754d1df4cbc7fee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/engine-programmer.md",
+      "size": 4900,
+      "sha256": "a99a0f4730df83a2e486dff6afd24f144ce2c27540dbb4dd0784823af958cbfc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/gameplay-programmer.md",
+      "size": 4893,
+      "sha256": "4068283685624f250ea756961a96bff8c77292f8b5e88076360da809c3cfe1cf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/network-programmer.md",
+      "size": 5251,
+      "sha256": "d3dde86f6552d6ca1af21c82c12b62042691f1958abc963c09caf34157b9df65"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/performance-analyst.md",
+      "size": 5923,
+      "sha256": "5dc403841b7aecf3ff4a48423e56591f84dfbd4e0e5c142e2294427fdcd50285"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/prototyper.md",
+      "size": 8598,
+      "sha256": "985dbaa46f8ff98180f708190d5087ca8a523a47aa3fcfef20651dc564a2ae01"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/sound-designer.md",
+      "size": 5193,
+      "sha256": "8127897d1d84321ee933d29e23001632ed3251a7d104869b40b80938531ae280"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/technical-artist.md",
+      "size": 5139,
+      "sha256": "cbdb2aac8a1105af7b419b6b4a48f42216ed954b7d80d81c1d11f455f2669a7e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/tools-programmer.md",
+      "size": 5227,
+      "sha256": "597fc5ec42a67be0aaae07051fdf22fdfcb1c9b9ff41ba4858adabf944496f3f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/ui-programmer.md",
+      "size": 4899,
+      "sha256": "92961e882ea9aeebd61446897398655923091671d97f33d23109f7b2e5fea96a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/ux-designer.md",
+      "size": 5800,
+      "sha256": "a989e66a057d07a235690d557bec5680ff926d87ef35d4e87c229c230eac303c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/world-builder.md",
+      "size": 7220,
+      "sha256": "0c47db624aea8b510e6a30dc2eb242a1eb080ee05348e820029f9384951c67fa"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/agents/specialists/writer.md",
+      "size": 6900,
+      "sha256": "4d79f2a2a8bc9a90a2de604e51684c73f4b70a55aaae779befecb6ccb5453e31"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/catalog.yaml",
+      "size": 30199,
+      "sha256": "98c471578543d3ae795d6fe392b04b2453ccc7ada88c11428dc3a67dba2cabd4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/quality-rubric.md",
+      "size": 15770,
+      "sha256": "afaf5386e79cdb65d1f08795e52b6afbd89e9777c2794b1da09a1cbc1ef4f5e7"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/asset-audit.md",
+      "size": 15325,
+      "sha256": "5c014a16b408f263d320c422a005c5434c167a4fd841bfd7a623aee49ff3e42b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/balance-check.md",
+      "size": 12021,
+      "sha256": "65bafab6662675dab1e01c3a9a49800ea956382f3397c7be0c00e9a77028a7b5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/code-review.md",
+      "size": 13872,
+      "sha256": "3d4f08453bb37701f4eed755a2956d4bef13f661edb79927cf93273e9fe1ae34"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/consistency-check.md",
+      "size": 17803,
+      "sha256": "9f91e568a12248223b34fc6d5eec540e338f6fc68ac1ab6ff2f6daf6b1b819cb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/content-audit.md",
+      "size": 14708,
+      "sha256": "eeeb043b14002e0dcc91042db5fa6dab1a7ffdf04ce38aa59e737007bf3a487d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/estimate.md",
+      "size": 8935,
+      "sha256": "1ceafda942303a1857fb676f07b33fdab968902d4f63e80243b111798bf606d1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/perf-profile.md",
+      "size": 14835,
+      "sha256": "89bd2bf41599d5b4e01febe727f84e0a354217bc6d68166d222e70785b8b5390"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/scope-check.md",
+      "size": 9502,
+      "sha256": "7b96194e333f7cd77fa6415b62312394ea67961ad6e8a4bd28ec77c8ee7b1d9a"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/security-audit.md",
+      "size": 15914,
+      "sha256": "d9f7163c1d1337cbb79a92492c03796f3adeaf54fbdc976c2ca5127acae526a0"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/tech-debt.md",
+      "size": 14630,
+      "sha256": "48a3a5b7a18c69ac9b5677f1a3844aef78db10f5fe51d685bfc733d9a148258f"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/test-evidence-review.md",
+      "size": 16642,
+      "sha256": "33eda25bb246e146cf3f6fc8d63b0ad69401270e4fd59c0f69654e1bf364504e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/analysis/test-flakiness.md",
+      "size": 10407,
+      "sha256": "031697f4251bd7a72020a9aa938ce55eb1664ed2cd8774df51d763ab7888a1f5"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/architecture-decision.md",
+      "size": 18781,
+      "sha256": "da505aaa68807ee7ed079efc754fe8482b881b9631dbe64f26b5cad81f49df45"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/art-bible.md",
+      "size": 16306,
+      "sha256": "278d95e3e4c9df05f41af6e21bce4a1b29f0ec700feb47905308683b587cc576"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/create-architecture.md",
+      "size": 20114,
+      "sha256": "478ce4b5d74b9391f25f8d6d9f8393ad9cbb3c60cab6b0094a986daa7b6f04b6"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/design-system.md",
+      "size": 24374,
+      "sha256": "661f8865183c334c44715f3bdcf145653a37dd1f0d8591a819a987e17e4ec110"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/quick-design.md",
+      "size": 11927,
+      "sha256": "34a3358b796b31d231a2fa934bccab57d8b0fcc3c5f92dd2fc0095fbfd145ec8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/ux-design.md",
+      "size": 14896,
+      "sha256": "1a78ed7c7d6f6f1659b77c3917887ae1acfb519484d72b6d5c99e144104fd0d8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/authoring/ux-review.md",
+      "size": 12044,
+      "sha256": "b19c191ba60475f76255b75456bf3e01dd29a3460c1a638dd0acdd8bffd66f05"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/gate/gate-check.md",
+      "size": 23634,
+      "sha256": "d47c712295e10c82d2b6a4ed4c59cacbb370aec9a27e2637cb8a8f9cdd28b04e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/create-control-manifest.md",
+      "size": 11370,
+      "sha256": "66d1c869a03fa8af2ff29875880acd52133effc659cc2532730f5ae440517c6d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/create-epics.md",
+      "size": 15339,
+      "sha256": "639ac90969d6942d740f4755c54c80000d883091347c89a9055895fe95012998"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/create-stories.md",
+      "size": 16961,
+      "sha256": "a64ef19a9fee2ae910d90644896a722acd6781eb40e1ebca71ee5e3a9126085d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/dev-story.md",
+      "size": 25069,
+      "sha256": "f69eb3ad6d4966fc3d6742d58d296cae6db6350a4df960a138dc2c19d9535904"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/map-systems.md",
+      "size": 13943,
+      "sha256": "a610604daf65d0e76c356ab4935b6a8823cea214950e4b98d62fc6fd8712d835"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/propagate-design-change.md",
+      "size": 12681,
+      "sha256": "fa07d439d510032fb612c7593b7ae5e4b8d6980f25691112bd11a0c2dfe499cf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/pipeline/vertical-slice.md",
+      "size": 15661,
+      "sha256": "1e4fb91eb1b13bf2ef805790ba69bf5c2a4bd692791b27f78bd71bc1f4cc07b8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/readiness/story-done.md",
+      "size": 21408,
+      "sha256": "3ada18656dd423e3e24d6ec4327e8e8fafea899de67ad8edacbadd0df1e2583c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/readiness/story-readiness.md",
+      "size": 19152,
+      "sha256": "6271b06e41f8c2c1a2efe128c1122858fbbf5fb1f08473c8796493be84aafd76"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/review/architecture-review.md",
+      "size": 12611,
+      "sha256": "f0fa2baca7591a1ce0dffad58fc356052ff909745daaa4cc97b1f1fe31fc7c5e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/review/design-review.md",
+      "size": 12785,
+      "sha256": "e1d5b982b793b89933d809312c246c0a0c6a40967ff0fe6e128cc23fa0fd1ff4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/review/review-all-gdds.md",
+      "size": 19274,
+      "sha256": "8c3e220a78fcb8c5d5b093b1e023e3771b7ce7b452b7513eb85fd2652a136626"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/milestone-review.md",
+      "size": 13945,
+      "sha256": "1e9b1c0f48c1fea0325c1d4d60e7081af69b77d5811f0cc806dba1f952f47eee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/patch-notes.md",
+      "size": 12163,
+      "sha256": "4fb0e57bd10b9d4c4a62197c8c0721fb0bbc9bd90899d2ec2e2ada90b65066eb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/retrospective.md",
+      "size": 12354,
+      "sha256": "1b37c3767823b5100755dd0370722c4892f2c32bed65e0409c5cabb4737dc3a4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/sprint-plan.md",
+      "size": 14282,
+      "sha256": "ff5e7a44779dbd316ee768e890a8930a376cc0e6fb72fbe3cd2412676d6d2fad"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/sprint-status.md",
+      "size": 11448,
+      "sha256": "7e47f97434e5785b548adca9bdb07413b8434196042c980ee9826192565c031b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/sprint/write-changelog.md",
+      "size": 11692,
+      "sha256": "3537f088597b2a8786fa7ec9b34f49f55638395f6c229e9d12d430cb1846a5c1"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-audio.md",
+      "size": 19190,
+      "sha256": "1f793bd9e1e902ba69a970e00e625a9ed4a18dac73252e25e896b10f4120b2ee"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-combat.md",
+      "size": 16698,
+      "sha256": "716dc5e23324dff8868f6a6c820aafef453c77481276f53674fa2d9ddb76ae67"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-level.md",
+      "size": 16585,
+      "sha256": "f14285d0b54f710a65e5843026f59b602b6f7342f84c9f2e1829f68a8b733e73"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-live-ops.md",
+      "size": 15606,
+      "sha256": "4e5fad03bc5167826c4fe1f83a77aca2a84c8086aedbf9e8d80256120fdc6ecc"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-narrative.md",
+      "size": 18938,
+      "sha256": "aeef58bb2e3453489da696ab683a43b0b290160e896e9b4e61d612cdf1bda3ec"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-polish.md",
+      "size": 25626,
+      "sha256": "1a7c4b22950b120219cc5c89ee1c21d0704929987a4e82348077e4696d4f055c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-qa.md",
+      "size": 26922,
+      "sha256": "6be0779af6c51e23a403be698cd965a7194ae95e472cc60b4bdc580b6638df71"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-release.md",
+      "size": 24272,
+      "sha256": "f4e7f436d2ccc50fd601c14a0268807e879bc4992db421ddecf1bd0c00b8875c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/team/team-ui.md",
+      "size": 18974,
+      "sha256": "16a2b975e9e4c9aa89cb61f028fe64c5323ffab428e9643304635b485b6a9fab"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/adopt.md",
+      "size": 14462,
+      "sha256": "2719fb8f40cbc584ffadbb346b6623ab29e329f562dbd80d640cdc4bae202e02"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/asset-spec.md",
+      "size": 12832,
+      "sha256": "a6e6eadcaf115e49e72886712b038fd06c71bd13de697e11c0d6ad7b0c76fd33"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/brainstorm.md",
+      "size": 14819,
+      "sha256": "d3e03ec66ba8a2fbecf5896f602d79d7d119a99491936f4c74b022e665836a8e"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/bug-report.md",
+      "size": 14491,
+      "sha256": "a01762d1c7bdd9d5275c707166df6ef65ef9f00762c1348f813779705f0b1bf8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/bug-triage.md",
+      "size": 10254,
+      "sha256": "8221b358626ab8ceafafeed4e4db067e842b0ed173772ab7e3ac10cb6ff6fd84"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/cut.md",
+      "size": 8467,
+      "sha256": "3d9e88dbc741a15a951b3687f244a15a55eb62b29131b3a9ad7bddc6f3c57346"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/day-one-patch.md",
+      "size": 12021,
+      "sha256": "d7282670b9c052688b8d380cfdcec9aa9a1c2a96c6d74b5a4c34137f08e9c46b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/hotfix.md",
+      "size": 13468,
+      "sha256": "a95c55a579fc524044a5ae0f9867747c6efa9d35eecaf644cfe8a25740815e6d"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/launch-checklist.md",
+      "size": 14184,
+      "sha256": "955a6c8e272a1de85106b91fa493ec8d729ef3ee886f06276df6b8e708c54ae4"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/localize.md",
+      "size": 10654,
+      "sha256": "e12d800541ed80ce8e58794521975527332fba92d3b23cdb24a6c13b95ca07cd"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/next-step.md",
+      "size": 17914,
+      "sha256": "44fa03958745e56be9661a2658769f1ca35b2a5c8ccff2444094a5521f486b81"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/onboard.md",
+      "size": 8678,
+      "sha256": "b0dccabafcfc37d2334676825e6bae0905eac9197d4870bfb8cecae87de03b8c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/playtest-report.md",
+      "size": 9467,
+      "sha256": "8f69dc1de1979def54ec3e73e87508e05e594405c575a4bb4f3a0e0f8ca13f12"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/project-settings.md",
+      "size": 11753,
+      "sha256": "72524a9ca09ddecbb4c566ba8f75f109a5111d7c730f619c2641a29ea3614b07"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/project-stage-detect.md",
+      "size": 13373,
+      "sha256": "f32aa2f064c4a4991540564f73e756b5c40eb8a7a2f4fadfbac9678151f26b21"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/prototype.md",
+      "size": 26097,
+      "sha256": "d722734185784ef2b8271a8453f468600394a97cb5d2a58b485f4ca3649b5e10"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/qa-plan.md",
+      "size": 8691,
+      "sha256": "2223c0ed652b4810d1c170ccbfd1f7e422b06f8bc7a03cd5b615d4284dfe0595"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/regression-suite.md",
+      "size": 11735,
+      "sha256": "fa059b31669f9710597ae23df741bd79f9d96b428707da854b3fb0829754e3bf"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/release-checklist.md",
+      "size": 12579,
+      "sha256": "976a5d95687c66e7b614efd8558fe7812789da4c5da657fdd4c77aa19686c25b"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/reverse-document.md",
+      "size": 12802,
+      "sha256": "0824698830acadc61e01a78012c79c4fa0ec0496a2c558512ae8a06829780d68"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/setup-engine.md",
+      "size": 18619,
+      "sha256": "62b9bb301d622f83c5cc4b032b15253c7b694836b726a5dd0bc7ccf552c5e040"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/skill-improve.md",
+      "size": 15121,
+      "sha256": "3674cb40bf1e5860d95a14132dc4ab2a6f5073ac1aaaa70f6f16e74376040221"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/skill-test.md",
+      "size": 18269,
+      "sha256": "5f352a2056b7bf0ca5c0597c3258f7e3bb65017a39bd208cd01fea0064f7f9eb"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/smoke-check.md",
+      "size": 22444,
+      "sha256": "ce73f91ff3b141d0c16ee59976ad04a7b6c56beb429799b52783c179ced3abce"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/soak-test.md",
+      "size": 9655,
+      "sha256": "fa7722d7b1aa97202d087c68ad7b8c1cc54ed6b0405f3162210bfd0be331fc83"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/start.md",
+      "size": 22686,
+      "sha256": "64beeff2e15b596724ae38b79fe6df31059b0d8f7b7cac98063bb2f224d2d2d8"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/test-helpers.md",
+      "size": 9797,
+      "sha256": "a4ccb79bc00ebb26c72ab8253492e613a7eb3eff2c2f65cfc7ccd701f481662c"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/skills/utility/test-setup.md",
+      "size": 8384,
+      "sha256": "ddce6599715744630c9fba6d457cde60613c5261e1fff131c51194793752e0ff"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/templates/agent-test-spec.md",
+      "size": 4598,
+      "sha256": "58afaf078f4b08c6fb47128932b03a9a0aa1896dbda12c05135ec5279140ccb3"
+    },
+    {
+      "path": "skills/claude-code-game-studios/studio-tests/templates/skill-test-spec.md",
+      "size": 5115,
+      "sha256": "3cbb941621cc742a2710c424b8d3949e42d72775e92bd2e6a042a8ad10adfc79"
+    },
+    {
+      "path": "skills/godogen/.gitignore",
+      "size": 31,
+      "sha256": "6e38579fd0d55146f6b466c08b063aaa33adcbf18f3faa70f912d6aa0cd1bd7a"
+    },
+    {
+      "path": "skills/godogen/AGENTS.md",
+      "size": 2123,
+      "sha256": "595de881a21a55b219e5eafe8b796ec72910793d19ccfb15eb4bb669a763f2f6"
+    },
+    {
+      "path": "skills/godogen/CHANGELOG.md",
+      "size": 12938,
+      "sha256": "bf6fce9d9f95ba0ab39b7f0df47ab3fff81f37c3043c3718e816b6f8e31c6bbe"
+    },
+    {
+      "path": "skills/godogen/CONTRIBUTING.md",
+      "size": 3315,
+      "sha256": "96815b156c9b105699f3a7b6ae42e34891bed5c1ddefabdc636dff8e28963f26"
+    },
+    {
+      "path": "skills/godogen/LICENSE.md",
+      "size": 1077,
+      "sha256": "9994c50a3e043728bcf59106d5941c21b06e53dc64977e6bcafe9580a8a5e5d6"
+    },
+    {
+      "path": "skills/godogen/README.md",
+      "size": 4322,
+      "sha256": "8d628344c54415a2cde3fca3ba2fad860e573d905d2fa46f32b1225b33451fe5"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/SKILL.md",
+      "size": 7617,
+      "sha256": "9a5f63041c3eb6d202f3c0577afc7495dfd2fe7518f71d8bd64caada2828c1ec"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/api.md",
+      "size": 16352,
+      "sha256": "e58fade8c8b46f02fd78568f392464f5c1af195c0d17db30f25982ea099ee233"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/motion.md",
+      "size": 8595,
+      "sha256": "5d1e1d51bc82f828b4eb6f2cdf0bd7de8b545f1605dd13043a5c0d3e080fcf95"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/scripts/asset_gen.py",
+      "size": 31744,
+      "sha256": "108f2e3618ac35fddab262b680ed23c0a195bd6d140d33e16c00181bdcbeb987"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/scripts/find_loop_frame.py",
+      "size": 4442,
+      "sha256": "1a614b32977cd49eab3392b1765168bfb5ed0aa577a8a21c147a427fc383a4fb"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/scripts/grid_slice.py",
+      "size": 1941,
+      "sha256": "55afb459d2e3e069bc49fb63966c709179ab4359c0cef8332a7452d37aa9c6f9"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/scripts/loop_audio.py",
+      "size": 4079,
+      "sha256": "2ee0f03e40c5771d7c79eced420609d70008fc029ddd1f32eb3eb03d071acc94"
+    },
+    {
+      "path": "skills/godogen/skills/asset-gen/scripts/requirements.txt",
+      "size": 67,
+      "sha256": "9e4e06284f2007ec891da3a351d067dd668c15fb4d3c0a7d919c747da17dfcaa"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/SKILL.md",
+      "size": 5152,
+      "sha256": "c49519b8ff1923cfd4a62f3f7a967f94421f577ec14b7dd0ed9adfe6fd48ba20"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/babylon.md",
+      "size": 2897,
+      "sha256": "d2154022b0a2c9b982183f0a4c47ed23ba9709ea8364db92d613c5ea41d7acf2"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/bevy.md",
+      "size": 4048,
+      "sha256": "7cded5716702684b69932622e77efbdac141759c8394bd91fd02e319abef57ae"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/godot-gdscript.md",
+      "size": 6649,
+      "sha256": "3b2f8e26fde57abde6eca1feb3edeaead80caf222c3dd13ef15ba4c57f07da85"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/godot.md",
+      "size": 5847,
+      "sha256": "1d3975055279ca265a53f9d206eeb1b9c2566a43c5f95702aabe21da52f9943e"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/html.md",
+      "size": 3087,
+      "sha256": "28938fa1619b333067df8fd617f47a9c0d6bf43e6dfae9865b5dc5dc66ece069"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/setup.md",
+      "size": 3071,
+      "sha256": "3993e01a65c2c56c7e64d02ff1c2f4382c304941df97cbab5bf9f5a11c79aeee"
+    },
+    {
+      "path": "skills/godogen/skills/engine-guide/threejs.md",
+      "size": 3776,
+      "sha256": "402ae86ce1c6b108ba6d7d281aac059f4da896dd7ac4dd019d79784ec1ad710d"
+    },
+    {
       "path": "src/apply.js",
       "size": 1585,
       "sha256": "a6652bd2a7f8c9054b342d35a0ab616bffaa080de62e4434655745f8c9a064df"
@@ -2618,6 +6323,11 @@
       "path": "src/game/recast-navigation/index.ts",
       "size": 6599,
       "sha256": "43e051a96e85d51e04c03aa1445da8654b27f75308cd274ea7fdffa4ef5803d0"
+    },
+    {
+      "path": "src/game/recast-navigation/native.ts",
+      "size": 12146,
+      "sha256": "adcc07285fb0d149b3b653ca50d53c83ea563d0f3f6867796171d06aed1db10c"
     },
     {
       "path": "src/game/runtime/animation.ts",
@@ -4818,6 +8528,11 @@
       "path": "test/profiler.test.js",
       "size": 2291,
       "sha256": "7456c9ec2509eefe6a3fcf7b18e59e0da528410ce630e9652fedc46d865a615e"
+    },
+    {
+      "path": "test/recast-native.test.js",
+      "size": 7339,
+      "sha256": "e4b0ce2fc85baf16e17c9e3e773ac41f7ff5ee6a5b073efade9725c81f3d5b94"
     },
     {
       "path": "test/render.browser.test.mjs",

@@ -29,7 +29,7 @@ const ZIP_DATA_DESCRIPTOR = 0x08074b50;
 
 // Directory names skipped wherever they appear.
 export const EXCLUDED_DIRS = new Set([
-  "node_modules", ".git", ".github", "dist", "test-output", "target", ".cache", ".vite", ".idea", ".vscode", "__pycache__",
+  "node_modules", ".git", ".github", "dist", "dist-export", ".build", "test-output", "target", ".cache", ".vite", ".idea", ".vscode", "__pycache__",
 ]);
 
 // Relative paths (forward slashes) skipped as directory prefixes.

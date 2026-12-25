@@ -1,0 +1,533 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { WebGPUCacheRenderPipelineTree } from "core/Engines/WebGPU/webgpuCacheRenderPipelineTree";
+import { Constants } from "core/Engines/constants";
+import { type Effect } from "core/Materials/effect";
+import { type VertexBuffer } from "core/Buffers/buffer";
+import { type WebGPUPipelineContext } from "core/Engines/WebGPU/webgpuPipelineContext";
+import { type InternalTexture } from "core/Materials/Textures/internalTexture";
+import { RegisterEnginesWebGPUExtensionsEngineAlphaToCoverage } from "core/Engines/WebGPU/Extensions/engine.alphaToCoverage.pure";
+import { WebGPUEngine } from "core/Engines/webgpuEngine.pure";
+import { Logger } from "core/Misc/logger";
+
+// Minimal mock types for the pipeline cache tests
+function createMockDevice(): GPUDevice {
+    const asyncMockPipeline = { label: "mock-pipeline-async" } as unknown as GPURenderPipeline;
+    let pipelineId = 0;
+
+    return {
+        limits: { maxVertexBufferArrayStride: 2048, maxVertexAttributes: 16 },
+        createRenderPipeline: vi.fn(() => ({ label: `mock-pipeline-${pipelineId++}` }) as unknown as GPURenderPipeline),
+        createRenderPipelineAsync: vi.fn(() => Promise.resolve(asyncMockPipeline)),
+        createPipelineLayout: vi.fn(() => ({})),
+        createBindGroupLayout: vi.fn(() => ({})),
+    } as unknown as GPUDevice;
+}
+
+function createMockEffect(uniqueId: number, attributes: string[] = []): Effect {
+    return {
+        uniqueId,
+        getEngine: () => ({}),
+        _pipelineContext: {
+            stages: {
+                vertexStage: { module: {}, entryPoint: "main" },
+                fragmentStage: { module: {}, entryPoint: "main" },
+            },
+            shaderProcessingContext: {
+                attributeNamesFromEffect: attributes,
+                attributeLocationsFromEffect: attributes.map((_, index) => index),
+                bindGroupLayoutEntries: [],
+                bindGroupEntries: [],
+                bindGroupLayoutEntryInfo: [],
+            },
+            bindGroupLayouts: {},
+        } as unknown as WebGPUPipelineContext,
+    } as unknown as Effect;
+}
+
+function createMockVertexBuffer(buffer: unknown = null, effectiveByteOffset = 0, effectiveByteStride = 12): VertexBuffer {
+    return {
+        getSize: (sizeInBytes?: boolean) => (sizeInBytes ? 4 : 1),
+        getIsInstanced: () => false,
+        type: Constants.FLOAT,
+        normalized: false,
+        byteStride: effectiveByteStride,
+        byteOffset: effectiveByteOffset,
+        effectiveByteStride,
+        effectiveByteOffset,
+        effectiveBuffer: buffer ? { underlyingResource: buffer } : null,
+        hashCode: effectiveByteStride << 12,
+        _validOffsetRange: undefined,
+    } as unknown as VertexBuffer;
+}
+
+describe("WebGPUCacheRenderPipeline", () => {
+    let device: GPUDevice;
+    let cache: WebGPUCacheRenderPipelineTree;
+    let effect: Effect;
+
+    beforeEach(() => {
+        device = createMockDevice();
+        const emptyVB = createMockVertexBuffer();
+        cache = new WebGPUCacheRenderPipelineTree(device, emptyVB);
+        effect = createMockEffect(1);
+
+        WebGPUCacheRenderPipelineTree.ResetCache();
+        cache.reset();
+    });
+
+    describe("getRenderPipeline", () => {
+        it.each(["r32float", "r8uint"] as const)("does not enable blending on a write-masked %s attachment", (format) => {
+            const textures = ["rgba8unorm", format].map((textureFormat) => ({ _hardwareTexture: { format: textureFormat } }) as unknown as InternalTexture);
+            cache.setMRT(textures);
+            cache.setMRTAttachments([1, 0]);
+            cache.setAlphaBlendEnabled([true], 1);
+
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    fragment: expect.objectContaining({
+                        targets: [expect.objectContaining({ format: "rgba8unorm", writeMask: 15, blend: expect.any(Object) }), { format, writeMask: 0 }],
+                    }),
+                })
+            );
+        });
+
+        it("should create a pipeline on cache miss", () => {
+            const pipeline = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(pipeline).toBeDefined();
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+        });
+
+        it("should return cached pipeline on second call with same state", () => {
+            const pipeline1 = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            const pipeline2 = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(pipeline1).toBe(pipeline2);
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+        });
+
+        it("should create a new pipeline when effect changes", () => {
+            const effect2 = createMockEffect(2);
+
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect2, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should create a new pipeline when fill mode changes", () => {
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_WireFrameFillMode, effect, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should create a new pipeline when the vertex buffer merge structure changes", () => {
+            effect = createMockEffect(1, ["position", "normal"]);
+            const sharedBuffer = {};
+
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(sharedBuffer, 0, 16),
+                    normal: createMockVertexBuffer(sharedBuffer, 4, 16),
+                },
+                null,
+                null
+            );
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer({}, 0, 16),
+                    normal: createMockVertexBuffer({}, 4, 16),
+                },
+                null,
+                null
+            );
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should create a new pipeline when merged vertex attribute offsets change", () => {
+            effect = createMockEffect(1, ["position", "normal"]);
+            const firstBuffer = {};
+
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(firstBuffer, 0, 16),
+                    normal: createMockVertexBuffer(firstBuffer, 4, 16),
+                },
+                null,
+                null
+            );
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            const secondBuffer = {};
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(secondBuffer, 4, 16),
+                    normal: createMockVertexBuffer(secondBuffer, 8, 16),
+                },
+                null,
+                null
+            );
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should reuse a pipeline when only the underlying vertex buffer changes", () => {
+            effect = createMockEffect(1, ["position", "normal"]);
+            const firstBuffer = {};
+
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(firstBuffer, 0, 16),
+                    normal: createMockVertexBuffer(firstBuffer, 4, 16),
+                },
+                null,
+                null
+            );
+            const firstPipeline = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            const differentLayoutBuffer = {};
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(differentLayoutBuffer, 4, 16),
+                    normal: createMockVertexBuffer(differentLayoutBuffer, 8, 16),
+                },
+                null,
+                null
+            );
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            const secondBuffer = {};
+            cache.setBuffers(
+                {
+                    position: createMockVertexBuffer(secondBuffer, 0, 16),
+                    normal: createMockVertexBuffer(secondBuffer, 4, 16),
+                },
+                null,
+                null
+            );
+            const reusedPipeline = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(reusedPipeline).toBe(firstPipeline);
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should reuse a pipeline when invalid vertex offsets change", () => {
+            effect = createMockEffect(1, ["position"]);
+
+            cache.setBuffers({ position: createMockVertexBuffer({}, 16, 16) }, null, null);
+            const firstPipeline = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            cache.setBuffers({ position: createMockVertexBuffer({}, 32, 16) }, null, null);
+            const reusedPipeline = cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(reusedPipeline).toBe(firstPipeline);
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+        });
+
+        it("should enable alpha-to-coverage in multisampled pipelines", () => {
+            RegisterEnginesWebGPUExtensionsEngineAlphaToCoverage();
+            cache.setAlphaToCoverage(true);
+
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 4, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    multisample: {
+                        count: 4,
+                        alphaToCoverageEnabled: true,
+                    },
+                })
+            );
+        });
+
+        it("should create a new pipeline when alpha-to-coverage changes", () => {
+            RegisterEnginesWebGPUExtensionsEngineAlphaToCoverage();
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 4, 0);
+            cache.setAlphaToCoverage(true);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 4, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(2);
+        });
+
+        it("should disable alpha-to-coverage in single-sample pipeline descriptors", () => {
+            RegisterEnginesWebGPUExtensionsEngineAlphaToCoverage();
+            cache.setAlphaToCoverage(true);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            cache.setAlphaToCoverage(false);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+            expect(device.createRenderPipeline).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    multisample: {
+                        count: 1,
+                        alphaToCoverageEnabled: false,
+                    },
+                })
+            );
+        });
+    });
+
+    describe("ReleaseEffect", () => {
+        it("forgets the pipelines of a released effect and keeps the others", () => {
+            const effect2 = createMockEffect(2);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_WireFrameFillMode, effect, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect2, 1, 0);
+            expect(WebGPUCacheRenderPipelineTree.GetNodeCounts().pipelineCount).toBe(3);
+
+            WebGPUCacheRenderPipelineTree.ReleaseEffect(effect.uniqueId);
+
+            expect(WebGPUCacheRenderPipelineTree.GetNodeCounts().pipelineCount).toBe(1);
+            expect(WebGPUCacheRenderPipelineTree.GetPipelines().every((path) => !path.includes(effect.uniqueId))).toBe(true);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect2, 1, 0);
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(3);
+        });
+    });
+
+    describe("preWarmPipeline", () => {
+        it("should return null when pipeline is already cached", () => {
+            // First, create the pipeline synchronously
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            // Pre-warming the same state should return null (already cached)
+            const result = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(result).toBeNull();
+            expect(device.createRenderPipelineAsync).not.toHaveBeenCalled();
+        });
+
+        it("should return a Promise on cache miss", () => {
+            const result = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(result).toBeInstanceOf(Promise);
+            expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+        });
+
+        it("should resolve with the compiled pipeline", async () => {
+            const promise = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(promise).not.toBeNull();
+            const pipeline = await promise!;
+            expect(pipeline).toBeDefined();
+            expect(pipeline.label).toBe("mock-pipeline-async");
+        });
+
+        it("should store the pipeline in cache after async completion", async () => {
+            const promise = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            await promise;
+
+            // Now getRenderPipeline should find it cached (no sync creation needed)
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            // createRenderPipeline (sync) should NOT have been called
+            expect(device.createRenderPipeline).not.toHaveBeenCalled();
+        });
+
+        it("should allow multiple pre-warms via Promise.all", async () => {
+            const effect2 = createMockEffect(2);
+            const effect3 = createMockEffect(3);
+
+            const promises: Promise<GPURenderPipeline>[] = [];
+
+            const p1 = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            if (p1) {
+                promises.push(p1);
+            }
+
+            const p2 = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect2, 1, 0);
+            if (p2) {
+                promises.push(p2);
+            }
+
+            const p3 = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect3, 1, 0);
+            if (p3) {
+                promises.push(p3);
+            }
+
+            expect(promises).toHaveLength(3);
+            expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(3);
+
+            await Promise.all(promises);
+
+            // All three should now be cached
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect2, 1, 0);
+            cache.getRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect3, 1, 0);
+
+            expect(device.createRenderPipeline).not.toHaveBeenCalled();
+        });
+
+        it("should create a pipeline configuration once while it is pending", async () => {
+            const p1 = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+            const p2 = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(p2).toBe(p1);
+            expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+            expect(WebGPUCacheRenderPipelineTree.NumPendingPipelines).toBe(1);
+
+            await p1;
+            expect(WebGPUCacheRenderPipelineTree.NumPendingPipelines).toBe(0);
+        });
+    });
+
+    describe("tryGetRenderPipeline", () => {
+        it("should return null while the pipeline is created asynchronously, then the cached pipeline", async () => {
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+
+            const pipeline = await cache.lastPendingPipeline!;
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBe(pipeline);
+            expect(device.createRenderPipeline).not.toHaveBeenCalled();
+        });
+
+        it("should share the creation started by preWarmPipeline", () => {
+            const prewarm = cache.preWarmPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            expect(cache.lastPendingPipeline).toBe(prewarm);
+            expect(device.createRenderPipelineAsync).toHaveBeenCalledTimes(1);
+        });
+
+        it("should report a failed creation and create the pipeline synchronously at the next miss", async () => {
+            vi.mocked(device.createRenderPipelineAsync).mockImplementationOnce(() => Promise.reject(new Error("invalid pipeline")));
+            const error = vi.spyOn(Logger, "Error").mockImplementation(() => {});
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            await expect(cache.lastPendingPipeline!).rejects.toThrow("invalid pipeline");
+            expect(error).toHaveBeenCalledTimes(1);
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).not.toBeNull();
+            expect(device.createRenderPipeline).toHaveBeenCalledTimes(1);
+            error.mockRestore();
+        });
+
+        it("should create the pipeline synchronously when the cache is disabled", () => {
+            cache.disabled = true;
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).not.toBeNull();
+            expect(device.createRenderPipelineAsync).not.toHaveBeenCalled();
+        });
+
+        it("should forget a pending creation when the cache is reset (a device change), and ignore it when it completes", async () => {
+            let resolve!: (pipeline: GPURenderPipeline) => void;
+            vi.mocked(device.createRenderPipelineAsync).mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            const late = cache.lastPendingPipeline!;
+            WebGPUCacheRenderPipelineTree.ResetCache();
+            expect(WebGPUCacheRenderPipelineTree.NumPendingPipelines).toBe(0);
+
+            const misses = WebGPUCacheRenderPipelineTree.NumCacheMiss;
+            resolve({ label: "from the previous device" } as unknown as GPURenderPipeline);
+            await late;
+            expect(WebGPUCacheRenderPipelineTree.NumCacheMiss).toBe(misses);
+        });
+
+        it("should neither report nor mark as failed a creation that fails after the cache was reset", async () => {
+            let reject!: (error: Error) => void;
+            vi.mocked(device.createRenderPipelineAsync).mockImplementationOnce(() => new Promise((_, r) => (reject = r)));
+            const error = vi.spyOn(Logger, "Error").mockImplementation(() => {});
+
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            const late = cache.lastPendingPipeline!;
+            WebGPUCacheRenderPipelineTree.ResetCache();
+            reject(new Error("device lost"));
+            await expect(late).rejects.toThrow("device lost");
+            expect(error).not.toHaveBeenCalled();
+
+            // the next miss is created asynchronously again, not synchronously as after a failure
+            expect(cache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0)).toBeNull();
+            expect(device.createRenderPipeline).not.toHaveBeenCalled();
+            error.mockRestore();
+        });
+    });
+
+    describe("the creations an engine waits for", () => {
+        // a WebGPU engine that opts in to asynchronous pipeline creation, with its own cache (one per engine, on its own device), and
+        // what it resets when its device is lost
+        const newEngine = (engineCache: WebGPUCacheRenderPipelineTree) =>
+            Object.assign(Object.create(WebGPUEngine.prototype), {
+                asynchronousPipelineCreation: true,
+                _cacheRenderPipeline: engineCache,
+                _snapshotPendingPipelines: new Set(),
+                _pendingPipelinesGeneration: 0,
+            }) as WebGPUEngine;
+        const newCache = () => {
+            const engineCache = new WebGPUCacheRenderPipelineTree(createMockDevice(), createMockVertexBuffer());
+            engineCache.reset();
+            return engineCache;
+        };
+        // the next asynchronous creation on the cache's device completes when the test says so
+        const nextCreation = (engineCache: WebGPUCacheRenderPipelineTree) => {
+            let resolve!: (pipeline: GPURenderPipeline) => void;
+            vi.mocked(engineCache["_device"].createRenderPipelineAsync).mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+            return async () => {
+                resolve({ label: "created" } as unknown as GPURenderPipeline);
+                await new Promise((r) => setTimeout(r, 0));
+            };
+        };
+        const draw = (engineCache: WebGPUCacheRenderPipelineTree) => engineCache.tryGetRenderPipeline(Constants.MATERIAL_TriangleFillMode, effect, 1, 0);
+
+        it("keeps an engine ready while another engine creates a pipeline it does not draw", async () => {
+            const other = newCache();
+            const engines = [newEngine(cache), newEngine(other)];
+            const complete = nextCreation(cache);
+
+            // a draw of the first engine waits for its pipeline
+            expect(draw(cache)).toBeNull();
+            expect(engines.map((engine) => engine.areAllEffectsReady())).toEqual([false, true]);
+            // the creations of all the engines, for diagnostics
+            expect(WebGPUCacheRenderPipelineTree.NumPendingPipelines).toBe(1);
+
+            await complete();
+            expect(engines.map((engine) => engine.areAllEffectsReady())).toEqual([true, true]);
+            expect(WebGPUCacheRenderPipelineTree.NumPendingPipelines).toBe(0);
+        });
+
+        it("makes an engine wait for a pipeline another engine is creating once it draws it too", async () => {
+            const other = newCache();
+            const engines = [newEngine(cache), newEngine(other)];
+            const complete = nextCreation(cache);
+
+            expect(draw(cache)).toBeNull();
+            // the second engine draws the same pipeline configuration: it shares the creation, and waits for it
+            expect(draw(other)).toBeNull();
+            expect(other.lastPendingPipeline).toBe(cache.lastPendingPipeline);
+            expect(engines.map((engine) => engine.areAllEffectsReady())).toEqual([false, false]);
+
+            await complete();
+            expect(engines.map((engine) => engine.areAllEffectsReady())).toEqual([true, true]);
+        });
+
+        it("forgets the creations an engine waits for when its device is lost, and a creation that completes after it", async () => {
+            const engine = newEngine(cache);
+            const complete = nextCreation(cache);
+            expect(draw(cache)).toBeNull();
+            expect(engine.areAllEffectsReady()).toBe(false);
+
+            // what the engine resets when its device is lost (WebGPUEngine._restoreEngineAfterContextLost)
+            WebGPUCacheRenderPipelineTree.ResetCache();
+            (engine as unknown as { _forgetPendingPipelines: () => void })._forgetPendingPipelines();
+            expect(engine.areAllEffectsReady()).toBe(true);
+
+            // a draw waits again, for a new creation: the late completion of the forgotten one does not end it
+            const completeAgain = nextCreation(cache);
+            expect(draw(cache)).toBeNull();
+            await complete();
+            expect(engine.areAllEffectsReady()).toBe(false);
+            await completeAgain();
+            expect(engine.areAllEffectsReady()).toBe(true);
+        });
+    });
+});
