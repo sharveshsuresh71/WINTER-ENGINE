@@ -1,6 +1,7 @@
 // Gameplay character controller: turns player intent into motion through CharacterMotor.
 // Pure functions over plain state, so the same code runs in tests and in the engine loop.
 import { CharacterMotor, type CharacterMotorOptions, type MotorQuery, type MotorVec3 } from '../runtime/character-motor.js';
+import { profiler } from '../../engine/profiler.js';
 
 export interface ControllerInput {
   /** Strafe: -1 (left) .. 1 (right). */
@@ -55,6 +56,7 @@ export function stepController(
   config: ControllerConfig,
 ): ControllerState {
   if (!(dt > 0)) return state;
+  profiler.begin("character_step");
   const motor = new CharacterMotor(config.motor);
   const speed = input.sprint ? config.sprintSpeed : config.walkSpeed;
   const [dx, dz] = moveDirection(input, yaw);
@@ -72,7 +74,7 @@ export function stepController(
   // Vertical velocity is the integrated value, not the snapped position delta: a floor snap
   // would otherwise look like a huge fall speed and be fed back into the next frame.
   const inv = 1 / dt;
-  return {
+  const resultState: ControllerState = {
     position: result.position,
     velocity: [
       (result.position[0] - state.position[0]) * inv,
@@ -83,4 +85,6 @@ export function stepController(
     groundNormal: result.groundNormal,
     blocked: result.blocked,
   };
+  profiler.end("character_step");
+  return resultState;
 }

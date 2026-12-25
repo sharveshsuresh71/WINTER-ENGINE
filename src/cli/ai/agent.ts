@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { chat, type ProviderConfig, type ChatMessage } from "./provider.js";
 import { readProjectFile, writeProjectFiles, type Approver, ToolResult } from "./tools.js";
 import { applyOps } from "./engine-ops.js";
+import { profiler } from "../../engine/profiler.js";
 
 export interface AgentOptions {
   provider: ProviderConfig;
@@ -57,17 +58,20 @@ export async function runAgent(goal: string, opts: AgentOptions): Promise<AgentR
   const messages: ChatMessage[] = [{ role: "system", content: SYSTEM }, { role: "user", content: goal }];
   const changed: string[] = [];
   for (let step = 1; step <= maxSteps; step++) {
+    profiler.begin("agent_step");
     const reply = await chat(opts.provider, messages, { fetchImpl: opts.fetchImpl });
     messages.push({ role: "assistant", content: reply.text });
     let action;
     try { action = parseAction(reply.text); }
     catch (err) {
       messages.push({ role: "user", content: `error: ${(err as Error).message}. Reply with one JSON object.` });
+      profiler.end("agent_step");
       continue;
     }
-    if ("done" in action) return { done: true, summary: action.done, steps: step, changed };
+    if ("done" in action) { profiler.end("agent_step"); return { done: true, summary: action.done, steps: step, changed }; }
     const result = await execTool(action.tool, action.input, opts, changed);
     messages.push({ role: "user", content: `tool result: ${JSON.stringify(result)}` });
+    profiler.end("agent_step");
   }
   return { done: false, summary: "step limit reached", steps: maxSteps, changed };
 }

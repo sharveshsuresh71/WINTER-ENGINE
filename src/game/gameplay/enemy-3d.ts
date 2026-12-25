@@ -6,6 +6,7 @@ import { Health, meleeHit, type V3 } from "./combat.js";
 import { arrive, type Vec2 } from "../ai/steering.js";
 import { navMeshFromTriangles, type NavMesh, type Vec3 } from "../recast-navigation/index.js";
 import type { World3D } from "../../physics/world3d.js";
+import { profiler } from "../../engine/profiler.js";
 
 export interface Enemy3DConfig {
   maxSpeed: number;        // m/s
@@ -66,6 +67,7 @@ export class Enemy3D {
 
   /** Advances the enemy by `dt` seconds against `target` (feet position) and the target's health. */
   step(dt: number, world: World3D, target: V3 | null, health: Health | null): Enemy3DStep {
+    profiler.begin("enemy_step");
     const step = Math.max(0, Number.isFinite(dt) ? dt : 0);
     this.now += step;
     const eh = this.config.eyeHeight ?? 1.2;
@@ -112,7 +114,9 @@ export class Enemy3D {
       );
       if (hit) damageApplied = health.damage(this.config.damage, this.now).applied;
     }
-    return { state: update.state, visible, swung: update.attack, hit, damageApplied, pathing };
+    const result = { state: update.state, visible, swung: update.attack, hit, damageApplied, pathing };
+    profiler.end("enemy_step");
+    return result;
   }
 
   /** True when no solid body lies between the two points (a Jolt raycast; the target itself is not a body). */

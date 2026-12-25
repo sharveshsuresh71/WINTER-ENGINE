@@ -14,6 +14,7 @@ import { FixedLoop } from "../core/loop.js";
 import { World } from "../core/ecs.js";
 import { KNOWN_COMPONENTS, loadWorldFromScene, serializeWorld, type Scene } from "../core/scene.js";
 import { createWorld3D, type World3D } from "../physics/world3d.js";
+import { profiler } from "./profiler.js";
 
 export type EngineState = "created" | "running" | "stopped" | "error" | "destroyed";
 
@@ -91,12 +92,16 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
   const now = () => performance.now() / 1000;
 
   function fixedStep(dt: number): void {
+    profiler.begin("fixed_step");
     world.update(dt);
     for (const hook of [...fixedHooks]) hook(dt);
     physicsWorld?.step(dt);
+    profiler.end("fixed_step");
   }
   function renderStep(alpha: number): void {
+    profiler.begin("render_step");
     for (const hook of [...renderHooks]) hook(alpha, frameDt);
+    profiler.end("render_step");
   }
   const loop = new FixedLoop({ step: fixedTimestep, maxFrame, update: fixedStep, render: renderStep, now });
 
@@ -123,13 +128,16 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
   }
 
   function runFrame(elapsed: number): void {
+    profiler.begin("frame");
     frameDt = Math.min(Math.max(elapsed, 0), maxFrame);
     try {
       loop.frame(elapsed);
     } catch (error) {
+      profiler.end("frame");
       fail(error);
       throw error;
     }
+    profiler.end("frame");
   }
 
   function onAnimationFrame(): void {

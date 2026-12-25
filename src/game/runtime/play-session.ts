@@ -1,4 +1,5 @@
 import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc } from '../../physics/world3d.js';
+import { profiler } from '../../engine/profiler.js';
 
 /**
  * Play mode, shared by the engine and the desktop editor.
@@ -155,6 +156,7 @@ export class PlaySession {
 
   /** Advances the simulation by `dt` seconds (clamped to MAX_STEP_SECONDS). */
   step(dt: number, input: PlayInput = {}): void {
+    profiler.begin("play_session_step");
     const world = this.worldRef;
     if (!world) throw new Error('Play session is not active');
     const step = Math.min(MAX_STEP_SECONDS, Math.max(0, Number.isFinite(dt) ? dt : 0));
@@ -180,6 +182,7 @@ export class PlaySession {
         scale: this.scales.get(this.characterId) ?? [1, 1, 1],
       });
     }
+    profiler.end("play_session_step");
   }
 
   /** Requests a jump outside step(), for input that arrives between frames. */

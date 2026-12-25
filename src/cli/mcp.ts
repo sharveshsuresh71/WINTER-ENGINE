@@ -1,14 +1,17 @@
-// Minimal newline-delimited JSON-RPC over stdio, enough for MCP clients to
-// list and call WINTER ENGINE's tools. Tools only read project files; they never run
-// arbitrary commands.
+// WINTER ENGINE MCP server — newline-delimited JSON-RPC over stdio.
+// Provides MCP clients with read and controlled write access to engine tools.
+// Tools only operate inside the project folder; they never run arbitrary commands.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { relative } from "node:path";
 import { createInterface } from "node:readline";
 import { VERSION } from "./version.js";
 import { safeTarget } from "./apply.js";
 import { z } from "../vendor/zod/index.js";
+import { profiler } from "../engine/profiler.js";
 
 const ReadFileArgs = z.object({ path: z.string().min(1) }).strict();
+const ScenePathArgs = z.object({ scene: z.string().min(1).optional() }).strict();
+const EntityArgs = z.object({ scene: z.string().min(1).optional(), id: z.number().int().nonnegative() }).strict();
 
 const TOOLS = [
   {
@@ -26,9 +29,51 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "winter_inspect_scene",
+    description: "Inspect a WINTER scene file: entities, components, and metadata.",
+    inputSchema: {
+      type: "object",
+      properties: { scene: { type: "string", description: "Relative path to scene JSON (default: scenes/main.scene.json)" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "winter_list_scenes",
+    description: "List all scene files in the project.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "winter_inspect_entity",
+    description: "Inspect a specific entity in a scene by ID.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        scene: { type: "string", description: "Relative path to scene JSON" },
+        id: { type: "number", description: "Entity ID" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "winter_profiler_report",
+    description: "Get performance profiling data: frame times, operation timings, and bottlenecks.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "winter_list_tools",
+    description: "List all AI engine tools with their schemas and permission levels.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ];
 
-export async function callTool(project: string, name: string | undefined, args: { path?: unknown } = {}): Promise<unknown> {
+function readScene(project: string, scene: string): Promise<unknown> {
+  const target = safeTarget(project, scene);
+  return readFile(target, "utf8").then((c) => JSON.parse(c));
+}
+
+export async function callTool(project: string, name: string | undefined, args: unknown = {}): Promise<unknown> {
   if (name === "winter_project_info") {
     const entries = await readdir(project);
     return { root: project, entries: entries.sort() };
@@ -40,6 +85,57 @@ export async function callTool(project: string, name: string | undefined, args: 
     const info = await stat(target);
     if (info.size > 512 * 1024) throw new Error("File too large (limit 512 KB).");
     return { path: relative(project, target), content: await readFile(target, "utf8") };
+  }
+  if (name === "winter_inspect_scene") {
+    const parsed = ScenePathArgs.safeParse(args ?? {});
+    if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues[0].message}`);
+    const scene = parsed.data.scene ?? "scenes/main.scene.json";
+    const content = (await readScene(project, scene)) as { entities?: unknown[] };
+    const entities = content.entities ?? [];
+    return {
+      scene,
+      entity_count: entities.length,
+      entities: entities.map((e: unknown) => {
+        const ent = e as { id?: number; name?: string; parent?: unknown };
+        return { id: ent.id, name: ent.name, parent: ent.parent };
+      }),
+    };
+  }
+  if (name === "winter_list_scenes") {
+    const manifestPath = safeTarget(project, "winter.project.json");
+    try {
+      const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      const scenes = manifest.scenes ?? [];
+      return { scenes };
+    } catch {
+      return { scenes: [], error: "No winter.project.json found" };
+    }
+  }
+  if (name === "winter_inspect_entity") {
+    const parsed = EntityArgs.safeParse(args ?? {});
+    if (!parsed.success) throw new Error(`Invalid arguments: ${parsed.error.issues[0].message}`);
+    const scene = parsed.data.scene ?? "scenes/main.scene.json";
+    const content = (await readScene(project, scene)) as { entities?: unknown[] };
+    const entities = content.entities ?? [];
+    const entity = (entities as unknown[]).find((e: unknown) => (e as { id?: number }).id === parsed.data.id);
+    if (!entity) throw new Error(`Entity ${parsed.data.id} not found in ${scene}`);
+    return { entity };
+  }
+  if (name === "winter_profiler_report") {
+    return profiler.report();
+  }
+  if (name === "winter_list_tools") {
+    return {
+      tools: [
+        { name: "winter_project_info", permission: "read-only" },
+        { name: "winter_read_file", permission: "read-only" },
+        { name: "winter_inspect_scene", permission: "read-only" },
+        { name: "winter_list_scenes", permission: "read-only" },
+        { name: "winter_inspect_entity", permission: "read-only" },
+        { name: "winter_profiler_report", permission: "read-only" },
+        { name: "winter_list_tools", permission: "read-only" },
+      ],
+    };
   }
   throw new Error(`Unknown tool: ${name}`);
 }
@@ -57,7 +153,7 @@ export function startStdioServer(project: string): void {
   const rl = createInterface({ input: process.stdin });
   rl.on("line", async line => {
     if (!line.trim()) return;
-    let msg: { id?: Id; method?: string; params?: { name?: string; arguments?: { path?: unknown } } };
+    let msg: { id?: Id; method?: string; params?: { name?: string; arguments?: unknown } };
     try { msg = JSON.parse(line); } catch { return; }
     const { id, method, params } = msg;
     if (method === "initialize") {
