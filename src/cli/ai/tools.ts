@@ -31,7 +31,7 @@ export async function readProjectFile(project: string, input: unknown): Promise<
 export async function writeProjectFiles(project: string, input: unknown, approve: Approver): Promise<ToolResult> {
   const { files } = WriteFilesInput.parse(input);
   const seen = new Set<string>();
-  const plan = files.map((f) => {
+  const plan: { path: string; target: string; content: string }[] = files.map((f) => {
     const target = safeTarget(project, f.path);
     if (seen.has(target)) throw new Error(`duplicate path in change: ${f.path}`);
     seen.add(target);

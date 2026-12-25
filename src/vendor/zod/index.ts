@@ -1,3 +1,3 @@
-import * as z from "./external.js";
-export * from "./external.js";
+import * as z from "./v4/classic/external.js";
+export * from "./v4/classic/external.js";
 export { z };
