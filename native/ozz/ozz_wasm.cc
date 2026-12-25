@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "ozz/animation/runtime/animation.h"
+#include "ozz/animation/runtime/blending_job.h"
 #include "ozz/animation/runtime/local_to_model_job.h"
 #include "ozz/animation/runtime/sampling_job.h"
 #include "ozz/animation/runtime/skeleton.h"
@@ -146,6 +147,63 @@ OZ_EXPORT int oz_sampler_sample(void* handle, float time, float* out) {
   for (size_t j = 0; j < sampler->models.size(); ++j) {
     for (int c = 0; c < 4; ++c) {
       ozz::math::StorePtrU(sampler->models[j].cols[c], out + j * 16 + c * 4);
+    }
+  }
+  return 1;
+}
+
+// Blends several sampled clips into one pose. Each sampler is sampled at its own time, the
+// poses are mixed with the given weights (normalised by ozz), and the result is converted to
+// model space. `samplers`, `times` and `weights` each hold `count` entries; all samplers must
+// share `skeleton`. `out` must hold joint_count * 16 floats. Returns 1 on success, 0 on failure.
+OZ_EXPORT int oz_blend(void* skeleton_handle, void* const* samplers, const float* times,
+                       const float* weights, int count, float* out) {
+  auto* skeleton = static_cast<ozz::animation::Skeleton*>(skeleton_handle);
+  if (!skeleton || !samplers || !times || !weights || !out || count <= 0) return 0;
+
+  // Each layer samples into its own buffer: the same sampler may appear in several layers.
+  std::vector<ozz::animation::BlendingJob::Layer> layers(static_cast<size_t>(count));
+  std::vector<std::vector<ozz::math::SoaTransform>> poses(
+      static_cast<size_t>(count), std::vector<ozz::math::SoaTransform>(skeleton->num_soa_joints()));
+  for (int i = 0; i < count; ++i) {
+    auto* s = static_cast<Sampler*>(samplers[i]);
+    if (!s || s->skeleton != skeleton) return 0;
+
+    const float duration = s->animation->duration();
+    float ratio = 0.f;
+    if (duration > 0.f) {
+      float wrapped = std::fmod(times[i], duration);
+      if (wrapped < 0.f) wrapped += duration;
+      ratio = wrapped / duration;
+    }
+    ozz::animation::SamplingJob sample;
+    sample.animation = s->animation;
+    sample.context = &s->context;
+    sample.ratio = ratio;
+    sample.output = ozz::make_span(poses[static_cast<size_t>(i)]);
+    if (!sample.Run()) return 0;
+
+    layers[static_cast<size_t>(i)].transform = ozz::make_span(poses[static_cast<size_t>(i)]);
+    layers[static_cast<size_t>(i)].weight = weights[i];
+  }
+
+  std::vector<ozz::math::SoaTransform> blended(skeleton->num_soa_joints());
+  ozz::animation::BlendingJob blend;
+  blend.rest_pose = skeleton->joint_rest_poses();
+  blend.layers = ozz::make_span(layers);
+  blend.output = ozz::make_span(blended);
+  if (!blend.Run()) return 0;
+
+  std::vector<ozz::math::Float4x4> models(skeleton->num_joints());
+  ozz::animation::LocalToModelJob to_model;
+  to_model.skeleton = skeleton;
+  to_model.input = ozz::make_span(blended);
+  to_model.output = ozz::make_span(models);
+  if (!to_model.Run()) return 0;
+
+  for (size_t j = 0; j < models.size(); ++j) {
+    for (int c = 0; c < 4; ++c) {
+      ozz::math::StorePtrU(models[j].cols[c], out + j * 16 + c * 4);
     }
   }
   return 1;
