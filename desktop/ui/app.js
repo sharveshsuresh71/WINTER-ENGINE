@@ -855,6 +855,9 @@ function refreshAll() {
   refreshTree();
   refreshInspector();
   refreshStatus();
+  // Undo / Redo button enabled state follows the command history.
+  $("btnUndo").disabled = isPlaying() || !history.canUndo;
+  $("btnRedo").disabled = isPlaying() || !history.canRedo;
 }
 
 // Number fields: accept only finite numbers, otherwise restore the stored value.
@@ -1123,174 +1126,11 @@ window.addEventListener("resize", requestRender);
 window.addEventListener("error", (ev) => log(`Unexpected error: ${ev.message}`, "error"));
 window.addEventListener("unhandledrejection", (ev) => log(`Unexpected error: ${errText(ev.reason)}`, "error"));
 
-// ============================================================
-// AI Assistant State
-// ============================================================
-let aiState = {
-  chatId: 0,
-  messages: [], // [{id, role, content, timestamp}]
-  isThinking: false,
-  tokenUsage: { prompt: 0, completion: 0 },
-  pendingEdit: null, // {filePath, newContent, approvalNeeded: true}
-  apiConfig: null, // {provider, modelId, baseUrl}
-};
+// Undo / Redo buttons. Ctrl+Z / Ctrl+Y also work; the buttons make the
+// workflow visible and discoverable without a keyboard.
+$("btnUndo").addEventListener("click", run(async () => stepHistory("undo")));
+$("btnRedo").addEventListener("click", run(async () => stepHistory("redo")));
 
-// Load AI settings from Tauri on startup
-async function loadAISettings() {
-  try {
-    const config = await invoke("ai_load_settings", {});
-    aiState.apiConfig = JSON.parse(config);
-    renderAIStatus();
-  } catch (e) {
-    log(`Failed to load AI settings: ${errText(e)}`, "warn");
-  }
-}
-
-// Render AI status in the UI
-function renderAIStatus() {
-  const btnAI = $("btnAI");
-  if (!btnAI) return;
-  if (aiState.apiConfig && aiState.apiConfig.provider) {
-    btnAI.textContent = `AI: ${aiState.apiConfig.provider}`;
-    btnAI.style.display = "inline-block";
-  } else {
-    btnAI.style.display = "none";
-  }
-}
-
-// Toggle AI assistant panel
-function toggleAIAssistant() {
-  const panel = $("aiAssistant");
-  const display = panel.style.display;
-  panel.style.display = display === "none" ? "block" : "none";
-  if (display === "none") {
-    $("aiInput").focus();
-  }
-}
-
-// Send a message to the AI assistant
-async function sendAIMessage() {
-  const input = $("aiInput");
-  const message = input.value.trim();
-  if (!message) return;
-  input.value = "";
-
-  // Add user message to chat
-  addAIMessage("user", message);
-
-  // Show thinking state
-  aiState.isThinking = true;
-  addAIMessage("assistant", "Thinking...", true);
-  renderAI();
-
-  try {
-    // Prepare context with project info
-    let context = "";
-    if (state.manifest) {
-      context += `Project: ${state.manifest.name}\n`;
-      context += `Engine: ${state.manifest.engine_version || "WINTER"}\n`;
-    }
-    if (state.scene) {
-      context += `Scene: ${state.scene.name}\n`;
-      context += `Entities: ${state.scene.entities.length}\n`;
-    }
-    if (state.root) {
-      context += `Root: ${state.root}\n`;
-    }
-
-    // Call the AI generate code Tauri command
-    const prompt = `You are an AI assistant for WINTER ENGINE, a Three.js + Vite + TypeScript game engine. ${context}The user wants: ${message}`;
-
-    const response = await invoke("ai_generate_code", { prompt, context });
-    const result = JSON.parse(response);
-
-    // Handle different response types
-    if (result.includes("Code generation requested")) {
-      // Show code generation result
-      addAIMessage("assistant", result, false);
-    } else if (result.includes("Code explanation requested")) {
-      addAIMessage("assistant", result, false);
-    } else if (result.includes("File edit requested")) {
-      // Show file edit approval dialog
-      showFileEditApproval(result);
-    } else {
-      addAIMessage("assistant", result, false);
-    }
-  } catch (e) {
-    const errorMsg = `Error: ${errText(e)}`;
-    addAIMessage("assistant", errorMsg, false);
-    log(errorMsg, "error");
-  } finally {
-    aiState.isThinking = false;
-    renderAI();
-  }
-}
-
-// Add a message to the AI chat
-function addAIMessage(role, content, isThinking = false) {
-  const id = `msg-${aiState.chatId}-${Date.now()}`;
-  const msgDiv = document.createElement("div");
-  msgDiv.className = `ai-message ai-message-${role}`;
-  msgDiv.id = id;
-  msgDiv.style.alignSelf = role === "assistant" ? "flex-end" : "flex-start";
-  msgDiv.innerHTML = `
-    <div style="margin-bottom: 4px; font-size: 12px; color: var(--muted);">${new Date().toLocaleTimeString()}</div>
-    <div style="padding: 8px; border-radius: 8px; max-width: 80%;">${content}</div>
-  `;
-  const aiMessages = $("aiMessages");
-  aiMessages.appendChild(msgDiv);
-  aiMessages.scrollTop = aiMessages.scrollHeight;
-  aiState.chatId++;
-  return id;
-}
-
-// Show file edit approval dialog
-function showFileEditApproval(editInfo) {
-  const msg = editInfo.includes("File edit requested") 
-    ? editInfo.replace("File edit requested: ", "") 
-    : editInfo;
-  
-  if (window.confirm(`The AI wants to edit a file:\n${msg}\n\nApprove this edit?`)) {
-    // User approved - get the pending edit info from the AI response
-    // In a full implementation, the AI would provide the file path and new content
-    addAIMessage("system", "Edit approved - applying changes...", false);
-    // TODO: Apply the edit via Tauri command
-  } else {
-    addAIMessage("system", "Edit rejected by user.", false);
-  }
-}
-
-// Handle AI send button
-$("aiSend").addEventListener("click", sendAIMessage);
-
-// Handle Enter key in AI input
-$("aiInput").addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter" && !ev.shiftKey) {
-    ev.preventDefault();
-    sendAIMessage();
-  }
-});
-
-// Handle New Chat button
-$("aiNewChat").addEventListener("click", () => {
-  aiState.messages = [];
-  const aiMessages = $("aiMessages");
-  aiMessages.innerHTML = "";
-  aiState.chatId = 0;
-});
-
-// Handle AI toggle button
-$("btnAI").addEventListener("click", toggleAIAssistant);
-
-// Handle close button
-$("btnCloseAI").addEventListener("click", toggleAIAssistant);
-
-// Load AI settings on startup
-loadAISettings();
-
-// ============================================================
-// Existing code - refreshAll and animation frame
-// ============================================================
 refreshAll();
 log("WINTER ENGINE editor ready. Create or open a project to begin.");
 requestAnimationFrame(frame);

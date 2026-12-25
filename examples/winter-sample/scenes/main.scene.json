@@ -39,7 +39,11 @@
       "name": "Hero",
       "parent": null,
       "transform": { "position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
-      "mesh": null,
+      "mesh": "assets/characters/CesiumMan/CesiumMan.glb",
+      "animation": {
+        "skeleton": "assets/characters/CesiumMan/skeleton.ozz",
+        "clip": "assets/characters/CesiumMan/clip_animation_0.ozz"
+      },
       "character": { "radius": 0.4, "halfHeight": 0.9, "moveSpeed": 4, "jumpSpeed": 6 }
     },
     {
@@ -47,7 +51,11 @@
       "name": "Enemy",
       "parent": null,
       "transform": { "position": [6, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
-      "mesh": null,
+      "mesh": "assets/characters/CesiumMan/CesiumMan.glb",
+      "animation": {
+        "skeleton": "assets/characters/CesiumMan/skeleton.ozz",
+        "clip": "assets/characters/CesiumMan/clip_animation_0.ozz"
+      },
       "enemy": {
         "speed": 3,
         "detectRange": 12,
