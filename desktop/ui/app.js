@@ -10,6 +10,9 @@ import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
 import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
+import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
+import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
+import { Health } from "./engine/game/gameplay/combat.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
@@ -38,6 +41,8 @@ const state = {
   root: null, manifest: null, scenePath: null, scene: null,
   selected: null, dirty: false, assets: [],
   gpu: new Map(), loading: new Map(), failed: new Set(),
+  models: new Map(),      // parsed glTF per asset path; Play reads skins from here
+  skinnedDraws: 0,        // skinned primitives drawn with an Ozz palette in the last frame
   stats: { drawn: 0, culled: 0 },
   worldDirty: true, worlds: new Map(),
 };
@@ -46,6 +51,11 @@ const state = {
 const play = {
   session: null,    // engine PlaySession while playing; owns the Jolt world and simulated poses
   snapshot: null,   // scene copy restored on Stop
+  anims: new Map(), // entity id -> PlayAnimation (Ozz character) for entities with `animation`
+  enemies: new Map(),   // entity id -> { name, scale, enemy: Enemy3D } for entities with `enemy`
+  enemyPoses: new Map(),// entity id -> simulated pose of an enemy (enemies have no physics body)
+  heroHealth: null,     // Health of the player character while an enemy scene plays
+  heroDefeated: false,
   keys: new Set(),
   last: 0,          // timestamp of the previous frame
   audio: null,      // AudioEngine while playing
@@ -158,7 +168,7 @@ function computeWorlds() {
   const out = new Map();
   const world = (e) => {
     if (out.has(e.id)) return out.get(e.id);
-    const ov = isPlaying() ? play.session.overrides.get(e.id) : null;
+    const ov = isPlaying() ? (play.session.overrides.get(e.id) ?? play.enemyPoses.get(e.id)) : null;
     let m = ov ? matrixFrom(ov.position, ov.rotation, ov.scale)
                : matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
     const parent = e.parent == null ? null : byId.get(e.parent);
@@ -189,6 +199,7 @@ function loadAsset(rel) {
     const model = parseGltf(bytes);
     const gpu = await uploadModel(renderer.gl, model, textureCache);
     if (root !== state.root) { gpu.dispose(); return null; }
+    state.models.set(rel, model);
     for (const w of gpu.warnings) log(`${rel}: ${w}`, "warn");
     state.gpu.set(rel, gpu);
     requestRender();
@@ -206,6 +217,7 @@ function loadAsset(rel) {
 function frame() {
   if (!needsRender) { requestAnimationFrame(frame); return; }
   needsRender = false;
+  let skinnedThisFrame = 0;
   renderer.resize();
   updateCamera();
   renderer.beginFrame(camera, light);
@@ -216,16 +228,21 @@ function frame() {
       const gpu = state.gpu.get(e.mesh);
       if (!gpu) { loadAsset(e.mesh); continue; }
       const m = worlds.get(e.id);
+      // During Play, an Ozz-animated character draws its skinned primitives with the live palette.
+      const anim = isPlaying() ? play.anims.get(e.id) : undefined;
       for (const p of gpu.primitives) {
-        renderer.drawMesh(p.mesh, m, {
+        const boneMatrices = anim && p.skin !== undefined ? anim.palette : undefined;
+        const drawn = renderer.drawMesh(p.mesh, m, {
           color: p.color, texture: p.texture, normalTexture: p.normalTexture,
           metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture,
-          metallic: p.metallic, roughness: p.roughness, emissive: p.emissive,
+          metallic: p.metallic, roughness: p.roughness, emissive: p.emissive, boneMatrices,
         });
+        if (drawn && boneMatrices) skinnedThisFrame++;
       }
     }
   }
   state.stats = renderer.endFrame();
+  state.skinnedDraws = skinnedThisFrame;
   refreshStatus();
   requestAnimationFrame(frame);
 }
@@ -272,19 +289,109 @@ async function startPlay() {
 
   const snapshot = structuredClone(state.scene);
   const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0] });
+  let anims = new Map();
   let audioEngine = null;
+  let enemyStart;
   try {
+    anims = await startAnimations();
+    enemyStart = startEnemies(entities, session);
     audioEngine = await startAudio();
   } catch (err) {
+    for (const a of anims.values()) a.dispose();
     session.stop();
     throw err;
   }
-  Object.assign(play, { session, snapshot, keys: new Set(), last: performance.now(), audio: audioEngine });
+  Object.assign(play, {
+    session, snapshot, anims, keys: new Set(), last: performance.now(), audio: audioEngine,
+    enemies: enemyStart.enemies, enemyPoses: enemyStart.poses, heroHealth: enemyStart.heroHealth, heroDefeated: false,
+  });
   document.body.dataset.mode = "play";
   document.activeElement?.blur(); // keep Space from activating the focused toolbar button
   log(`Play started: ${entities.length} physics entit${entities.length === 1 ? "y" : "ies"}. Esc stops.`);
   refreshAll();
   requestAnimationFrame(playTick);
+}
+
+// Ozz runtime, loaded once per editor session from the copied wasm module.
+let ozzRuntimePromise = null;
+function ozzRuntime() {
+  ozzRuntimePromise ??= OzzRuntime.create(new URL("./engine/wasm/ozz.wasm", import.meta.url)).catch((err) => {
+    ozzRuntimePromise = null;
+    throw err;
+  });
+  return ozzRuntimePromise;
+}
+
+// Builds the Ozz character for each entity with an `animation` component. Each one must have a
+// mesh whose glTF skin the Ozz archives match (joint count, pose match, index range); otherwise Play
+// stops with the reason instead of drawing a wrong pose.
+async function startAnimations() {
+  const animated = state.scene.entities.filter((e) => e.animation);
+  const anims = new Map();
+  if (animated.length === 0) return anims;
+  const runtime = await ozzRuntime();
+  try {
+    for (const e of animated) {
+      const { skeleton, clip } = e.animation;
+      if (!e.mesh) throw new Error(`"${e.name}" has an animation but no mesh to skin`);
+      await loadAsset(e.mesh);
+      const model = state.models.get(e.mesh);
+      if (!model) throw new Error(`"${e.name}": ${e.mesh} did not load`);
+      const skinned = model.primitives.filter((p) => p.skin !== undefined);
+      if (skinned.length === 0) throw new Error(`"${e.name}": ${e.mesh} has no skinned mesh`);
+      const skinIndex = skinned[0].skin;
+      if (skinned.some((p) => p.skin !== skinIndex)) throw new Error(`"${e.name}": ${e.mesh} uses more than one skin`);
+      const skeletonBytes = new Uint8Array(await invoke("asset_read", { path: state.root, asset: skeleton }));
+      const clipBytes = new Uint8Array(await invoke("asset_read", { path: state.root, asset: clip }));
+      const anim = PlayAnimation.create(
+        runtime, skeletonBytes, clipBytes, model.skins[skinIndex],
+        skinned.map((p) => ({ joints: p.mesh.joints, weights: p.mesh.weights })),
+      );
+      anim.player.play();   // the clip loops from Play start until Stop
+      anims.set(e.id, anim);
+      log(`"${e.name}" animated by Ozz: ${anim.jointCount} joints, ${anim.player.duration.toFixed(2)} s clip`);
+    }
+  } catch (err) {
+    for (const a of anims.values()) a.dispose();
+    throw err;
+  }
+  return anims;
+}
+
+// Hero health for enemy scenes, and the damage a melee hit does to it is set by each enemy.
+const HERO_HEALTH = 100;
+const HERO_IFRAMES = 0.3;
+
+// Builds the enemies for Play. Enemies need a player character (their target). The navmesh comes from
+// the scene's static box tops at the enemies' ground height, so walls are not walked on.
+function startEnemies(physicsEntities, session) {
+  const result = { enemies: new Map(), poses: new Map(), heroHealth: null };
+  const list = state.scene.entities.filter((e) => e.enemy);
+  if (list.length === 0) return result;
+  if (session.characterEntityId == null) throw new Error("enemies need a player character in the scene");
+  const boxes = physicsEntities
+    .filter((p) => p.body && p.body.motion === "static" && p.body.shape === "box")
+    .map((p) => ({
+      center: p.position,
+      halfExtents: (p.body.halfExtents ?? [0.5, 0.5, 0.5]).map((h, i) => h * p.scale[i]),
+    }));
+  const groundY = list[0].transform.position[1];
+  const nav = navMeshFromTops(boxes, groundY);
+  for (const e of list) {
+    const en = e.enemy;
+    const [x, y, z] = e.transform.position;
+    const r = en.patrolRadius ?? 0;
+    const patrolPoints = r > 0 ? [{ x: x - r, y: z }, { x: x + r, y: z }] : [{ x, y: z }];
+    const enemy = new Enemy3D({
+      maxSpeed: en.speed, detectRange: en.detectRange, loseRange: en.loseRange, attackRange: en.attackRange,
+      attackCooldown: en.attackCooldown, damage: en.damage, patrolPoints,
+    }, [x, y, z], nav);
+    result.enemies.set(e.id, { name: e.name, scale: [...e.transform.scale], enemy });
+    result.poses.set(e.id, { position: [x, y, z], rotation: [0, 0, 0, 1], scale: [...e.transform.scale] });
+  }
+  result.heroHealth = new Health(HERO_HEALTH, HERO_IFRAMES);
+  log(`${list.length} enem${list.length === 1 ? "y" : "ies"} active; navmesh from ${nav.polygons().length} walkable polygons`);
+  return result;
 }
 
 // Loads every sound in the scene and starts it. Without Web Audio the scene still plays, silently.
@@ -327,6 +434,9 @@ function stopAudio() {
 function stopPlay() {
   if (!isPlaying()) return;
   stopAudio();
+  for (const a of play.anims.values()) a.dispose();
+  play.anims = new Map();
+  play.enemies = new Map(); play.enemyPoses = new Map(); play.heroHealth = null;
   play.session.stop();
   state.scene = play.snapshot;
   play.session = null; play.snapshot = null; play.keys = new Set();
@@ -334,17 +444,38 @@ function stopPlay() {
   if (!state.scene.entities.some((e) => e.id === state.selected)) state.selected = null;
   document.body.dataset.mode = "edit";
   log("Play stopped. Scene restored to its state before Play.");
+  requestRender();
   refreshAll();
+}
+
+// One enemy step per enemy against the simulated player, the physics world (line of sight) and health.
+function stepEnemies(dt) {
+  if (play.enemies.size === 0) return;
+  const hero = play.session.characterEntityId;
+  const heroPos = hero != null ? (play.session.overrides.get(hero)?.position ?? null) : null;
+  for (const [id, en] of play.enemies) {
+    const r = en.enemy.step(dt, play.session.world, heroPos, play.heroHealth);
+    const yaw = Math.atan2(en.enemy.facing[0], en.enemy.facing[2]);
+    play.enemyPoses.set(id, { position: [...en.enemy.position], rotation: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], scale: en.scale });
+    if (r.damageApplied > 0) log(`${en.name} hits the hero: ${play.heroHealth.value} HP left`, "warn");
+  }
+  if (play.heroHealth.dead && !play.heroDefeated) {
+    play.heroDefeated = true;
+    log("The hero is defeated. Enemies stop attacking.", "error");
+  }
 }
 
 function playTick(now) {
   if (!isPlaying()) return;
-  const dt = (now - play.last) / 1000;
+  // rAF timestamps can precede the start time once; never pass a negative step on.
+  const dt = Math.max(0, (now - play.last) / 1000);
   play.last = now;
   // Movement is relative to the camera. Keys give the axes; the engine turns them into a world direction.
   const forward = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
   const right = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
   play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw) });
+  for (const a of play.anims.values()) a.update(dt);
+  stepEnemies(dt);
   const hero = play.session.characterEntityId;
   if (hero != null) centre = [...play.session.overrides.get(hero).position];
   state.worldDirty = true;
@@ -357,6 +488,15 @@ window.winterEditor = {
   mode: () => (isPlaying() ? "play" : "edit"),
   bodies: () => (isPlaying() ? play.session.world.bodyCount() : 0),
   wasmHeapBytes: () => (isPlaying() ? play.session.world.memoryStats().wasmHeapBytes : 0),
+  skinnedDraws: () => state.skinnedDraws,
+  enemies: () => (isPlaying() ? [...play.enemies].map(([id, en]) => ({
+    entity: id, state: en.enemy.ai.state, x: en.enemy.position[0], z: en.enemy.position[2],
+  })) : []),
+  heroHealth: () => (isPlaying() && play.heroHealth ? play.heroHealth.value : null),
+  animations: () => (isPlaying() ? [...play.anims].map(([id, a]) => ({
+    entity: id, time: a.player.time, joints: a.jointCount,
+    paletteSum: a.palette.reduce((acc, v) => acc + v, 0),
+  })) : []),
   audio: () => ({ voices: play.voices.map((v) => ({ entity: v.entity, asset: v.asset })), contextState: play.audio?.context?.state ?? null }),
   scene: () => structuredClone(state.scene),
   playState: () => {
@@ -378,6 +518,7 @@ function closeProject() {
   if (isPlaying()) stopPlay();
   for (const gpu of state.gpu.values()) gpu.dispose();
   state.gpu.clear();
+  state.models.clear();
   state.failed.clear();
   state.loading.clear();
   textureCache.clear();

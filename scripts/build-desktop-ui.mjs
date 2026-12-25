@@ -37,3 +37,26 @@ cpSync(join(root, "dist", "game", "runtime", "audio.js"), join(gameRuntime, "aud
 // Play mode: the engine's PlaySession. Its only import is type-level, so the file copies as-is.
 cpSync(join(root, "dist", "game", "runtime", "play-session.js"), join(gameRuntime, "play-session.js"));
 console.log("editor history copied");
+
+// Ozz skinning for Play mode: the ozz runtime, animator, joint matching, playback and the Play
+// character adapter. Joint matching imports runtime/animation.js, so that module is copied too.
+cpSync(join(root, "dist", "game", "ozz"), join(gameRuntime, "..", "ozz"), { recursive: true });
+cpSync(join(root, "dist", "game", "runtime", "animation.js"), join(gameRuntime, "animation.js"));
+// The ozz WebAssembly module (built by scripts/build-ozz.sh), loaded by the editor at Play start.
+const wasmOut = join(out, "wasm");
+mkdirSync(wasmOut, { recursive: true });
+cpSync(join(root, "assets", "wasm", "ozz.wasm"), join(wasmOut, "ozz.wasm"));
+console.log("ozz runtime and wasm copied");
+// Enemy AI for Play mode: the 3D enemy, its state machine and steering, combat (health, cone test)
+// and the navmesh graph with A*. Only these files are copied; they import nothing outside them.
+for (const [src, dest] of [
+  ["game/gameplay/enemy-3d.js", "game/gameplay/enemy-3d.js"],
+  ["game/gameplay/enemy-ai.js", "game/gameplay/enemy-ai.js"],
+  ["game/gameplay/combat.js", "game/gameplay/combat.js"],
+  ["game/ai/steering.js", "game/ai/steering.js"],
+  ["game/recast-navigation/index.js", "game/recast-navigation/index.js"],
+]) {
+  mkdirSync(dirname(join(out, dest)), { recursive: true });
+  cpSync(join(root, "dist", src), join(out, dest));
+}
+console.log("enemy AI, combat and navigation copied");

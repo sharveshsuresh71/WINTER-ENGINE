@@ -41,6 +41,19 @@ pub fn check_glb_header(bytes: &[u8]) -> Result<(), ProjectError> {
 /// Supported asset extensions (lowercase).
 pub const MODEL_EXT: &str = "glb";
 pub const AUDIO_EXTS: [&str; 3] = ["wav", "ogg", "mp3"];
+/// Ozz archives (skeleton and animation clips) for skinned characters, from gltf2ozz.
+pub const OZZ_EXT: &str = "ozz";
+
+/// Checks an Ozz archive header: a 0x01 byte, then the tag "ozz-skeleton" or "ozz-animation" and
+/// a NUL. Only these two archive kinds are accepted; other .ozz files are rejected.
+pub fn check_ozz_header(bytes: &[u8]) -> Result<(), ProjectError> {
+    let tagged = |tag: &[u8]| bytes.len() > tag.len() + 1 && bytes[0] == 1 && &bytes[1..=tag.len()] == tag && bytes[tag.len() + 1] == 0;
+    if tagged(b"ozz-skeleton") || tagged(b"ozz-animation") {
+        Ok(())
+    } else {
+        Err(ProjectError::Invalid("file is not an ozz skeleton or animation archive".into()))
+    }
+}
 
 /// True for an audio asset path (project-relative), by extension.
 pub fn is_audio_path(rel: &str) -> bool {
@@ -69,8 +82,8 @@ pub fn sanitize_file_name(source: &Path) -> Result<String, ProjectError> {
         .ok_or_else(|| ProjectError::UnsafePath("source has no file name".into()))?;
     let dot = base.rfind('.').ok_or_else(|| ProjectError::Invalid("file has no extension".into()))?;
     let ext = base[dot + 1..].to_ascii_lowercase();
-    if ext != MODEL_EXT && !AUDIO_EXTS.contains(&ext.as_str()) {
-        return Err(ProjectError::Invalid("only .glb, .wav, .ogg and .mp3 files can be imported".into()));
+    if ext != MODEL_EXT && ext != OZZ_EXT && !AUDIO_EXTS.contains(&ext.as_str()) {
+        return Err(ProjectError::Invalid("only .glb, .ozz, .wav, .ogg and .mp3 files can be imported".into()));
     }
     let stem = &base[..dot];
     let clean: String = stem
@@ -125,6 +138,8 @@ pub fn import_asset(root: &Path, source: &Path) -> Result<String, ProjectError> 
     let ext = file_name.rsplit('.').next().unwrap_or_default().to_string();
     if ext == MODEL_EXT {
         check_glb_header(&bytes)?;
+    } else if ext == OZZ_EXT {
+        check_ozz_header(&bytes)?;
     } else {
         check_audio_header(&ext, &bytes)?;
     }
@@ -155,7 +170,7 @@ pub fn list_assets(root: &Path) -> Result<Vec<String>, ProjectError> {
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".glb") || is_audio_path(&lower) {
+        if lower.ends_with(".glb") || lower.ends_with(".ozz") || is_audio_path(&lower) {
             out.push(format!("{ASSETS_DIR}/{name}"));
         }
     }
@@ -242,6 +257,36 @@ mod tests {
         create_project(&root, "Demo").unwrap();
         let src = write_src(&base, "model.obj", &fixture());
         assert!(matches!(import_asset(&root, &src), Err(ProjectError::Invalid(_))));
+    }
+
+    #[test]
+    fn ozz_archives_import_by_header_and_show_in_the_list() {
+        let base = temp("ozz");
+        let root = base.join("proj");
+        create_project(&root, "Demo").unwrap();
+        // Real headers: the tag, a NUL, then the archive version. Only the prefix is checked.
+        let skel = [&[1u8][..], b"ozz-skeleton\0", &[2, 0]].concat();
+        let clip = [&[1u8][..], b"ozz-animation\0", &[7, 0]].concat();
+        let a = import_asset(&root, &write_src(&base, "skeleton.ozz", &skel)).unwrap();
+        let b = import_asset(&root, &write_src(&base, "clip_run.ozz", &clip)).unwrap();
+        assert_eq!(a, "assets/skeleton.ozz");
+        assert_eq!(b, "assets/clip_run.ozz");
+        let listed = list_assets(&root).unwrap();
+        assert!(listed.contains(&a) && listed.contains(&b));
+        assert_eq!(read_asset(&root, &a).unwrap(), skel);
+    }
+
+    #[test]
+    fn rejects_ozz_with_wrong_or_truncated_header() {
+        let base = temp("ozzbad");
+        let root = base.join("proj");
+        create_project(&root, "Demo").unwrap();
+        let wrong = [&[1u8][..], b"ozz-mesh\0", &[2, 0]].concat();
+        assert!(matches!(import_asset(&root, &write_src(&base, "x.ozz", &wrong)), Err(ProjectError::Invalid(_))));
+        let truncated = [&[1u8][..], b"ozz-skeleton"].concat();
+        assert!(matches!(import_asset(&root, &write_src(&base, "y.ozz", &truncated)), Err(ProjectError::Invalid(_))));
+        let no_lead = [&[0u8][..], b"ozz-skeleton\0", &[2, 0]].concat();
+        assert!(matches!(import_asset(&root, &write_src(&base, "z.ozz", &no_lead)), Err(ProjectError::Invalid(_))));
     }
 
     #[test]
