@@ -1,10 +1,10 @@
-# Other engine skills
+# Workflow skills
 
-Twelve Agent Skills for Bevy 0.20, pygame-ce 2.5.8, LÖVE 11.5, Defold 1.14.2, and Roblox. Roblox
-coverage includes Luau, persistence, UI, networking, characters, physics, Studio workflow, and
-simulator economy balancing.
+Six cross-engine Agent Skills for [Game Loop](game-loop/SKILL.md), game jams, fast prototyping, Steam releases,
+itch.io releases, and game design documentation. Art and asset production lives in the discipline
+[`create-game-assets`](../disciplines/create-game-assets/SKILL.md).
 
-Each subdirectory is one skill. Existing projects keep their pinned engine or
-dependency version; see [`VERSION-SUPPORT.md`](../../docs/VERSION-SUPPORT.md).
+Each subdirectory is one skill: a folder containing a `SKILL.md` (and optional
+`references/`). Folder name must equal the skill's `name` frontmatter field.
 
 See [`docs/SKILL-FORMAT.md`](../../docs/SKILL-FORMAT.md) for the authoring standard.

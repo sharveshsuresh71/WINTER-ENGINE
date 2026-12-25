@@ -25,105 +25,54 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/track_optimizer.h"
+#include "ozz/animation/offline/tools/import2ozz.h"
 
-#include <cassert>
-#include <cstddef>
+// Mocks OzzImporter so it can be used to dump default and reference
+// configurations.
+class DumpConverter : public ozz::animation::offline::OzzImporter {
+ public:
+  DumpConverter() {}
+  ~DumpConverter() {}
 
-// Internal include file
-#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
-#include "animation/offline/decimate.h"
-#include "ozz/animation/offline/raw_track.h"
-#include "ozz/base/maths/math_ex.h"
+ private:
+  virtual bool Load(const char*) { return true; }
 
-// Needs runtime track to access TrackPolicy.
-#include "ozz/animation/runtime/track.h"
-
-namespace ozz {
-namespace animation {
-namespace offline {
-
-namespace {
-
-template <typename _KeyFrame>
-struct Adapter {
-  typedef typename _KeyFrame::ValueType ValueType;
-  typedef typename animation::internal::TrackPolicy<ValueType> Policy;
-
-  bool Decimable(const _KeyFrame& _key) const {
-    // RawTrackInterpolation::kStep keyframes aren't optimized, as steps can't
-    // be interpolated.
-    return _key.interpolation != RawTrackInterpolation::kStep;
+  virtual bool Import(ozz::animation::offline::RawSkeleton*, const NodeType&) {
+    return true;
   }
 
-  _KeyFrame Lerp(const _KeyFrame& _left, const _KeyFrame& _right,
-                 const _KeyFrame& _ref) const {
-    assert(Decimable(_ref));
-    const float alpha =
-        (_ref.ratio - _left.ratio) / (_right.ratio - _left.ratio);
-    assert(alpha >= 0.f && alpha <= 1.f);
-    const _KeyFrame key = {_ref.interpolation, _ref.ratio,
-                           Policy::Lerp(_left.value, _right.value, alpha)};
-    return key;
+  virtual AnimationNames GetAnimationNames() { return AnimationNames(); }
+
+  virtual bool Import(const char*, const ozz::animation::Skeleton&, float,
+                      ozz::animation::offline::RawAnimation*) {
+    return true;
   }
 
-  float Distance(const ValueType& _a, const ValueType& _b) const {
-    return Policy::Distance(_a, _b);
+  virtual NodeProperties GetNodeProperties(const char*) {
+    return NodeProperties();
   }
 
-  inline static ValueType identity() { return Policy::identity(); }
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloatTrack*) {
+    return true;
+  }
+
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat2Track*) {
+    return true;
+  }
+
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat3Track*) {
+    return true;
+  }
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat4Track*) {
+    return true;
+  }
 };
 
-template <typename _Track>
-inline bool Optimize(float _tolerance, const _Track& _input, _Track* _output) {
-  if (!_output) {
-    return false;
-  }
-
-  if (&_input == _output) {
-    return false;
-  }
-
-  // Reset output animation to default.
-  *_output = _Track();
-
-  // Validate animation.
-  if (!_input.Validate()) {
-    return false;
-  }
-
-  // Copy name
-  _output->name = _input.name;
-
-  // Optimizes.
-  const Adapter<typename _Track::Keyframe> adapter;
-  _output->keyframes = Decimate(_input.keyframes, adapter, _tolerance);
-
-  // Output animation is always valid though.
-  return _output->Validate();
+int main(int _argc, const char** _argv) {
+  DumpConverter converter;
+  return converter(_argc, _argv);
 }
-}  // namespace
-
-bool TrackOptimizer::operator()(const RawFloatTrack& _input,
-                                RawFloatTrack* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat2Track& _input,
-                                RawFloat2Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat3Track& _input,
-                                RawFloat3Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawFloat4Track& _input,
-                                RawFloat4Track* _output) const {
-  return Optimize(tolerance, _input, _output);
-}
-bool TrackOptimizer::operator()(const RawQuaternionTrack& _input,
-                                RawQuaternionTrack* _output) const {
-  return Optimize(1.f - std::cos(.5f * tolerance), _input, _output);
-}
-}  // namespace offline
-}  // namespace animation
-}  // namespace ozz

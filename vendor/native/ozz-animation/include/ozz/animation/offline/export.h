@@ -25,112 +25,118 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_H_
 
-#include "ozz/animation/offline/export.h"
+#include "ozz/animation/offline/tools/export.h"
+
 #include "ozz/base/containers/string.h"
 #include "ozz/base/containers/vector.h"
-#include "ozz/base/io/archive_traits.h"
-#include "ozz/base/maths/quaternion.h"
-#include "ozz/base/maths/vec_float.h"
+
+#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/offline/raw_track.h"
+
+#include "ozz/base/platform.h"
 
 namespace ozz {
 namespace animation {
+
+class Skeleton;
+
 namespace offline {
 
-// Interpolation mode.
-struct RawTrackInterpolation {
-  enum Value {
-    kStep,    // All values following this key, up to the next key, are equal.
-    kLinear,  // All values between this key and the next are linearly
-              // interpolated.
+// Defines ozz converter/importer interface.
+// OzzImporter implements a command line tool to convert any source data format
+// to ozz skeletons and animations. The tool exposes a set of global options
+// through the command line, and a json configuration file to tune import
+// settings. Reference json configuration is generated at
+// src\animation\offline\tools\reference.json.
+// To import a new source data format, one will implement the pure virtual
+// functions of this interface. All the conversions end error processing are
+// done by the tool.
+class OZZ_ANIMTOOLS_DLL OzzImporter {
+ public:
+  virtual ~OzzImporter() {}
+
+  // Function operator that must be called with main() arguments to start import
+  // process.
+  int operator()(int _argc, const char** _argv);
+
+  // Loads source data file.
+  // Returning false will report and error.
+  virtual bool Load(const char* _filename) = 0;
+
+  // Skeleton management.
+
+  // Defines node types that should be considered as skeleton joints.
+  struct NodeType {
+    bool skeleton : 1;  // Uses skeleton nodes as skeleton joints.
+    bool marker : 1;    // Uses marker nodes as skeleton joints.
+    bool camera : 1;    // Uses camera nodes as skeleton joints.
+    bool geometry : 1;  // Uses geometry nodes as skeleton joints.
+    bool light : 1;     // Uses light nodes as skeleton joints.
+    bool null : 1;     // Uses null nodes as skeleton joints.
+    bool any : 1;  // Uses any node type as skeleton joints, including those
+                   // listed above and any other.
   };
+
+  // Import a skeleton from the source data file.
+  // Returning false will report and error.
+  virtual bool Import(ozz::animation::offline::RawSkeleton* _skeleton,
+                      const NodeType& _types) = 0;
+
+  // Animations management.
+
+  // Gets the name of all the animations/clips/takes available from the source
+  // data file.
+  typedef ozz::vector<ozz::string> AnimationNames;
+  virtual AnimationNames GetAnimationNames() = 0;
+
+  // Import animation "_animation_name" from the source data file.
+  // The skeleton is provided such that implementation can look for its joints
+  // animations.
+  // Returning false will report and error.
+  virtual bool Import(const char* _animation_name,
+                      const ozz::animation::Skeleton& _skeleton,
+                      float _sampling_rate, RawAnimation* _animation) = 0;
+
+  // Tracks / properties management.
+
+  // Defines properties, aka user-channel data: animations that aren't only
+  // joint transforms.
+  struct NodeProperty {
+    ozz::string name;
+
+    enum Type { kFloat1, kFloat2, kFloat3, kFloat4, kPoint, kVector };
+    Type type;
+  };
+
+  // Get all properties available for a node.
+  typedef ozz::vector<NodeProperty> NodeProperties;
+  virtual NodeProperties GetNodeProperties(const char* _node_name) = 0;
+
+  // Imports a track of type 1, 2, 3 or 4 floats, for the triplet
+  // _animation_name/_node_name/_track_name.
+  // Returning false will report and error.
+  virtual bool Import(const char* _animation_name, const char* _node_name,
+                      const char* _track_name, NodeProperty::Type _track_type,
+                      float _sampling_rate, RawFloatTrack* _track) = 0;
+  virtual bool Import(const char* _animation_name, const char* _node_name,
+                      const char* _track_name, NodeProperty::Type _track_type,
+                      float _sampling_rate, RawFloat2Track* _track) = 0;
+  virtual bool Import(const char* _animation_name, const char* _node_name,
+                      const char* _track_name, NodeProperty::Type _track_type,
+                      float _sampling_rate, RawFloat3Track* _track) = 0;
+  virtual bool Import(const char* _animation_name, const char* _node_name,
+                      const char* _track_name, NodeProperty::Type _track_type,
+                      float _sampling_rate, RawFloat4Track* _track) = 0;
+
+  // Build a filename from a wildcard string.
+  ozz::string BuildFilename(const char* _filename,
+                            const char* _data_name) const;
 };
-
-// Keyframe data structure.
-template <typename _ValueType>
-struct RawTrackKeyframe {
-  typedef _ValueType ValueType;
-  RawTrackInterpolation::Value interpolation;
-  float ratio;
-  ValueType value;
-};
-
-namespace internal {
-
-// Offline user-channel animation track type implementation.
-// This offline track data structure is meant to be used for user-channel
-// tracks, aka animation of variables that aren't joint transformation. It is
-// available for tracks of 1 to 4 floats (RawFloatTrack, RawFloat2Track, ...,
-// RawFloat4Track) and quaternions (RawQuaternionTrack). Quaternions differ from
-// float4 because of the specific interpolation and comparison treatment they
-// require. As all other Raw data types, they are not intended to be used in run
-// time. They are used to define the offline track object that can be converted
-// to the runtime one using the a ozz::animation::offline::TrackBuilder. This
-// animation structure exposes a single sequence of keyframes. Keyframes are
-// defined with a ratio, a value and an interpolation mode:
-// - Ratio: A track has no duration, so it uses ratios between 0 (beginning of
-// the track) and 1 (the end), instead of times. This allows to avoid any
-// discrepancy between the durations of tracks and the animation they match
-// with.
-// - Value: The animated value (float, ... float4, quaternion).
-// - Interpolation mode (`ozz::animation::offline::RawTrackInterpolation`):
-// Defines how value is interpolated with the next key. Track structure is then
-// a sorted vector of keyframes. RawTrack structure exposes a Validate()
-// function to check that all the following rules are respected:
-// 1. Keyframes' ratios are sorted in a strict ascending order.
-// 2. Keyframes' ratios are all within [0,1] range.
-// RawTrack that would fail this validation will fail to be converted by
-// the RawTrackBuilder.
-template <typename _ValueType>
-struct OZZ_ANIMOFFLINE_DLL RawTrack {
-  typedef _ValueType ValueType;
-  typedef RawTrackKeyframe<ValueType> Keyframe;
-
-  // Validates that all the following rules are respected:
-  //  1. Keyframes' ratios are sorted in a strict ascending order.
-  //  2. Keyframes' ratios are all within [0,1] range.
-  bool Validate() const;
-
-  // Uses intrusive serialization option, as a way to factorize code.
-  // Version and Tag should still be defined for each specialization.
-  void Save(io::OArchive& _archive) const;
-  void Load(io::IArchive& _archive, uint32_t _version);
-
-  // Sequence of keyframes, expected to be sorted.
-  typedef typename ozz::vector<Keyframe> Keyframes;
-  Keyframes keyframes;
-
-  // Name of the track.
-  string name;
-};
-}  // namespace internal
-
-// Offline user-channel animation track type instantiation.
-struct OZZ_ANIMOFFLINE_DLL RawFloatTrack : public internal::RawTrack<float> {};
-struct OZZ_ANIMOFFLINE_DLL RawFloat2Track
-    : public internal::RawTrack<math::Float2> {};
-struct OZZ_ANIMOFFLINE_DLL RawFloat3Track
-    : public internal::RawTrack<math::Float3> {};
-struct OZZ_ANIMOFFLINE_DLL RawFloat4Track
-    : public internal::RawTrack<math::Float4> {};
-struct OZZ_ANIMOFFLINE_DLL RawQuaternionTrack
-    : public internal::RawTrack<math::Quaternion> {};
 }  // namespace offline
 }  // namespace animation
-
-namespace io {
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawFloatTrack)
-OZZ_IO_TYPE_TAG("ozz-raw_float_track", animation::offline::RawFloatTrack)
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawFloat2Track)
-OZZ_IO_TYPE_TAG("ozz-raw_float2_track", animation::offline::RawFloat2Track)
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawFloat3Track)
-OZZ_IO_TYPE_TAG("ozz-raw_float3_track", animation::offline::RawFloat3Track)
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawFloat4Track)
-OZZ_IO_TYPE_TAG("ozz-raw_float4_track", animation::offline::RawFloat4Track)
-OZZ_IO_TYPE_VERSION(1, animation::offline::RawQuaternionTrack)
-OZZ_IO_TYPE_TAG("ozz-raw_quat_track", animation::offline::RawQuaternionTrack)
-}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_H_
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_H_
