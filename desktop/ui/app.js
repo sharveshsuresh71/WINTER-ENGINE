@@ -13,6 +13,7 @@ import { AudioEngine } from "./engine/game/runtime/audio.js";
 import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
 import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
 import { Health } from "./engine/game/gameplay/combat.js";
+import { AudioCueRouter } from "./engine/game/gameplay/audio-cues.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
@@ -60,8 +61,24 @@ const play = {
   last: 0,          // timestamp of the previous frame
   audio: null,      // AudioEngine while playing
   voices: [],       // one entry per sound started by Play
+  cueRouter: null,  // routes gameplay events to cue sounds
+  wasGrounded: false,
+  airborneY: 0,
 };
 const isPlaying = () => play.session !== null;
+
+// Gameplay cue sounds. These are one-shot effects triggered by gameplay events
+// (footsteps, jumps, landings, hits, death). Only assets that exist in the
+// project are loaded; unmapped or missing events stay silent.
+const CUE_SOUNDS = {
+  footstep: "assets/footstep.wav",
+  "footstep:stone": "assets/footstep_stone.wav",
+  jump: "assets/jump.wav",
+  land: "assets/land.wav",
+  hit: "assets/hit.wav",
+  "hit:heavy": "assets/hit_heavy.wav",
+  death: "assets/death.wav",
+};
 
 // Undo and redo. Each committed edit stores a snapshot of the scene before and after it.
 const history = new CommandHistory(200);
@@ -417,7 +434,25 @@ async function startAudio() {
       const node = engine.play(e.audio.asset, { volume: e.audio.volume, loop: e.audio.looped });
       play.voices.push({ entity: e.name, asset: e.audio.asset, node });
     }
-    log(`Started ${sounds.length} sound${sounds.length === 1 ? "" : "s"}`);
+    // Load gameplay cue sounds that exist in the project, then wire the cue router.
+    for (const asset of Object.values(CUE_SOUNDS)) {
+      if (state.assets.includes(asset) && !engine.buffers?.has(asset)) {
+        const bytes = await invoke("asset_read", { path: state.root, asset });
+        await engine.load(asset, bytes);
+      }
+    }
+    const cueSink = {
+      play(id, opts) {
+        if (!engine || !engine.buffers?.has(id)) return;
+        try { engine.play(id, opts); } catch { /* one-shot already finished */ }
+      },
+    };
+    play.cueRouter = new AudioCueRouter(cueSink, {
+      sounds: CUE_SOUNDS,
+      footstepInterval: 0.3,
+      pitchVariation: 0.08,
+    });
+    log("Started " + sounds.length + " sound" + (sounds.length === 1 ? "" : "s"));
     return engine;
   } catch (err) {
     engine.dispose();
@@ -437,6 +472,7 @@ function stopPlay() {
   for (const a of play.anims.values()) a.dispose();
   play.anims = new Map();
   play.enemies = new Map(); play.enemyPoses = new Map(); play.heroHealth = null;
+  play.cueRouter = null; play.wasGrounded = false; play.airborneY = 0;
   play.session.stop();
   state.scene = play.snapshot;
   play.session = null; play.snapshot = null; play.keys = new Set();
@@ -457,10 +493,14 @@ function stepEnemies(dt) {
     const r = en.enemy.step(dt, play.session.world, heroPos, play.heroHealth);
     const yaw = Math.atan2(en.enemy.facing[0], en.enemy.facing[2]);
     play.enemyPoses.set(id, { position: [...en.enemy.position], rotation: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)], scale: en.scale });
-    if (r.damageApplied > 0) log(`${en.name} hits the hero: ${play.heroHealth.value} HP left`, "warn");
+    if (r.damageApplied > 0) {
+      log(`${en.name} hits the hero: ${play.heroHealth.value} HP left`, "warn");
+      play.cueRouter?.handle({ type: "hit" });
+    }
   }
   if (play.heroHealth.dead && !play.heroDefeated) {
     play.heroDefeated = true;
+    play.cueRouter?.handle({ type: "death" });
     log("The hero is defeated. Enemies stop attacking.", "error");
   }
 }
@@ -476,7 +516,22 @@ function playTick(now) {
   play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw) });
   for (const a of play.anims.values()) a.update(dt);
   stepEnemies(dt);
+
+  // Gameplay audio cues: footsteps while walking on the ground, and a landing
+  // cue (impact scaled to the fall) when the character touches down.
+  play.cueRouter?.tick(dt);
   const hero = play.session.characterEntityId;
+  const heroPos = hero != null ? play.session.overrides.get(hero)?.position : null;
+  const grounded = play.session.grounded;
+  const moving = (forward !== 0 || right !== 0) && heroPos;
+  if (moving && grounded) play.cueRouter.handle({ type: "footstep", surface: "stone" });
+  if (heroPos && grounded && !play.wasGrounded) {
+    const impact = Math.min(1, Math.max(0, play.airborneY - heroPos[1]) * 0.6);
+    play.cueRouter.handle({ type: "land", impact });
+  }
+  play.wasGrounded = grounded;
+  if (!grounded && heroPos) play.airborneY = heroPos[1];
+
   if (hero != null) centre = [...play.session.overrides.get(hero).position];
   state.worldDirty = true;
   requestRender();
@@ -686,6 +741,7 @@ function refreshTree() {
 
 const isModel = (p) => p.toLowerCase().endsWith(".glb");
 const isSound = (p) => /\.(wav|ogg|mp3)$/i.test(p);
+const isOzz = (p) => p.toLowerCase().endsWith(".ozz");
 
 function refreshMeshOptions(e) {
   const sel = $("fMesh");
@@ -705,6 +761,27 @@ function refreshAudioOptions(e) {
   sel.value = e?.audio?.asset ?? "";
 }
 
+function refreshAnimationOptions(e) {
+  const skel = $("anSkel"), clip = $("anClip");
+  for (const s of [skel, clip]) { s.textContent = ""; s.appendChild(new Option("(none)", "")); }
+  for (const a of state.assets.filter(isOzz)) {
+    skel.appendChild(new Option(a, a));
+    clip.appendChild(new Option(a, a));
+  }
+  const anim = e?.animation;
+  skel.value = anim?.skeleton ?? "";
+  clip.value = anim?.clip ?? "";
+}
+
+function refreshEnemyOptions(e) {
+  const en = e?.enemy ?? {};
+  const fill = (id, v) => { $(id).value = v == null ? "" : v; };
+  fill("enS", en.speed); fill("enD", en.detectRange); fill("enL", en.loseRange);
+  fill("enA", en.attackRange); fill("enC", en.attackCooldown); fill("enDmg", en.damage);
+  fill("enR", en.patrolRadius);
+  $("enOn").checked = !!en.speed;
+}
+
 const SHAPE_FIELDS = {
   box: { label: "Half size", n: 3 },
   sphere: { label: "Radius", n: 1 },
@@ -722,7 +799,7 @@ function bodyValues(b) {
 function refreshInspector() {
   const e = selectedEntity();
   const on = !!e && !isPlaying();
-  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop"];
+  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop", "anSkel", "anClip", "enOn", "enS", "enD", "enL", "enA", "enC", "enDmg", "enR"];
   for (const id of editable) $(id).disabled = !on;
   $("btnAddChild").disabled = !on;
   $("btnDelete").disabled = !on;
@@ -735,6 +812,8 @@ function refreshInspector() {
     for (const id of ["fName", "px", "py", "pz", "sx", "sy", "sz", "b1", "b2", "b3", "cR", "cH", "cS", "cJ"]) $(id).value = "";
     $("bMotion").value = ""; $("bShape").value = "box"; $("cOn").checked = false;
     $("aVol").value = ""; $("aLoop").checked = false; $("aAsset").textContent = "";
+    $("anSkel").value = ""; $("anClip").value = "";
+    $("enOn").checked = false; ["enS","enD","enL","enA","enC","enDmg","enR"].forEach((id) => { $(id).value = ""; });
     $("fParent").textContent = "none";
     $("fRot").textContent = "";
     $("fMesh").textContent = "";
@@ -752,6 +831,8 @@ function refreshInspector() {
   refreshAudioOptions(e);
   $("aVol").value = e.audio ? e.audio.volume : "";
   $("aLoop").checked = !!e.audio?.looped;
+  refreshAnimationOptions(e);
+  refreshEnemyOptions(e);
 
   $("bMotion").value = e.body ? e.body.motion : "";
   const shape = e.body ? e.body.shape : "box";
@@ -898,6 +979,53 @@ $("fMesh").addEventListener("change", () => {
   markDirty();
 });
 
+$("anSkel").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e) return;
+  const skel = $("anSkel").value || null;
+  if (skel && !e.animation) e.animation = { skeleton: skel, clip: e.animation?.clip ?? "" };
+  else if (e.animation) e.animation.skeleton = skel;
+  if (!skel && e.animation) e.animation.skeleton = null;
+  markDirty();
+});
+
+$("anClip").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e) return;
+  const clip = $("anClip").value || null;
+  if (clip && !e.animation) e.animation = { skeleton: e.animation?.skeleton ?? "", clip };
+  else if (e.animation) e.animation.clip = clip;
+  if (!clip && e.animation) e.animation.clip = null;
+  markDirty();
+});
+
+const DEFAULT_ENEMY = { speed: 3, detectRange: 12, loseRange: 18, attackRange: 1.8, attackCooldown: 1.5, damage: 20, patrolRadius: 0 };
+
+$("enOn").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e) return;
+  if ($("enOn").checked) e.enemy = structuredClone(DEFAULT_ENEMY);
+  else e.enemy = null;
+  markDirty();
+});
+
+function bindEnemyNumber(id, key) {
+  $(id).addEventListener("change", () => {
+    const e = selectedEntity();
+    const v = Number($(id).value);
+    if (!e?.enemy || $(id).value.trim() === "" || !Number.isFinite(v)) { refreshInspector(); log("Enter a finite number", "warn"); return; }
+    e.enemy[key] = v;
+    markDirty();
+  });
+}
+bindEnemyNumber("enS", "speed");
+bindEnemyNumber("enD", "detectRange");
+bindEnemyNumber("enL", "loseRange");
+bindEnemyNumber("enA", "attackRange");
+bindEnemyNumber("enC", "attackCooldown");
+bindEnemyNumber("enDmg", "damage");
+bindEnemyNumber("enR", "patrolRadius");
+
 $("btnResetRot").addEventListener("click", () => {
   const e = selectedEntity();
   if (!e) return;
@@ -970,7 +1098,9 @@ window.addEventListener("keydown", (ev) => {
     if (typing()) return;
     if (k === " ") {
       ev.preventDefault();
-      if (!ev.repeat && isPlaying()) play.session.jump();
+      if (!ev.repeat && isPlaying() && play.session.jump()) {
+        play.cueRouter?.handle({ type: "jump" });
+      }
     }
     play.keys.add(k);
     return;

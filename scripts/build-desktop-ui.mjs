@@ -53,6 +53,7 @@ for (const [src, dest] of [
   ["game/gameplay/enemy-3d.js", "game/gameplay/enemy-3d.js"],
   ["game/gameplay/enemy-ai.js", "game/gameplay/enemy-ai.js"],
   ["game/gameplay/combat.js", "game/gameplay/combat.js"],
+  ["game/gameplay/audio-cues.js", "game/gameplay/audio-cues.js"],
   ["game/ai/steering.js", "game/ai/steering.js"],
   ["game/recast-navigation/index.js", "game/recast-navigation/index.js"],
 ]) {

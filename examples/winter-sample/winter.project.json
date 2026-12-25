@@ -1,0 +1,7 @@
+{
+  "formatVersion": 1,
+  "name": "Winter Sample",
+  "engineVersion": "0.4.0",
+  "defaultScene": "scenes/main.scene.json",
+  "scenes": ["scenes/main.scene.json"]
+}

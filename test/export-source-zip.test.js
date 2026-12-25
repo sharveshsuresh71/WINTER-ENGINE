@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
-import { buildExport, isExcluded, REQUIRED_FILES } from "../scripts/export-source-zip.mjs";
+import { buildExport, isExcluded, REQUIRED_FILES, zipFileNames } from "../scripts/export-source-zip.mjs";
 
 function makeFixture() {
   const root = mkdtempSync(join(tmpdir(), "winter-fixture-"));
@@ -48,7 +47,7 @@ test("buildExport writes a verified ZIP with a manifest and excludes secrets", (
     for (const bad of ["node_modules/dep/index.js", "dist/out.js", ".git/HEAD", ".env", "keys/server.pem", "logs/run.log", "dist-export/old.zip"]) {
       assert.ok(!paths.includes(bad), `${bad} must not be exported`);
     }
-    const listing = execFileSync("unzip", ["-Z1", zipPath]).toString();
+    const listing = zipFileNames(zipPath).join("\n");
     assert.ok(listing.includes("winter-engine-source-9.9.9/MANIFEST.json"));
     assert.ok(!listing.includes("node_modules"));
     const manifestInZip = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));

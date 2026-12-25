@@ -1,0 +1,70 @@
+{
+  "name": "Main",
+  "nextId": 8,
+  "entities": [
+    {
+      "id": 1,
+      "name": "Floor",
+      "parent": null,
+      "transform": { "position": [0, -0.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "body": { "motion": "static", "shape": "box", "halfExtents": [20, 0.5, 20] }
+    },
+    {
+      "id": 2,
+      "name": "WallLeft",
+      "parent": null,
+      "transform": { "position": [-11, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "body": { "motion": "static", "shape": "box", "halfExtents": [0.5, 3, 10] }
+    },
+    {
+      "id": 3,
+      "name": "WallRight",
+      "parent": null,
+      "transform": { "position": [11, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "body": { "motion": "static", "shape": "box", "halfExtents": [0.5, 3, 10] }
+    },
+    {
+      "id": 4,
+      "name": "WallBack",
+      "parent": null,
+      "transform": { "position": [0, 1.5, -11], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "body": { "motion": "static", "shape": "box", "halfExtents": [10, 3, 0.5] }
+    },
+    {
+      "id": 5,
+      "name": "Hero",
+      "parent": null,
+      "transform": { "position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "character": { "radius": 0.4, "halfHeight": 0.9, "moveSpeed": 4, "jumpSpeed": 6 }
+    },
+    {
+      "id": 6,
+      "name": "Enemy",
+      "parent": null,
+      "transform": { "position": [6, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "enemy": {
+        "speed": 3,
+        "detectRange": 12,
+        "loseRange": 18,
+        "attackRange": 1.8,
+        "attackCooldown": 1.5,
+        "damage": 20,
+        "patrolRadius": 0
+      }
+    },
+    {
+      "id": 7,
+      "name": "Ambience",
+      "parent": null,
+      "transform": { "position": [0, 3, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+      "mesh": null,
+      "audio": { "asset": "assets/ambient.wav", "volume": 0.4, "looped": true }
+    }
+  ]
+}
