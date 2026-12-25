@@ -1,263 +1,86 @@
-//========================================================================
-// Monitor information tool
-// Copyright (c) Camilla Löwy <elmindreda@glfw.org>
-//
-// This software is provided 'as-is', without any express or implied
-// warranty. In no event will the authors be held liable for any damages
-// arising from the use of this software.
-//
-// Permission is granted to anyone to use this software for any purpose,
-// including commercial applications, and to alter it and redistribute it
-// freely, subject to the following restrictions:
-//
-// 1. The origin of this software must not be misrepresented; you must not
-//    claim that you wrote the original software. If you use this software
-//    in a product, an acknowledgment in the product documentation would
-//    be appreciated but is not required.
-//
-// 2. Altered source versions must be plainly marked as such, and must not
-//    be misrepresented as being the original software.
-//
-// 3. This notice may not be removed or altered from any source
-//    distribution.
-//
-//========================================================================
-//
-// This test prints monitor and video mode information or verifies video
-// modes
-//
-//========================================================================
 
-#define GLAD_GL_IMPLEMENTATION
-#include <glad/gl.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+link_libraries(glfw)
 
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
+include_directories("${GLFW_SOURCE_DIR}/deps")
 
-#include "getopt.h"
+if (MATH_LIBRARY)
+    link_libraries("${MATH_LIBRARY}")
+endif()
 
-enum Mode
-{
-    LIST_MODE,
-    TEST_MODE
-};
+# Workaround for the MS CRT deprecating parts of the standard library
+if (MSVC OR CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+    add_definitions(-D_CRT_SECURE_NO_WARNINGS)
+endif()
 
-static void usage(void)
-{
-    printf("Usage: monitors [-t]\n");
-    printf("       monitors -h\n");
-}
+set(GLAD_GL "${GLFW_SOURCE_DIR}/deps/glad/gl.h")
+set(GLAD_VULKAN "${GLFW_SOURCE_DIR}/deps/glad/vulkan.h")
+set(GETOPT "${GLFW_SOURCE_DIR}/deps/getopt.h"
+           "${GLFW_SOURCE_DIR}/deps/getopt.c")
+set(TINYCTHREAD "${GLFW_SOURCE_DIR}/deps/tinycthread.h"
+                "${GLFW_SOURCE_DIR}/deps/tinycthread.c")
 
-static int euclid(int a, int b)
-{
-    return b ? euclid(b, a % b) : a;
-}
+add_executable(allocator allocator.c ${GLAD_GL})
+add_executable(clipboard clipboard.c ${GETOPT} ${GLAD_GL})
+add_executable(events events.c ${GETOPT} ${GLAD_GL})
+add_executable(msaa msaa.c ${GETOPT} ${GLAD_GL})
+add_executable(glfwinfo glfwinfo.c ${GETOPT} ${GLAD_GL} ${GLAD_VULKAN})
+add_executable(iconify iconify.c ${GETOPT} ${GLAD_GL})
+add_executable(monitors monitors.c ${GETOPT} ${GLAD_GL})
+add_executable(reopen reopen.c ${GLAD_GL})
+add_executable(cursor cursor.c ${GLAD_GL})
 
-static const char* format_mode(const GLFWvidmode* mode)
-{
-    static char buffer[512];
-    const int gcd = euclid(mode->width, mode->height);
+add_executable(empty WIN32 MACOSX_BUNDLE empty.c ${TINYCTHREAD} ${GLAD_GL})
+add_executable(gamma WIN32 MACOSX_BUNDLE gamma.c ${GLAD_GL})
+add_executable(icon WIN32 MACOSX_BUNDLE icon.c ${GLAD_GL})
+add_executable(inputlag WIN32 MACOSX_BUNDLE inputlag.c ${GETOPT} ${GLAD_GL})
+add_executable(joysticks WIN32 MACOSX_BUNDLE joysticks.c ${GLAD_GL})
+add_executable(tearing WIN32 MACOSX_BUNDLE tearing.c ${GLAD_GL})
+add_executable(threads WIN32 MACOSX_BUNDLE threads.c ${TINYCTHREAD} ${GLAD_GL})
+add_executable(timeout WIN32 MACOSX_BUNDLE timeout.c ${GLAD_GL})
+add_executable(title WIN32 MACOSX_BUNDLE title.c ${GLAD_GL})
+add_executable(triangle-vulkan WIN32 triangle-vulkan.c ${GLAD_VULKAN})
+add_executable(window WIN32 MACOSX_BUNDLE window.c ${GLAD_GL})
 
-    snprintf(buffer,
-             sizeof(buffer),
-             "%i x %i x %i (%i:%i) (%i %i %i) %i Hz",
-             mode->width, mode->height,
-             mode->redBits + mode->greenBits + mode->blueBits,
-             mode->width / gcd, mode->height / gcd,
-             mode->redBits, mode->greenBits, mode->blueBits,
-             mode->refreshRate);
+target_link_libraries(empty Threads::Threads)
+target_link_libraries(threads Threads::Threads)
+if (RT_LIBRARY)
+    target_link_libraries(empty "${RT_LIBRARY}")
+    target_link_libraries(threads "${RT_LIBRARY}")
+endif()
 
-    buffer[sizeof(buffer) - 1] = '\0';
-    return buffer;
-}
+set(GUI_ONLY_BINARIES empty gamma icon inputlag joysticks tearing threads
+    timeout title triangle-vulkan window)
+set(CONSOLE_BINARIES allocator clipboard events msaa glfwinfo iconify monitors
+    reopen cursor)
 
-static void error_callback(int error, const char* description)
-{
-    fprintf(stderr, "Error: %s\n", description);
-}
+set_target_properties(${GUI_ONLY_BINARIES} ${CONSOLE_BINARIES} PROPERTIES
+                      C_STANDARD 99
+                      FOLDER "GLFW3/Tests")
 
-static void framebuffer_size_callback(GLFWwindow* window, int width, int height)
-{
-    printf("Framebuffer resized to %ix%i\n", width, height);
+if (MSVC)
+    # Tell MSVC to use main instead of WinMain
+    set_target_properties(${GUI_ONLY_BINARIES} PROPERTIES
+                          LINK_FLAGS "/ENTRY:mainCRTStartup")
+elseif (CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+    # Tell Clang using MS CRT to use main instead of WinMain
+    set_target_properties(${GUI_ONLY_BINARIES} PROPERTIES
+                          LINK_FLAGS "-Wl,/entry:mainCRTStartup")
+endif()
 
-    glViewport(0, 0, width, height);
-}
+if (APPLE)
+    set_target_properties(empty PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Empty Event")
+    set_target_properties(gamma PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Gamma")
+    set_target_properties(inputlag PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Input Lag")
+    set_target_properties(joysticks PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Joysticks")
+    set_target_properties(tearing PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Tearing")
+    set_target_properties(threads PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Threads")
+    set_target_properties(timeout PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Timeout")
+    set_target_properties(title PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Title")
+    set_target_properties(window PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "Window")
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
-{
-    if (key == GLFW_KEY_ESCAPE)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-}
-
-static void list_modes(GLFWmonitor* monitor)
-{
-    int count, x, y, width_mm, height_mm, i;
-    int workarea_x, workarea_y, workarea_width, workarea_height;
-    float xscale, yscale;
-
-    const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
-
-    glfwGetMonitorPos(monitor, &x, &y);
-    glfwGetMonitorPhysicalSize(monitor, &width_mm, &height_mm);
-    glfwGetMonitorContentScale(monitor, &xscale, &yscale);
-    glfwGetMonitorWorkarea(monitor, &workarea_x, &workarea_y, &workarea_width, &workarea_height);
-
-    printf("Name: %s (%s)\n",
-           glfwGetMonitorName(monitor),
-           glfwGetPrimaryMonitor() == monitor ? "primary" : "secondary");
-    printf("Current mode: %s\n", format_mode(mode));
-    printf("Virtual position: %i, %i\n", x, y);
-    printf("Content scale: %f x %f\n", xscale, yscale);
-
-    printf("Physical size: %i x %i mm (%0.2f dpi at %i x %i)\n",
-           width_mm, height_mm, mode->width * 25.4f / width_mm, mode->width, mode->height);
-    printf("Monitor work area: %i x %i starting at %i, %i\n",
-            workarea_width, workarea_height, workarea_x, workarea_y);
-
-    printf("Modes:\n");
-
-    for (i = 0;  i < count;  i++)
-    {
-        printf("%3u: %s", (unsigned int) i, format_mode(modes + i));
-
-        if (memcmp(mode, modes + i, sizeof(GLFWvidmode)) == 0)
-            printf(" (current mode)");
-
-        putchar('\n');
-    }
-}
-
-static void test_modes(GLFWmonitor* monitor)
-{
-    int i, count;
-    GLFWwindow* window;
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
-
-    for (i = 0;  i < count;  i++)
-    {
-        const GLFWvidmode* mode = modes + i;
-        GLFWvidmode current;
-
-        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
-
-        printf("Testing mode %u on monitor %s: %s\n",
-               (unsigned int) i,
-               glfwGetMonitorName(monitor),
-               format_mode(mode));
-
-        window = glfwCreateWindow(mode->width, mode->height,
-                                  "Video Mode Test",
-                                  glfwGetPrimaryMonitor(),
-                                  NULL);
-        if (!window)
-        {
-            printf("Failed to enter mode %u: %s\n",
-                   (unsigned int) i,
-                   format_mode(mode));
-            continue;
-        }
-
-        glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-        glfwSetKeyCallback(window, key_callback);
-
-        glfwMakeContextCurrent(window);
-        gladLoadGL(glfwGetProcAddress);
-        glfwSwapInterval(1);
-
-        glfwSetTime(0.0);
-
-        while (glfwGetTime() < 5.0)
-        {
-            glClear(GL_COLOR_BUFFER_BIT);
-            glfwSwapBuffers(window);
-            glfwPollEvents();
-
-            if (glfwWindowShouldClose(window))
-            {
-                printf("User terminated program\n");
-
-                glfwTerminate();
-                exit(EXIT_SUCCESS);
-            }
-        }
-
-        glGetIntegerv(GL_RED_BITS, &current.redBits);
-        glGetIntegerv(GL_GREEN_BITS, &current.greenBits);
-        glGetIntegerv(GL_BLUE_BITS, &current.blueBits);
-
-        glfwGetWindowSize(window, &current.width, &current.height);
-
-        if (current.redBits != mode->redBits ||
-            current.greenBits != mode->greenBits ||
-            current.blueBits != mode->blueBits)
-        {
-            printf("*** Color bit mismatch: (%i %i %i) instead of (%i %i %i)\n",
-                   current.redBits, current.greenBits, current.blueBits,
-                   mode->redBits, mode->greenBits, mode->blueBits);
-        }
-
-        if (current.width != mode->width || current.height != mode->height)
-        {
-            printf("*** Size mismatch: %ix%i instead of %ix%i\n",
-                   current.width, current.height,
-                   mode->width, mode->height);
-        }
-
-        printf("Closing window\n");
-
-        glfwDestroyWindow(window);
-        window = NULL;
-
-        glfwPollEvents();
-    }
-}
-
-int main(int argc, char** argv)
-{
-    int ch, i, count, mode = LIST_MODE;
-    GLFWmonitor** monitors;
-
-    while ((ch = getopt(argc, argv, "th")) != -1)
-    {
-        switch (ch)
-        {
-            case 'h':
-                usage();
-                exit(EXIT_SUCCESS);
-            case 't':
-                mode = TEST_MODE;
-                break;
-            default:
-                usage();
-                exit(EXIT_FAILURE);
-        }
-    }
-
-    glfwSetErrorCallback(error_callback);
-
-    glfwInitHint(GLFW_COCOA_MENUBAR, GLFW_FALSE);
-
-    if (!glfwInit())
-        exit(EXIT_FAILURE);
-
-    monitors = glfwGetMonitors(&count);
-
-    for (i = 0;  i < count;  i++)
-    {
-        if (mode == LIST_MODE)
-            list_modes(monitors[i]);
-        else if (mode == TEST_MODE)
-            test_modes(monitors[i]);
-    }
-
-    glfwTerminate();
-    exit(EXIT_SUCCESS);
-}
+    set_target_properties(${GUI_ONLY_BINARIES} PROPERTIES
+                          MACOSX_BUNDLE_SHORT_VERSION_STRING ${GLFW_VERSION}
+                          MACOSX_BUNDLE_LONG_VERSION_STRING ${GLFW_VERSION}
+                          MACOSX_BUNDLE_INFO_PLIST "${GLFW_SOURCE_DIR}/CMake/Info.plist.in")
+endif()
 

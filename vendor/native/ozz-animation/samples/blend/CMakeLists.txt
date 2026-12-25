@@ -1,28 +1,64 @@
-# Ozz-animation sample: Animation blending
+# Generates sample data
 
-## Description
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/quaternius/skeleton.ozz"
+          "${ozz_media_directory}/bin/quaternius/Rig_Walk_Loop.ozz"
+          "${ozz_media_directory}/bin/quaternius/Rig_Jog_Fwd_Loop.ozz"
+          "${ozz_media_directory}/bin/quaternius/Rig_Sprint_Loop.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation1.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation2.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation3.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/skeleton.ozz" "./media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/Rig_Walk_Loop.ozz" "./media/animation1.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/Rig_Jog_Fwd_Loop.ozz" "./media/animation2.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/quaternius/Rig_Sprint_Loop.ozz" "./media/animation3.ozz"
+  VERBATIM)
 
-Blending is the key concept in run-time animation:
-1. To create smooth transitions between animations. In this case blending is used to go from an "idle" animation to a "walk" animation for example. Blending coefficient will go from 0 (idle) to 1 (walk) from the beginning to the end of the transition.
-2. To compose an animation from multiple animations, like a "fast walk" animation that would result from a "walk" blent with a "run" animation. In this case the two animations must be play-backed in sync (adapt playback speed to equalize animations' duration).
-This sample demonstrates the composition blending case (b). It blends three animations (walk, jog and run) according to a single "speed" coefficient: The closer the speed is from 0, the more the result is close to the walk animation. The closer the speed is from 1, the more the result is close to the run animation.
+# Adds sample executable
+add_executable(sample_blend
+  sample_blend.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation1.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation2.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation3.ozz")
+  
+target_link_libraries(sample_blend
+  sample_framework)
+target_copy_shared_libraries(sample_blend)
 
-## Concept
+set_target_properties(sample_blend
+  PROPERTIES FOLDER "samples")
 
-Runtime blending is performed using a `ozz::animation::BlendingJob` to process the blending of multiple animation layers. Each layer is assigned an animation and a weight that sets its influence in the final blended result.
-The idea is to compute the blending weight of each animation layer (walk, jog and run) according to the single "speed" parameter. This can done with a simple proportional calculation. Those blending coefficients are provided as input to the `ozz::animation::BlendingJob`, along with local-space transformations for the 3 layers. Output will also be in local-space.
-Note that the 3 animations duration also need to be synchronized such that foot steps remain synced. This is done by adapting each animation's playback speed according to their respecting weight.
+if(EMSCRIPTEN)
+  # Resource files are embedded to the output file with emscripten
+  set_target_properties(sample_blend
+    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
 
-## Sample usage
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_blend.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_blend.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_blend.wasm
+    DESTINATION bin/samples/blend)
+else()
+  install(TARGETS sample_blend DESTINATION bin/samples/blend)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/blend)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/blend)
+endif(EMSCRIPTEN)
 
-There are two ways to use the sample:
-1. The first one is to use the single blending parameter provided by the "Blend ratio" slider. This parameter automatically controls all the other parameters to perfectly match/synchronize all animation layers: playback speeds, blending weights...
-2. Setting "manual setting" option to "on" will allow to manually tweak all the sampling and blending parameters from the GUI, bypassing automatic weighting and synchronization.
-
-## Implementation
-
-1. Load animations and skeleton. See "playback" sample for more details.
-2. Compute each animation time (in order to sync their duration) and samples each of them to get local-space transformations.
-3. Compute each animation (layer) blend weight and fills `ozz::animation::BlendingJob` object. BlendingJob object takes as input an array of `BlendingJob::Layer` representing each layer to blend: weight and local-space transformations (as outputed from the sampling stage). It also takes as input the skeleton rest-pose, which represents the default transformation of each joint. It is used by the blending algorithm as a fall-back when the accumulated layer weight is too small (under a threshold value which is also an input) to be used. The output of the blending job is a set of local-space transformations.
-4. Convert local-space transformations to model-space matrices using `ozz::animation::LocalToModelJob`. It takes as input the skeleton (to know about joint's hierarchy) and local-space transforms. Output is model-space matrices array.
-5. Model-space matrices array can then be used for rendering (to skin a mesh) or updating the scene graph.
+add_test(NAME sample_blend COMMAND sample_blend "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_blend_path COMMAND sample_blend "--skeleton=media/skeleton.ozz" "--animation1=media/animation1.ozz" "--animation2=media/animation2.ozz"  "--animation3=media/animation3.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_blend_invalid_skeleton_path COMMAND sample_blend "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_blend_invalid_skeleton_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_blend_invalid_animation_path1 COMMAND sample_blend "--animation1=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_blend_invalid_animation_path1 PROPERTIES WILL_FAIL true)
+add_test(NAME sample_blend_invalid_animation_path2 COMMAND sample_blend "--animation2=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_blend_invalid_animation_path2 PROPERTIES WILL_FAIL true)
+add_test(NAME sample_blend_invalid_animation_path3 COMMAND sample_blend "--animation3=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_blend_invalid_animation_path3 PROPERTIES WILL_FAIL true)

@@ -26,431 +26,399 @@
 //----------------------------------------------------------------------------//
 
 #include "gtest/gtest.h"
+#include "ozz/animation/offline/motion_extractor.h"
 #include "ozz/animation/offline/raw_animation.h"
-#include "ozz/animation/offline/raw_animation_utils.h"
 #include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/offline/raw_track.h"
 #include "ozz/animation/offline/skeleton_builder.h"
 #include "ozz/animation/runtime/skeleton.h"
-#include "ozz/base/gtest_helper.h"
 #include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/base/maths/math_constant.h"
+#include "ozz/base/maths/math_ex.h"
+#include "ozz/base/memory/unique_ptr.h"
 
+using ozz::animation::Skeleton;
+using ozz::animation::offline::MotionExtractor;
 using ozz::animation::offline::RawAnimation;
+using ozz::animation::offline::RawFloat3Track;
+using ozz::animation::offline::RawQuaternionTrack;
+using ozz::animation::offline::RawSkeleton;
+using ozz::animation::offline::SkeletonBuilder;
 
-TEST(SamplingTrackEmpty, Utils) {
-  RawAnimation::JointTrack track;
-  ozz::math::Transform output;
+TEST(Error, MotionExtractor) {
+  RawAnimation input;
+  input.tracks.resize(1);
+  ASSERT_TRUE(input.Validate());
 
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, 0.f, &output));
-
-  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
-  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
-}
-
-TEST(SamplingTrackInvalid, Utils) {
-  // Key order
-  {
-    RawAnimation::JointTrack track;
-
-    RawAnimation::TranslationKey t0 = {.9f, ozz::math::Float3(1.f, 2.f, 4.f)};
-    track.translations.push_back(t0);
-    RawAnimation::TranslationKey t1 = {.1f, ozz::math::Float3(2.f, 4.f, 8.f)};
-    track.translations.push_back(t1);
-
-    ozz::math::Transform output;
-    EXPECT_FALSE(ozz::animation::offline::SampleTrack(track, 0.f, &output));
-  }
-
-  // Negative time
-  {
-    RawAnimation::JointTrack track;
-
-    RawAnimation::TranslationKey t0 = {-1.f, ozz::math::Float3(1.f, 2.f, 4.f)};
-    track.translations.push_back(t0);
-
-    ozz::math::Transform output;
-    EXPECT_FALSE(ozz::animation::offline::SampleTrack(track, 0.f, &output));
-  }
-}
-
-TEST(SamplingTrack, Utils) {
-  RawAnimation::JointTrack track;
-
-  track.translations.push_back({.1f, ozz::math::Float3(1.f, 2.f, 4.f)});
-  track.translations.push_back({.9f, ozz::math::Float3(2.f, 4.f, 8.f)});
-
-  track.rotations.push_back(
-      {0.f, ozz::math::Quaternion(.70710677f, 0.f, 0.f, .70710677f)});
-  track.rotations.push_back(
-      {// /!\ Negated (other hemisphepre) quaternion
-       .5f, -ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)});
-  track.rotations.push_back(
-      {1.f, ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)});
-
-  track.scales.push_back({.5f, ozz::math::Float3(-1.f, -2.f, -4.f)});
-
-  ozz::math::Transform output;
-
-  // t = -.1
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, -.1f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 1.f, 2.f, 4.f);
-  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t = 0
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, 0.f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 1.f, 2.f, 4.f);
-  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t = .1
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, .1f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 1.f, 2.f, 4.f);
-  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t = .4999999
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, .4999999f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 1.5f, 3.f, 6.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, .70710677f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t = .5
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, .5f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 1.5f, 3.f, 6.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, .70710677f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t = .75
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, .75f, &output));
-  // Fixed up based on dot with previous quaternion
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, -.70710677f, 0.f, -.70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t= .9
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, .9f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 2.f, 4.f, 8.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, -.70710677f, 0.f, -.70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t= 1.
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, 1.f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 2.f, 4.f, 8.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, .70710677f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-
-  // t= 1.1
-  ASSERT_TRUE(ozz::animation::offline::SampleTrack(track, 1.1f, &output));
-  EXPECT_FLOAT3_EQ(output.translation, 2.f, 4.f, 8.f);
-  EXPECT_QUATERNION_EQ(output.rotation, 0.f, .70710677f, 0.f, .70710677f);
-  EXPECT_FLOAT3_EQ(output.scale, -1.f, -2.f, -4.f);
-}
-
-TEST(SamplingTrackModelSpace, Utils) {
-  /*
-   3 joints
-
-     *
-     |
-    j0
-    / \
-   j1 j2
-  */
-
-  ozz::animation::offline::RawSkeleton raw_skeleton;
+  RawSkeleton raw_skeleton;
   raw_skeleton.roots.resize(1);
-  auto& root = raw_skeleton.roots[0];
-  root.children.resize(2);
-  EXPECT_TRUE(raw_skeleton.Validate());
-  EXPECT_EQ(raw_skeleton.num_joints(), 3);
+  ASSERT_TRUE(raw_skeleton.Validate());
+  const auto skeleton = SkeletonBuilder()(raw_skeleton);
+  ASSERT_TRUE(skeleton);
 
-  auto skeleton = ozz::animation::offline::SkeletonBuilder()(raw_skeleton);
-  EXPECT_EQ(skeleton->num_joints(), 3);
+  RawFloat3Track motion_position;
+  RawQuaternionTrack motion_rotation;
+  RawAnimation output;
 
-  RawAnimation animation;
-  animation.duration = 1.f;
-  animation.tracks.resize(3);
+  {  // Same input and output.
+    MotionExtractor extractor;
+    EXPECT_FALSE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                           &input));
+  }
 
-  // build track
   {
-    auto& track = animation.tracks[0];
-    track.translations.push_back({0.f, ozz::math::Float3(1.f, 0.f, 0.f)});
-    track.rotations.push_back(
-        {0.f, ozz::math::Quaternion::FromAxisAngle(ozz::math::Float3::y_axis(),
-                                                   ozz::math::kPi_2)});
-    track.scales.push_back({0.f, ozz::math::Float3(2.f, 2.f, 2.f)});
+    // Invalid animation
+    RawAnimation input_invalid;
+    input_invalid.tracks.resize(1);
+    input_invalid.duration = -1.f;
+    EXPECT_FALSE(input_invalid.Validate());
+
+    MotionExtractor extractor;
+    EXPECT_FALSE(extractor(input_invalid, *skeleton, &motion_position,
+                           &motion_rotation, &output));
   }
+
   {
-    auto& track = animation.tracks[1];
-    track.translations.push_back({0.f, ozz::math::Float3(0.f, 1.f, 0.f)});
-  }
-  {
-    auto& track = animation.tracks[2];
-    track.translations.push_back({0.f, ozz::math::Float3(0.f, 0.f, 0.f)});
-    track.translations.push_back({.1f, ozz::math::Float3(0.f, 0.f, 1.f)});
+    // Non matching animation & skeleton
+    RawSkeleton raw_skeleton_2;
+    raw_skeleton_2.roots.resize(2);
+    const auto skeleton_2 = SkeletonBuilder()(raw_skeleton_2);
+    ASSERT_TRUE(skeleton_2);
 
-    track.rotations.push_back(
-        {.3f, ozz::math::Quaternion::FromAxisAngle(ozz::math::Float3::y_axis(),
-                                                   -ozz::math::kPi)});
+    MotionExtractor extractor;
+    EXPECT_FALSE(extractor(input, *skeleton_2, &motion_position,
+                           &motion_rotation, &output));
   }
 
-  {  // Invalid joint index (out of range)
-    const auto [valid, output] =
-        ozz::animation::offline::SampleTrackModelSpace(animation, *skeleton, 3);
-    EXPECT_FALSE(valid);
-    EXPECT_TRUE(output.empty());
-  }
-  {  // Invalid joint index (negative)
-    const auto [valid, output] = ozz::animation::offline::SampleTrackModelSpace(
-        animation, *skeleton, -1);
-    EXPECT_FALSE(valid);
-    EXPECT_TRUE(output.empty());
-  }
-
-  {  // Sample root
-    const auto [valid, output] =
-        ozz::animation::offline::SampleTrackModelSpace(animation, *skeleton, 0);
-    ASSERT_TRUE(valid);
-    ASSERT_EQ(output.size(), 1u);
-    EXPECT_FLOAT_EQ(output[0].first, 0.f);
-    EXPECT_FLOAT4x4_EQ(output[0].second, 0.f, 0.f, -2.f, 0.f, 0.f, 2.f, 0.f,
-                       0.f, 2.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f);
-  }
-
-  {  // Sample child
-    const auto [valid, output] =
-        ozz::animation::offline::SampleTrackModelSpace(animation, *skeleton, 2);
-    ASSERT_TRUE(valid);
-    ASSERT_EQ(output.size(), 3u);
-
-    EXPECT_FLOAT_EQ(output[0].first, 0.f);
-    EXPECT_FLOAT4x4_EQ(output[0].second, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f, 0.f, 0.f,
-                       -2.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f);
-
-    EXPECT_FLOAT_EQ(output[1].first, .1f);
-    EXPECT_FLOAT4x4_EQ(output[1].second, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f, 0.f, 0.f,
-                       -2.f, 0.f, 0.f, 0.f, 3.f, 0.f, 0.f, 1.f);
-
-    EXPECT_FLOAT_EQ(output[2].first, .3f);
-    EXPECT_FLOAT4x4_EQ(output[2].second, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f, 0.f, 0.f,
-                       -2.f, 0.f, 0.f, 0.f, 3.f, 0.f, 0.f, 1.f);
-  }
-}
-
-TEST(SamplingAnimation, Utils) {
-  // Building an Animation with unsorted keys fails.
-  RawAnimation raw_animation;
-  raw_animation.duration = 2.f;
-  raw_animation.tracks.resize(2);
-
-  RawAnimation::TranslationKey a = {.2f, ozz::math::Float3(-1.f, 0.f, 0.f)};
-  raw_animation.tracks[0].translations.push_back(a);
-
-  RawAnimation::TranslationKey b = {0.f, ozz::math::Float3(2.f, 0.f, 0.f)};
-  raw_animation.tracks[1].translations.push_back(b);
-  RawAnimation::TranslationKey c = {0.2f, ozz::math::Float3(6.f, 0.f, 0.f)};
-  raw_animation.tracks[1].translations.push_back(c);
-  RawAnimation::TranslationKey d = {0.4f, ozz::math::Float3(8.f, 0.f, 0.f)};
-  raw_animation.tracks[1].translations.push_back(d);
-
-  ozz::math::Transform output[2];
-
-  // Too small
-  {
-    ozz::math::Transform small[1];
+  {  // Null output
+    MotionExtractor extractor;
     EXPECT_FALSE(
-        ozz::animation::offline::SampleAnimation(raw_animation, 0.f, small));
-  }
-
-  // Invalid, cos track are longer than duration
-  {
-    raw_animation.duration = .1f;
+        extractor(input, *skeleton, nullptr, &motion_rotation, &output));
     EXPECT_FALSE(
-        ozz::animation::offline::SampleAnimation(raw_animation, 0.f, output));
-    raw_animation.duration = 2.f;
+        extractor(input, *skeleton, &motion_position, nullptr, &output));
+    EXPECT_FALSE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                           nullptr));
   }
 
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, -.1f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_QUATERNION_EQ(output[0].rotation, 0.f, 0.f, 0.f, 1.f);
-  EXPECT_FLOAT3_EQ(output[0].scale, 1.f, 1.f, 1.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 2.f, 0.f, 0.f);
-  EXPECT_QUATERNION_EQ(output[1].rotation, 0.f, 0.f, 0.f, 1.f);
-  EXPECT_FLOAT3_EQ(output[1].scale, 1.f, 1.f, 1.f);
+  {  // Invalid root
+    MotionExtractor extractor;
+    extractor.root_joint = 93;
+    EXPECT_FALSE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                           &output));
+  }
 
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, 0.f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 2.f, 0.f, 0.f);
-
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, .2f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 6.f, 0.f, 0.f);
-
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, .3f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 7.f, 0.f, 0.f);
-
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, .4f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 8.f, 0.f, 0.f);
-
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, 2.f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 8.f, 0.f, 0.f);
-
-  ASSERT_TRUE(
-      ozz::animation::offline::SampleAnimation(raw_animation, 3.f, output));
-  EXPECT_FLOAT3_EQ(output[0].translation, -1.f, 0.f, 0.f);
-  EXPECT_FLOAT3_EQ(output[1].translation, 8.f, 0.f, 0.f);
-
-  {  // Bigger output set to identity
-    ozz::math::Transform bigger[3];
-    ASSERT_TRUE(
-        ozz::animation::offline::SampleAnimation(raw_animation, 0.f, bigger));
-    EXPECT_FLOAT3_EQ(bigger[0].translation, -1.f, 0.f, 0.f);
-    EXPECT_FLOAT3_EQ(bigger[1].translation, 2.f, 0.f, 0.f);
-    EXPECT_FLOAT3_EQ(bigger[2].translation, 0.f, 0.f, 0.f);
-    EXPECT_QUATERNION_EQ(bigger[2].rotation, 0.f, 0.f, 0.f, 1.f);
-    EXPECT_FLOAT3_EQ(bigger[2].scale, 1.f, 1.f, 1.f);
+  {  // Valid
+    MotionExtractor extractor;
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &output));
   }
 }
 
-TEST(FixedRateSamplingTime, Utils) {
-  {  // From 0
-    ozz::animation::offline::FixedRateSamplingTime it(1.f, 30.f);
-    EXPECT_EQ(it.num_keys(), 31u);
+TEST(Extract, MotionExtractor) {
+  RawAnimation input;
+  input.duration = 46.f;
+  input.name = "test";
+  input.tracks.resize(2);
 
-    EXPECT_EQ(it.time(0), 0.f);
-    EXPECT_FLOAT_EQ(it.time(1), 1.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(2), 2.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(29), 29.f / 30.f);
-    EXPECT_EQ(it.time(30), 1.f);
-    EXPECT_ASSERTION(it.time(31), "_key < num_keys");
+  input.tracks[0].translations.push_back({.5f, {1.f, 2.f, 3.f}});
+  input.tracks[0].translations.push_back({5.f, {4.f, 5.f, 6.f}});
+  input.tracks[0].rotations.push_back(
+      {1.f, ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f,
+                                              ozz::math::kPi / 3.f,
+                                              ozz::math::kPi / 4.f})});
+  input.tracks[0].rotations.push_back(
+      {12.f, ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f,
+                                               1.1f * ozz::math::kPi / 3.f,
+                                               ozz::math::kPi / 4.f})});
+  input.tracks[0].rotations.push_back(
+      {46.f, ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f,
+                                               1.2f * ozz::math::kPi / 3.f,
+                                               ozz::math::kPi / 4.f})});
+
+  input.tracks[1].translations.push_back({2.f, {7.f, 8.f, 9.f}});
+  input.tracks[1].translations.push_back({10.f, {10.f, 11.f, 12.f}});
+  input.tracks[1].rotations.push_back(
+      {23.f, ozz::math::Quaternion::FromEuler({-ozz::math::kPi / 5.f,
+                                               ozz::math::kPi / 7.f,
+                                               ozz::math::kPi / 2.f})});
+
+  ASSERT_TRUE(input.Validate());
+
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(1);
+  raw_skeleton.roots[0].children.resize(1);
+  ASSERT_TRUE(raw_skeleton.Validate());
+  const auto skeleton = SkeletonBuilder()(raw_skeleton);
+
+  RawFloat3Track motion_position;
+  RawQuaternionTrack motion_rotation;
+  RawAnimation baked;
+
+  const auto anim_cmpnt_eq = [](const auto& _a, const auto& _b) {
+    if (_a.size() != _b.size()) {
+      return false;
+    }
+    for (size_t i = 0; i < _a.size(); ++i) {
+      if (_a[i].time != _b[i].time) {
+        return false;
+      }
+      if (_a[i].value != _b[i].value) {
+        return false;
+      }
+    }
+    return true;
+  };
+  const auto anim_track_eq = [&anim_cmpnt_eq](const auto& _a, const auto& _b) {
+    return anim_cmpnt_eq(_a.translations, _b.translations) &&
+           anim_cmpnt_eq(_a.rotations, _b.rotations) &&
+           anim_cmpnt_eq(_a.scales, _b.scales);
+  };
+
+  {  // No extraction
+    const MotionExtractor extractor{
+        0,  // Joint
+        {false, false, false, MotionExtractor::Reference::kAbsolute, true},
+        {false, false, false, MotionExtractor::Reference::kAbsolute, true}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
+
+    // Animation
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
+    EXPECT_TRUE(anim_track_eq(input.tracks[0], baked.tracks[0]));
+    EXPECT_TRUE(anim_track_eq(input.tracks[1], baked.tracks[1]));
+
+    // Motion
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, .5f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 0.f, 0.f, 0.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 5.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 0.f, 0.f, 0.f);
+
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 3u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 1.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[0].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT_EQ(rotations[1].ratio, 12.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[1].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT_EQ(rotations[2].ratio, 46.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[2].value, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Offset
-    ozz::animation::offline::FixedRateSamplingTime it(3.f, 100.f);
-    EXPECT_EQ(it.num_keys(), 301u);
+  {  // No baking
+    const MotionExtractor extractor{
+        0,  // Joint
+        {true, true, true, MotionExtractor::Reference::kAbsolute, false},
+        {true, true, true, MotionExtractor::Reference::kAbsolute, false}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
 
-    EXPECT_EQ(it.time(0), 0.f);
-    EXPECT_FLOAT_EQ(it.time(1), 1.f / 100.f);
-    EXPECT_FLOAT_EQ(it.time(2), 2.f / 100.f);
-    EXPECT_FLOAT_EQ(it.time(299), 299.f / 100.f);
-    EXPECT_EQ(it.time(300), 3.f);
+    // Animation
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
+    EXPECT_TRUE(anim_track_eq(input.tracks[0], baked.tracks[0]));
+    EXPECT_TRUE(anim_track_eq(input.tracks[1], baked.tracks[1]));
+
+    // Track
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, .5f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 1.f, 2.f, 3.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 5.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 4.f, 5.f, 6.f);
+
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 3u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 1.f / 46.f);
+    auto r1 = ozz::math::Quaternion::FromEuler(ozz::math::Float3(
+        ozz::math::kPi / 2.f, ozz::math::kPi / 3.f, ozz::math::kPi / 4.f));
+    EXPECT_QUATERNION_EQ(rotations[0].value, r1.x, r1.y, r1.z, r1.w);
+    auto r2 = ozz::math::Quaternion::FromEuler(
+        ozz::math::Float3(ozz::math::kPi / 2.f, 1.1f * ozz::math::kPi / 3.f,
+                          ozz::math::kPi / 4.f));
+    EXPECT_QUATERNION_EQ(rotations[1].value, r2.x, r2.y, r2.z, r2.w);
+    auto r3 = ozz::math::Quaternion::FromEuler(
+        ozz::math::Float3(ozz::math::kPi / 2.f, 1.2f * ozz::math::kPi / 3.f,
+                          ozz::math::kPi / 4.f));
+    EXPECT_QUATERNION_EQ(rotations[2].value, r3.x, r3.y, r3.z, r3.w);
   }
 
-  {  // Ceil
-    ozz::animation::offline::FixedRateSamplingTime it(1.001f, 30.f);
-    EXPECT_EQ(it.num_keys(), 32u);
+  {  // Extract all
+    const MotionExtractor extractor{
+        0,  // Joint
+        {true, true, true, MotionExtractor::Reference::kAbsolute, true},
+        {true, true, true, MotionExtractor::Reference::kAbsolute, true}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
 
-    EXPECT_EQ(it.time(0), 0.f);
-    EXPECT_FLOAT_EQ(it.time(1), 1.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(2), 2.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(29), 29.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(30), 1.f);
-    EXPECT_EQ(it.time(31), 1.001f);
+    // Animation
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
+
+    const auto& track0 = baked.tracks[0];
+    ASSERT_EQ(track0.translations.size(), 2u);
+    EXPECT_FLOAT3_EQ(track0.translations[0].value, 0.f, 0.f, 0.f);
+    EXPECT_FLOAT3_EQ(track0.translations[1].value, 0.f, 0.f, 0.f);
+    ASSERT_EQ(track0.rotations.size(), 3u);
+    EXPECT_QUATERNION_EQ(track0.rotations[0].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_QUATERNION_EQ(track0.rotations[1].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_QUATERNION_EQ(track0.rotations[2].value, 0.f, 0.f, 0.f, 1.f);
+
+    EXPECT_TRUE(anim_track_eq(input.tracks[1], baked.tracks[1]));
+
+    // Track
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, .5f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 1.f, 2.f, 3.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 5.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 4.f, 5.f, 6.f);
+
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 3u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 1.f / 46.f);
+    auto mr1 = ozz::math::Quaternion::FromEuler(
+        {ozz::math::kPi / 2.f, ozz::math::kPi / 3.f, ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(rotations[0].value, mr1.x, mr1.y, mr1.z, mr1.w);
+    auto mr2 = ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f,
+                                                 1.1f * ozz::math::kPi / 3.f,
+                                                 ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(rotations[1].value, mr2.x, mr2.y, mr2.z, mr2.w);
+    auto mr3 = ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f,
+                                                 1.2f * ozz::math::kPi / 3.f,
+                                                 ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(rotations[2].value, mr3.x, mr3.y, mr3.z, mr3.w);
   }
 
-  {  // Long
-    ozz::animation::offline::FixedRateSamplingTime it(1000.f, 30.f);
-    EXPECT_EQ(it.num_keys(), 30001u);
+  {  // Extract only y position
+    const MotionExtractor extractor{
+        0,  // Joint
+        {false, true, false, MotionExtractor::Reference::kAbsolute, true},
+        {false, false, false, MotionExtractor::Reference::kAbsolute, true}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
 
-    EXPECT_EQ(it.time(0), 0.f);
-    EXPECT_FLOAT_EQ(it.time(1), 1.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(2), 2.f / 30.f);
-    EXPECT_FLOAT_EQ(it.time(29999), 29999.f / 30.f);
-    EXPECT_EQ(it.time(30000), 1000.f);
-  }
-}
+    // Animation
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
 
-TEST(TimePoints, Utils) {
-  // Building an Animation with unsorted keys fails.
-  RawAnimation raw_animation;
-  raw_animation.tracks.resize(3);
+    const auto& track0 = baked.tracks[0];
+    ASSERT_EQ(track0.translations.size(), 2u);
+    EXPECT_FLOAT3_EQ(track0.translations[0].value, 1.f, 0.f, 3.f);
+    EXPECT_FLOAT3_EQ(track0.translations[1].value, 4.f, 0.f, 6.f);
 
-  raw_animation.tracks[0].translations.push_back({0.f, {}});
-  raw_animation.tracks[0].translations.push_back({.2f, {}});
-  raw_animation.tracks[0].translations.push_back({.4f, {}});
-  raw_animation.tracks[0].translations.push_back({2.f, {}});
-  raw_animation.tracks[0].rotations.push_back({0.f, {}});
-  raw_animation.tracks[0].rotations.push_back({.1f, {}});
-  raw_animation.tracks[0].rotations.push_back({.3f, {}});
-  raw_animation.tracks[0].scales.push_back({0.f, {}});
-  raw_animation.tracks[0].scales.push_back({.1f, {}});
-  raw_animation.tracks[0].scales.push_back({.3f, {}});
+    EXPECT_TRUE(anim_cmpnt_eq(track0.rotations, track0.rotations));
+    EXPECT_TRUE(anim_track_eq(input.tracks[1], baked.tracks[1]));
 
-  raw_animation.tracks[1].translations.push_back({0.f, {}});
-  raw_animation.tracks[1].translations.push_back({.1f, {}});
-  raw_animation.tracks[1].translations.push_back({.6f, {}});
-  raw_animation.tracks[1].scales.push_back({1.f, {}});
+    // Motion
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, .5f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 0.f, 2.f, 0.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 5.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 0.f, 5.f, 0.f);
 
-  raw_animation.tracks[2].translations.push_back({.2f, {}});
-  raw_animation.tracks[2].translations.push_back({.4f, {}});
-  raw_animation.tracks[2].translations.push_back({.5f, {}});
-  raw_animation.tracks[2].rotations.push_back({.7f, {}});
-
-  {  // Invalid
-    raw_animation.duration = 1.f;
-    EXPECT_FALSE(raw_animation.Validate());
-    const auto [valid, time_points] = ExtractTimePoints(raw_animation);
-    ASSERT_FALSE(valid);
-    EXPECT_TRUE(time_points.empty());
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 3u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 1.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[0].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT_EQ(rotations[1].ratio, 12.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[1].value, 0.f, 0.f, 0.f, 1.f);
+    EXPECT_FLOAT_EQ(rotations[2].ratio, 46.f / 46.f);
+    EXPECT_QUATERNION_EQ(rotations[2].value, 0.f, 0.f, 0.f, 1.f);
   }
 
-  {  // Valid, all joints
-    raw_animation.duration = 2.f;
-    const auto [valid, time_points] = ExtractTimePoints(raw_animation);
-    ASSERT_TRUE(valid);
-    ASSERT_EQ(time_points.size(), 10u);
-    EXPECT_FLOAT_EQ(time_points[0], 0.f);
-    EXPECT_FLOAT_EQ(time_points[1], .1f);
-    EXPECT_FLOAT_EQ(time_points[2], .2f);
-    EXPECT_FLOAT_EQ(time_points[3], .3f);
-    EXPECT_FLOAT_EQ(time_points[4], .4f);
-    EXPECT_FLOAT_EQ(time_points[5], .5f);
-    EXPECT_FLOAT_EQ(time_points[6], .6f);
-    EXPECT_FLOAT_EQ(time_points[7], .7f);
-    EXPECT_FLOAT_EQ(time_points[8], 1.f);
-    EXPECT_FLOAT_EQ(time_points[9], 2.f);
+  {  // Extract only x position and y/yaw rotation
+    const MotionExtractor extractor{
+        0,  // Joint
+        {true, false, false, MotionExtractor::Reference::kAbsolute, true},
+        {false, true, false, MotionExtractor::Reference::kAbsolute, true}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
+
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
+
+    const auto& track0 = baked.tracks[0];
+    ASSERT_EQ(track0.translations.size(), 2u);
+    // Inverse of extracted y/yaw applied to translation
+    EXPECT_FLOAT3_EQ(track0.translations[0].value, -3.f, 2.f, 0.f);
+    EXPECT_FLOAT3_EQ(track0.translations[1].value, -6.f, 5.f, 0.f);
+
+    // Y/yaw extracted
+    ASSERT_EQ(track0.rotations.size(), 3u);
+    auto r1 = ozz::math::Quaternion::FromEuler(
+        {0, ozz::math::kPi / 3.f, ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(track0.rotations[0].value, r1.x, r1.y, r1.z, r1.w);
+    auto r2 = ozz::math::Quaternion::FromEuler(
+        {0, 1.1f * ozz::math::kPi / 3.f, ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(track0.rotations[1].value, r2.x, r2.y, r2.z, r2.w);
+    auto r3 = ozz::math::Quaternion::FromEuler(
+        {0, 1.2f * ozz::math::kPi / 3.f, ozz::math::kPi / 4.f});
+    EXPECT_QUATERNION_EQ(track0.rotations[2].value, r3.x, r3.y, r3.z, r3.w);
+
+    EXPECT_TRUE(anim_track_eq(input.tracks[1], baked.tracks[1]));
+
+    // Motion
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, .5f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 1.f, 0.f, 0.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 5.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 4.f, 0.f, 0.f);
+
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 3u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 1.f / 46.f);
+    auto mr1 = ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f, 0, 0});
+    EXPECT_QUATERNION_EQ(rotations[0].value, mr1.x, mr1.y, mr1.z, mr1.w);
+    auto mr2 = ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f, 0, 0});
+    EXPECT_QUATERNION_EQ(rotations[1].value, mr2.x, mr2.y, mr2.z, mr2.w);
+    auto mr3 = ozz::math::Quaternion::FromEuler({ozz::math::kPi / 2.f, 0, 0});
+    EXPECT_QUATERNION_EQ(rotations[2].value, mr3.x, mr3.y, mr3.z, mr3.w);
   }
 
-  {  // Valid animation, no joint
-    const auto [valid, time_points] =
-        ExtractTimePoints(raw_animation, make_span(ozz::vector<int16_t>{}));
-    ASSERT_TRUE(valid);
-    EXPECT_TRUE(time_points.empty());
-  }
+  {  // Extract all joint 1
+    const MotionExtractor extractor{
+        1,  // Joint
+        {true, true, true, MotionExtractor::Reference::kAbsolute, true},
+        {true, true, true, MotionExtractor::Reference::kAbsolute, true}};
+    EXPECT_TRUE(extractor(input, *skeleton, &motion_position, &motion_rotation,
+                          &baked));
 
-  {  // Valid animation, invalid joints
-    const auto [valid, time_points] = ExtractTimePoints(
-        raw_animation, make_span(ozz::vector<int16_t>{0, -1, 1}));
-    ASSERT_FALSE(valid);
-    EXPECT_TRUE(time_points.empty());
-  }
-  {  // Valid animation, invalid joints
-    const auto [valid, time_points] = ExtractTimePoints(
-        raw_animation, make_span(ozz::vector<int16_t>{0, 5, 1}));
-    ASSERT_FALSE(valid);
-    EXPECT_TRUE(time_points.empty());
-  }
+    // Animation
+    EXPECT_EQ(input.name, baked.name);
+    EXPECT_FLOAT_EQ(input.duration, baked.duration);
+    EXPECT_EQ(input.num_tracks(), baked.num_tracks());
 
-  {  // Valid, specific joints
-    const auto [valid, time_points] =
-        ExtractTimePoints(raw_animation, make_span(ozz::vector<int16_t>{0, 2}));
-    ASSERT_EQ(time_points.size(), 8u);
-    EXPECT_FLOAT_EQ(time_points[0], 0.f);
-    EXPECT_FLOAT_EQ(time_points[1], .1f);
-    EXPECT_FLOAT_EQ(time_points[2], .2f);
-    EXPECT_FLOAT_EQ(time_points[3], .3f);
-    EXPECT_FLOAT_EQ(time_points[4], .4f);
-    EXPECT_FLOAT_EQ(time_points[5], .5f);
-    EXPECT_FLOAT_EQ(time_points[6], .7f);
-    EXPECT_FLOAT_EQ(time_points[7], 2.f);
+    EXPECT_TRUE(anim_track_eq(input.tracks[0], baked.tracks[0]));
+
+    const auto& track1 = baked.tracks[1];
+    ASSERT_EQ(track1.translations.size(), 2u);
+    EXPECT_FLOAT3_EQ(track1.translations[0].value, 0.f, 0.f, 0.f);
+    EXPECT_FLOAT3_EQ(track1.translations[1].value, 0.f, 0.f, 0.f);
+    ASSERT_EQ(track1.rotations.size(), 1u);
+    EXPECT_QUATERNION_EQ(track1.rotations[0].value, 0.f, 0.f, 0.f, 1.f);
+
+    // Track
+    const auto& positions = motion_position.keyframes;
+    ASSERT_EQ(positions.size(), 2u);
+    EXPECT_FLOAT_EQ(positions[0].ratio, 2.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[0].value, 7.f, 8.f, 9.f);
+    EXPECT_FLOAT_EQ(positions[1].ratio, 10.f / 46.f);
+    EXPECT_FLOAT3_EQ(positions[1].value, 10.f, 11.f, 12.f);
+
+    const auto& rotations = motion_rotation.keyframes;
+    ASSERT_EQ(rotations.size(), 1u);
+    EXPECT_FLOAT_EQ(rotations[0].ratio, 23.f / 46.f);
+    auto mr1 = ozz::math::Quaternion::FromEuler(
+        {-ozz::math::kPi / 5.f, ozz::math::kPi / 7.f, ozz::math::kPi / 2.f});
+    EXPECT_QUATERNION_EQ(rotations[0].value, mr1.x, mr1.y, mr1.z, mr1.w);
   }
 }

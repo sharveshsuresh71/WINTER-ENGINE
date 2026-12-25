@@ -25,141 +25,67 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/track.h"
+#include "ozz/animation/runtime/skeleton_utils.h"
 
-#include <cassert>
+#include <assert.h>
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/log.h"
-#include "ozz/base/maths/math_archive.h"
-#include "ozz/base/maths/math_ex.h"
-#include "ozz/base/memory/allocator.h"
+#include <cstring>
+
+#include "ozz/animation/runtime/local_to_model_job.h"
+#include "ozz/base/maths/soa_transform.h"
 
 namespace ozz {
 namespace animation {
 
-namespace internal {
-
-template <typename _ValueType>
-Track<_ValueType>::Track() : name_(nullptr) {}
-
-template <typename _ValueType>
-Track<_ValueType>::Track(Track<_ValueType>&& _other) {
-  *this = std::move(_other);
-}
-
-template <typename _ValueType>
-Track<_ValueType>& Track<_ValueType>::operator=(Track<_ValueType>&& _other) {
-  std::swap(allocation_, _other.allocation_);
-  std::swap(ratios_, _other.ratios_);
-  std::swap(values_, _other.values_);
-  std::swap(steps_, _other.steps_);
-  std::swap(name_, _other.name_);
-  return *this;
-}
-
-template <typename _ValueType>
-Track<_ValueType>::~Track() {
-  Deallocate();
-}
-
-template <typename _ValueType>
-void Track<_ValueType>::Allocate(size_t _keys_count, size_t _name_len) {
-  assert(allocation_ == nullptr && "Already allocated");
-
-  // Distributes buffer memory while ensuring proper alignment (serves larger
-  // alignment values first).
-  static_assert(alignof(_ValueType) >= alignof(float) &&
-                    alignof(float) >= alignof(uint8_t),
-                "Must serve larger alignment values first)");
-
-  // Compute overall size and allocate a single buffer for all the data.
-  const size_t buffer_size = _keys_count * sizeof(_ValueType) +  // values
-                             _keys_count * sizeof(float) +       // ratios
-                             (_keys_count + 7) * sizeof(uint8_t) / 8 +  // steps
-                             (_name_len > 0 ? _name_len + 1 : 0);
-
-  auto* allocator = memory::default_allocator();
-  allocation_ = allocator->Allocate(buffer_size, alignof(_ValueType));
-  span<byte> buffer = {static_cast<byte*>(allocation_), buffer_size};
-
-  // Fix up pointers. Serves larger alignment values first.
-  values_ = fill_span<_ValueType>(buffer, _keys_count);
-  ratios_ = fill_span<float>(buffer, _keys_count);
-  steps_ = fill_span<uint8_t>(buffer, (_keys_count + 7) / 8);
-
-  // Let name be nullptr if track has no name. Allows to avoid allocating this
-  // buffer in the constructor of empty animations.
-  name_ =
-      _name_len > 0 ? fill_span<char>(buffer, _name_len + 1).data() : nullptr;
-
-  assert(buffer.empty() && "Whole buffer should be consumed");
-}
-
-template <typename _ValueType>
-void Track<_ValueType>::Deallocate() {
-  // Deallocate everything at once.
-  memory::default_allocator()->Deallocate(allocation_);
-  allocation_ = nullptr;
-}
-
-template <typename _ValueType>
-size_t Track<_ValueType>::size() const {
-  const size_t size = sizeof(*this) + values_.size_bytes() +
-                      ratios_.size_bytes() + steps_.size_bytes();
-  return size;
-}
-
-template <typename _ValueType>
-void Track<_ValueType>::Save(ozz::io::OArchive& _archive) const {
-  uint32_t num_keys = static_cast<uint32_t>(ratios_.size());
-  _archive << num_keys;
-
-  const size_t name_len = name_ ? std::strlen(name_) : 0;
-  _archive << static_cast<int32_t>(name_len);
-
-  _archive << ozz::io::MakeArray(ratios_);
-  _archive << ozz::io::MakeArray(values_);
-  _archive << ozz::io::MakeArray(steps_);
-
-  _archive << ozz::io::MakeArray(name_, name_len);
-}
-
-template <typename _ValueType>
-void Track<_ValueType>::Load(ozz::io::IArchive& _archive, uint32_t _version) {
-  // Destroy animation in case it was already used before.
-  Deallocate();
-
-  if (_version > 1) {
-    log::Err() << "Unsupported Track version " << _version << "." << std::endl;
-    return;
+int FindJoint(const Skeleton& _skeleton, const char* _name) {
+  const auto& names = _skeleton.joint_names();
+  for (size_t i = 0; i < names.size(); ++i) {
+    if (std::strcmp(names[i], _name) == 0) {
+      return static_cast<int>(i);
+    }
   }
-
-  uint32_t num_keys;
-  _archive >> num_keys;
-
-  int32_t name_len;
-  _archive >> name_len;
-
-  Allocate(num_keys, name_len);
-
-  _archive >> ozz::io::MakeArray(ratios_);
-  _archive >> ozz::io::MakeArray(values_);
-  _archive >> ozz::io::MakeArray(steps_);
-
-  if (name_) {  // nullptr name_ is supported.
-    _archive >> ozz::io::MakeArray(name_, name_len);
-    name_[name_len] = 0;
-  }
+  return -1;
 }
 
-// Explicitly instantiate supported tracks.
-template class OZZ_ANIMATION_DLL Track<float>;
-template class OZZ_ANIMATION_DLL Track<math::Float2>;
-template class OZZ_ANIMATION_DLL Track<math::Float3>;
-template class OZZ_ANIMATION_DLL Track<math::Float4>;
-template class OZZ_ANIMATION_DLL Track<math::Quaternion>;
+// Unpacks skeleton rest pose stored in soa format by the skeleton.
+ozz::math::Transform GetJointRestPoseLocalSpace(const Skeleton& _skeleton,
+                                                int _joint) {
+  assert(_joint >= 0 && _joint < _skeleton.num_joints() &&
+         "Joint index out of range.");
 
-}  // namespace internal
+  const ozz::math::SoaTransform& soa_transform =
+      _skeleton.joint_rest_poses()[_joint / 4];
+
+  // Transpose SoA data to AoS.
+  ozz::math::SimdFloat4 translations[4];
+  ozz::math::Transpose3x4(&soa_transform.translation.x, translations);
+  ozz::math::SimdFloat4 rotations[4];
+  ozz::math::Transpose4x4(&soa_transform.rotation.x, rotations);
+  ozz::math::SimdFloat4 scales[4];
+  ozz::math::Transpose3x4(&soa_transform.scale.x, scales);
+
+  // Stores to the Transform object.
+  math::Transform rest_pose;
+  const int offset = _joint % 4;
+  ozz::math::Store3PtrU(translations[offset], &rest_pose.translation.x);
+  ozz::math::StorePtrU(rotations[offset], &rest_pose.rotation.x);
+  ozz::math::Store3PtrU(scales[offset], &rest_pose.scale.x);
+
+  return rest_pose;
+}
+
+ozz::vector<ozz::math::Float4x4> GetRestPoseModelSpace(
+    const Skeleton& _skeleton) {
+  ozz::vector<ozz::math::Float4x4> models(_skeleton.num_joints());
+  ozz::animation::LocalToModelJob ltm_job;
+  ltm_job.skeleton = &_skeleton;
+  ltm_job.input = _skeleton.joint_rest_poses();
+  ltm_job.output = make_span(models);
+
+  [[maybe_unused]] bool valid = ltm_job.Run();
+  assert(valid && "LocalToModelJob with rest pose should be valid.");
+
+  return models;
+}
 }  // namespace animation
 }  // namespace ozz

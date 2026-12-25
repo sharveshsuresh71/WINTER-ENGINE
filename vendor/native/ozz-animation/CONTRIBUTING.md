@@ -1,38 +1,16 @@
-# Introduction {#mainpage}
+Thanks a lot for considering a contribution to ozz-animation! All contributions are welcome: code reviews, bug reports, bug fixes, samples, features, platforms, testing, documentation, optimizations...
 
-GLFW is a free, Open Source, multi-platform library for OpenGL, OpenGL ES and
-Vulkan application development.  It provides a simple, platform-independent API
-for creating windows, contexts and surfaces, reading input, handling events, etc.
+# Submitting bugs
 
-@ref news list new features, caveats and deprecations.
+To report bugs please use [project's issues tracker](https://github.com/guillaumeblanc/ozz-animation/issues). To help with debugging and understanding, please provide a simple repro case, ideally a modified [sample](https://github.com/guillaumeblanc/ozz-animation/tree/master/samples) or [howto](https://github.com/guillaumeblanc/ozz-animation/tree/master/howtos) with minimal changes.
 
-@ref quick_guide is a guide for users new to GLFW.  It takes you through how to
-write a small but complete program.
+# Contributing to the code
 
-There are guides for each section of the API:
+**By submitting a pull request for this project, you agree to license your contribution under [project's MIT license](LICENSE.md).**
 
- - @ref intro_guide – initialization, error handling and high-level design
- - @ref window_guide – creating and working with windows and framebuffers
- - @ref context_guide – working with OpenGL and OpenGL ES contexts
- - @ref vulkan_guide - working with Vulkan objects and extensions
- - @ref monitor_guide – enumerating and working with monitors and video modes
- - @ref input_guide – receiving events, polling and processing input
-
-Once you have written a program, see @ref compile_guide and @ref build_guide.
-
-The [reference documentation](modules.html) provides more detailed information
-about specific functions.
-
-@ref moving_guide explains what has changed and how to update existing code to
-use the new API.
-
-There is a section on @ref guarantees_limitations for pointer lifetimes,
-reentrancy, thread safety, event order and backward and forward compatibility.
-
-Finally, @ref compat_guide explains what APIs, standards and protocols GLFW uses
-and what happens when they are not present on a given machine.
-
-This documentation was generated with Doxygen.  The sources for it are available
-in both the [source distribution](https://www.glfw.org/download.html) and
-[GitHub repository](https://github.com/glfw/glfw).
-
+ozz branching strategy follows [gitflow model](http://nvie.com/posts/a-successful-git-branching-model/). When submitting patches, please:
+  - Make pull requests to develop branch for features, to release branch for hotfixes.
+  - Respect [Google c++ coding style](https://google.github.io/styleguide/cppguide.html), run clang-format.
+  - Implement all relevant unit tests.
+  - Run all the tests and make sure they pass.
+  - Add your name and email address at the end of [AUTHORS.md](AUTHORS.md) list.

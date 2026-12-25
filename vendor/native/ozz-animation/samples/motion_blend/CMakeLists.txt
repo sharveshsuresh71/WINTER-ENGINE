@@ -1,33 +1,74 @@
-# Ozz-animation sample: Motion blending
+# Generates sample data
 
-## Description
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/pab/skeleton.ozz"
+          "${ozz_media_directory}/bin/pab/walk_no_motion.ozz"
+          "${ozz_media_directory}/bin/pab/jog_no_motion.ozz"
+          "${ozz_media_directory}/bin/pab/jog_no_motion.ozz"
+          "${ozz_media_directory}/bin/pab/walk_motion_track.ozz"
+          "${ozz_media_directory}/bin/pab/jog_motion_track.ozz"
+          "${ozz_media_directory}/bin/pab/jog_motion_track.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation1.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation2.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation3.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/motion1.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/motion2.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/motion3.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/skeleton.ozz" "./media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/walk_no_motion.ozz" "./media/animation1.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/jog_no_motion.ozz" "./media/animation2.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/run_no_motion.ozz" "./media/animation3.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/walk_motion_track.ozz" "./media/motion1.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/jog_motion_track.ozz" "./media/motion2.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/run_motion_track.ozz" "./media/motion3.ozz"
+  VERBATIM)
 
-Motion blending extends the concept of animation blending to root motion. It blends the motion resulting from the motion extraction process, which is needed to get the correct motion when animations are blent.
+# Adds sample executable
+add_executable(sample_motion_blend
+sample_motion_blend.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation1.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation2.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation3.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/motion1.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/motion2.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/motion3.ozz")
+  
+target_link_libraries(sample_motion_blend
+  sample_framework)
+target_copy_shared_libraries(sample_motion_blend)
 
-## Concepts
+set_target_properties(sample_motion_blend
+  PROPERTIES FOLDER "samples")
 
-This sample is built on top of the animation blending sample. It blends three animations (walk, jog and run) and their corresponding root motions according to a single "speed" coefficient. See animation blending sample for more details.
+if(EMSCRIPTEN)
+  # Resource files are embedded to the output file with emscripten
+  set_target_properties(sample_motion_blend
+    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
 
-It uses motion tracks extracted using *2ozz tools, relying itself on `ozz::animation::offline::MotionExtractor`. See animation.tracks.motion settings as described in the reference configuration.
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_blend.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_blend.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_blend.wasm
+    DESTINATION bin/samples/motion_blend)
+else()
+  install(TARGETS sample_motion_blend DESTINATION bin/samples/motion_blend)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/motion_blend)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/motion_blend)
+endif(EMSCRIPTEN)
 
-At runtime, the motion of each animation is sampled and accumulated. See motion playback sample for more details.
-The motion delta for the frame (provided by each accumulator) is used as input to `ozz::animation::MotionBlendingJob` for blending. Motion blending weights are simply the same weights as animation blending. The resulting blended motion is finally used to update character motion accumulator.
-
-## Sample usage
-
-The sample exposes blending parameter as a unique "blend ratio" slider that automatically controls all the other parameters to synchronize all animation layers: playback speeds, blending weights...
-It's also possible to manually tweak all the sampling and blending parameters from the GUI, bypassing automatic weighting and synchronization.
-
-An angular velocity is exposed to control the character.
-
-> Note that predicted motion is rendered with an alpha transparency that reflects its (blending) weight.
-
-## Implementation
-
-1. Load animations and skeleton. See "playback" sample for more details.
-2. Compute each animation time (in order to sync their duration) and samples each of them to get local-space transformations.
-3. Compute each animation (layer) blend weight and fills `ozz::animation::BlendingJob` object. See "blending" sample.
-4. Sample each motion track and update motion accumulator. This is implemented via `ozz::sample::MotionSampler` utility. Note that early out isn't possible, all 3 motions need to be updated to keep motion accumulator relevant.
-5. Setup `ozz::animation::MotionBlendingJob` layers with the delta of motion from each animation, and the same weights as animation's ones.
-6. Execute motion blending job and update character motion accumulator with the output. Character motion accumulator is implemented as `ozz::animation::MotionDeltaAccumulator` utility.
-4. Convert local-space transformations to model-space matrices for rendering.
+add_test(NAME sample_motion_blend COMMAND sample_motion_blend "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_motion_blend_path COMMAND sample_motion_blend "--skeleton=media/skeleton.ozz" "--animation1=media/animation1.ozz" "--animation2=media/animation2.ozz"  "--animation3=media/animation3.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_motion_blend_invalid_skeleton_path COMMAND sample_motion_blend "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_blend_invalid_skeleton_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_motion_blend_invalid_animation_path COMMAND sample_motion_blend "--animation1=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_blend_invalid_animation_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_motion_blend_invalid_motion_path COMMAND sample_motion_blend "--motion2=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_blend_invalid_motion_path PROPERTIES WILL_FAIL true)

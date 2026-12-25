@@ -25,143 +25,198 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_SAMPLES_FRAMEWORK_MESH_H_
-#define OZZ_SAMPLES_FRAMEWORK_MESH_H_
+#include "framework/image.h"
 
-#include "ozz/base/containers/vector.h"
-#include "ozz/base/io/archive_traits.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/vec_float.h"
-#include "ozz/base/platform.h"
+#include "ozz/base/io/stream.h"
+#include "ozz/base/log.h"
+#include "ozz/base/memory/allocator.h"
 
 namespace ozz {
 namespace sample {
+namespace image {
 
-// Defines a mesh with skinning information (joint indices and weights).
-// The mesh is subdivided into parts that group vertices according to their
-// number of influencing joints. Triangle indices are shared across mesh parts.
-struct Mesh {
-  // Number of triangle indices for the mesh.
-  int triangle_index_count() const {
-    return static_cast<int>(triangle_indices.size());
-  }
+bool HasAlpha(Format::Value _format) { return _format >= Format::kRGBA; }
 
-  // Number of vertices for all mesh parts.
-  int vertex_count() const {
-    int vertex_count = 0;
-    for (size_t i = 0; i < parts.size(); ++i) {
-      vertex_count += parts[i].vertex_count();
-    }
-    return vertex_count;
-  }
+int Stride(Format::Value _format) { return _format <= Format::kBGR ? 3 : 4; }
 
-  // Maximum number of joints influences for all mesh parts.
-  int max_influences_count() const {
-    int max_influences_count = 0;
-    for (size_t i = 0; i < parts.size(); ++i) {
-      const int influences_count = parts[i].influences_count();
-      max_influences_count = influences_count > max_influences_count
-                                 ? influences_count
-                                 : max_influences_count;
-    }
-    return max_influences_count;
-  }
+#define PUSH_PIXEL_RGB(_buffer, _size, _repetition, _pixel, _mapping) \
+  _buffer[_size + 0] = 0x80 | ((_repetition - 1) & 0xff);             \
+  _buffer[_size + 1] = _pixel.c[_mapping[0]];                         \
+  _buffer[_size + 2] = _pixel.c[_mapping[1]];                         \
+  _buffer[_size + 3] = _pixel.c[_mapping[2]];                         \
+  _size += 4;
 
-  // Test if the mesh has skinning informations.
-  bool skinned() const {
-    return !inverse_bind_poses.empty();
-  }
+#define PUSH_PIXEL_RGBA(_buffer, _size, _repetition, _pixel, _mapping) \
+  _buffer[_size + 0] = 0x80 | ((_repetition - 1) & 0xff);              \
+  _buffer[_size + 1] = _pixel.c[_mapping[0]];                          \
+  _buffer[_size + 2] = _pixel.c[_mapping[1]];                          \
+  _buffer[_size + 3] = _pixel.c[_mapping[2]];                          \
+  _buffer[_size + 4] = _pixel.c[_mapping[3]];                          \
+  _size += 5;
 
-  // Returns the number of joints used to skin the mesh.
-  int num_joints() const { return static_cast<int>(inverse_bind_poses.size()); }
-
-  // Returns the highest joint number used in the skeleton.
-  int highest_joint_index() const {
-    // Takes advantage that joint_remaps is sorted.
-    return joint_remaps.size() != 0 ? static_cast<int>(joint_remaps.back()) : 0;
-  }
-
-  // Defines a portion of the mesh. A mesh is subdivided in sets of vertices
-  // with the same number of joint influences.
-  struct Part {
-    int vertex_count() const { return static_cast<int>(positions.size()) / 3; }
-
-    int influences_count() const {
-      const int _vertex_count = vertex_count();
-      if (_vertex_count == 0) {
-        return 0;
-      }
-      return static_cast<int>(joint_indices.size()) / _vertex_count;
-    }
-
-    typedef ozz::vector<float> Positions;
-    Positions positions;
-    enum { kPositionsCpnts = 3 };  // x, y, z components
-
-    typedef ozz::vector<float> Normals;
-    Normals normals;
-    enum { kNormalsCpnts = 3 };  // x, y, z components
-
-    typedef ozz::vector<float> Tangents;
-    Tangents tangents;
-    enum { kTangentsCpnts = 4 };  // x, y, z, right or left handed.
-
-    typedef ozz::vector<float> UVs;
-    UVs uvs;  // u, v components
-    enum { kUVsCpnts = 2 };
-
-    typedef ozz::vector<uint8_t> Colors;
-    Colors colors;
-    enum { kColorsCpnts = 4 };  // r, g, b, a components
-
-    typedef ozz::vector<uint16_t> JointIndices;
-    JointIndices joint_indices;  // Stride equals influences_count
-
-    typedef ozz::vector<float> JointWeights;
-    JointWeights joint_weights;  // Stride equals influences_count - 1
+bool WriteTGA(const char* _filename, int _width, int _height,
+              Format::Value _src_format, const uint8_t* _src_buffer,
+              bool _write_alpha) {
+  union Pixel {
+    uint8_t c[4];
+    uint32_t p;
   };
-  typedef ozz::vector<Part> Parts;
-  Parts parts;
 
-  // Triangles indices. Indices are shared across all parts.
-  typedef ozz::vector<uint16_t> TriangleIndices;
-  TriangleIndices triangle_indices;
+  assert(_filename && _src_buffer);
 
-  // Joints remapping indices. As a skin might be influenced by a part of the
-  // skeleton only, joint indices and inverse bind pose matrices are reordered
-  // to contain only used ones. Note that this array is sorted.
-  typedef ozz::vector<uint16_t> JointRemaps;
-  JointRemaps joint_remaps;
+  ozz::log::LogV() << "Write image to TGA file \"" << _filename << "\"."
+                   << std::endl;
 
-  // Inverse bind-pose matrices. These are only available for skinned meshes.
-  typedef ozz::vector<ozz::math::Float4x4> InversBindPoses;
-  InversBindPoses inverse_bind_poses;
-};
+  // Opens output file.
+  ozz::io::File file(_filename, "wb");
+  if (!file.opened()) {
+    ozz::log::Err() << "Failed to open file \"" << _filename
+                    << "\" for writing." << std::endl;
+    return false;
+  }
+
+  // Builds and writes tga header.
+  const uint8_t header[] = {
+      0,   // ID length
+      0,   // Color map type
+      10,  // Image type (RLE true-color)
+      0,
+      0,
+      0,
+      0,
+      0,  // Color map specification (no color map)
+      0,
+      0,  // X-origin (2 bytes little-endian)
+      0,
+      0,                                    // Y-origin (2 bytes little-endian)
+      static_cast<uint8_t>(_width & 0xff),  // Width (2 bytes little-endian)
+      static_cast<uint8_t>((_width >> 8) & 0xff),
+      static_cast<uint8_t>(_height & 0xff),  // Height (2 bytes little-endian)
+      static_cast<uint8_t>((_height >> 8) & 0xff),
+      static_cast<uint8_t>(_write_alpha ? 32 : 24),  // Pixel depth
+      0};                                            // Image descriptor
+  static_assert(sizeof(header) == 18, "Expects 18 bytes structure.");
+  file.Write(header, sizeof(header));
+
+  // Early out if no pixel to write.
+  if (!_width || !_height) {
+    return true;
+  }
+
+  // Writes pixels, with RLE compression.
+
+  // Prepares component mappings from src to TARGA format.
+  const uint8_t mappings[4][4] = {
+      {2, 1, 0, 0}, {0, 1, 2, 0}, {2, 1, 0, 3}, {0, 1, 2, 3}};
+  const uint8_t* mapping = mappings[_src_format];
+
+  // Allocates enough space to store RLE packets for the worst case scenario.
+  uint8_t* dest_buffer =
+      reinterpret_cast<uint8_t*>(ozz::memory::default_allocator()->Allocate(
+          (1 + (_write_alpha ? 4 : 3)) * _width * _height, 4));
+
+  size_t dest_size = 0;
+  if (HasAlpha(_src_format)) {
+    assert(Stride(_src_format) == 4);
+    const int src_pitch = _width * 4;
+    const int src_size = _height * src_pitch;
+    if (_write_alpha) {
+      for (int line = 0; line < src_size; line += src_pitch) {
+        Pixel current = {{_src_buffer[line + 0], _src_buffer[line + 1],
+                          _src_buffer[line + 2], _src_buffer[line + 3]}};
+        int count = 1;
+        for (int p = line + 4; p < line + _width * 4; p += 4, count++) {
+          const Pixel next = {{_src_buffer[p + 0], _src_buffer[p + 1],
+                               _src_buffer[p + 2], _src_buffer[p + 3]}};
+          if (current.p != next.p || count == 128) {
+            // Writes current packet.
+            PUSH_PIXEL_RGBA(dest_buffer, dest_size, count, current, mapping);
+            // Starts new RLE packet.
+            current.p = next.p;
+            count = 0;
+          }
+        }
+        // Finishes the line.
+        assert(count > 0 && count <= 128);
+        PUSH_PIXEL_RGBA(dest_buffer, dest_size, count, current, mapping);
+      }
+    } else {
+      for (int line = 0; line < src_size; line += src_pitch) {
+        Pixel current = {{_src_buffer[line + 0], _src_buffer[line + 1],
+                          _src_buffer[line + 2], 0}};
+        int count = 1;
+        for (int p = line + 4; p < line + _width * 4; p += 4, count++) {
+          const Pixel next = {
+              {_src_buffer[p + 0], _src_buffer[p + 1], _src_buffer[p + 2], 0}};
+          if (current.p != next.p || count == 128) {
+            // Writes current packet.
+            PUSH_PIXEL_RGB(dest_buffer, dest_size, count, current, mapping);
+            // Starts new RLE packet.
+            current.p = next.p;
+            count = 0;
+          }
+        }
+        // Finishes the line.
+        assert(count > 0 && count <= 128);
+        PUSH_PIXEL_RGB(dest_buffer, dest_size, count, current, mapping);
+      }
+    }
+  } else {  // Source has no alpha channel.
+    assert(Stride(_src_format) == 3);
+    const int src_pitch = _width * 3;
+    const int src_size = _height * src_pitch;
+    if (_write_alpha) {
+      for (int line = 0; line < src_size; line += src_pitch) {
+        Pixel current = {{_src_buffer[line + 0], _src_buffer[line + 1],
+                          _src_buffer[line + 2], 255}};
+        int count = 1;
+        for (int p = line + 3; p < line + _width * 3; p += 3, count++) {
+          const Pixel next = {{_src_buffer[p + 0], _src_buffer[p + 1],
+                               _src_buffer[p + 2], 255}};
+          if (current.p != next.p || count == 128) {
+            // Writes current packet.
+            PUSH_PIXEL_RGBA(dest_buffer, dest_size, count, current, mapping);
+            // Starts new RLE packet.
+            current.p = next.p;
+            count = 0;
+          }
+        }
+        // Finishes the line.
+        assert(count > 0 && count <= 128);
+        PUSH_PIXEL_RGBA(dest_buffer, dest_size, count, current, mapping);
+      }
+    } else {
+      for (int line = 0; line < src_size; line += src_pitch) {
+        Pixel current = {{_src_buffer[line + 0], _src_buffer[line + 1],
+                          _src_buffer[line + 2], 0}};
+        int count = 1;
+        for (int p = line + 3; p < line + _width * 3; p += 3, count++) {
+          const Pixel next = {
+              {_src_buffer[p + 0], _src_buffer[p + 1], _src_buffer[p + 2], 0}};
+          if (current.p != next.p || count == 128) {
+            // Writes current packet.
+            PUSH_PIXEL_RGB(dest_buffer, dest_size, count, current, mapping);
+            // Starts new RLE packet.
+            current.p = next.p;
+            count = 0;
+          }
+        }
+        // Finishes the line.
+        assert(count > 0 && count <= 128);
+        PUSH_PIXEL_RGB(dest_buffer, dest_size, count, current, mapping);
+      }
+    }
+  }
+
+  // Writes all the RLE packets buffer at once.
+  file.Write(dest_buffer, dest_size);
+
+  ozz::memory::default_allocator()->Deallocate(dest_buffer);
+
+  return true;
+}
+#undef PUSH_PIXEL_RGB
+#undef PUSH_PIXEL_RGBA
+}  // namespace image
 }  // namespace sample
-
-namespace io {
-
-OZZ_IO_TYPE_TAG("ozz-sample-Mesh-Part", sample::Mesh::Part)
-OZZ_IO_TYPE_VERSION(1, sample::Mesh::Part)
-
-template <>
-struct Extern<sample::Mesh::Part> {
-  static void Save(OArchive& _archive, const sample::Mesh::Part* _parts,
-                   size_t _count);
-  static void Load(IArchive& _archive, sample::Mesh::Part* _parts,
-                   size_t _count, uint32_t _version);
-};
-
-OZZ_IO_TYPE_TAG("ozz-sample-Mesh", sample::Mesh)
-OZZ_IO_TYPE_VERSION(1, sample::Mesh)
-
-template <>
-struct Extern<sample::Mesh> {
-  static void Save(OArchive& _archive, const sample::Mesh* _meshes,
-                   size_t _count);
-  static void Load(IArchive& _archive, sample::Mesh* _meshes, size_t _count,
-                   uint32_t _version);
-};
-}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_SAMPLES_FRAMEWORK_MESH_H_

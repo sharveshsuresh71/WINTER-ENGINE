@@ -25,25 +25,75 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_MATHS_SOA_TRANSFORM_H_
-#define OZZ_OZZ_BASE_MATHS_SOA_TRANSFORM_H_
+#ifndef OZZ_OZZ_BASE_MATHS_SOA_MATH_ARCHIVE_H_
+#define OZZ_OZZ_BASE_MATHS_SOA_MATH_ARCHIVE_H_
 
-#include "ozz/base/maths/soa_float.h"
-#include "ozz/base/maths/soa_quaternion.h"
+#include "ozz/base/io/archive_traits.h"
 #include "ozz/base/platform.h"
 
 namespace ozz {
 namespace math {
-
-// Stores an affine transformation with separate translation, rotation and scale
-// attributes.
-struct SoaTransform {
-  SoaFloat3 translation = SoaFloat3::zero();
-  SoaQuaternion rotation = SoaQuaternion::identity();
-  SoaFloat3 scale = SoaFloat3::one();
-
-  static OZZ_INLINE SoaTransform identity() { return {}; }
-};
+struct SoaFloat2;
+struct SoaFloat3;
+struct SoaFloat4;
+struct SoaQuaternion;
+struct SoaFloat4x4;
+struct SoaTransform;
 }  // namespace math
+namespace io {
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaFloat2)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaFloat2> {
+  static void Save(OArchive& _archive, const math::SoaFloat2* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaFloat2* _values, size_t _count,
+                   uint32_t _version);
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaFloat3)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaFloat3> {
+  static void Save(OArchive& _archive, const math::SoaFloat3* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaFloat3* _values, size_t _count,
+                   uint32_t _version);
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaFloat4)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaFloat4> {
+  static void Save(OArchive& _archive, const math::SoaFloat4* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaFloat4* _values, size_t _count,
+                   uint32_t _version);
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaQuaternion)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaQuaternion> {
+  static void Save(OArchive& _archive, const math::SoaQuaternion* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaQuaternion* _values,
+                   size_t _count, uint32_t _version);
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaFloat4x4)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaFloat4x4> {
+  static void Save(OArchive& _archive, const math::SoaFloat4x4* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaFloat4x4* _values,
+                   size_t _count, uint32_t _version);
+};
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(math::SoaTransform)
+template <>
+struct OZZ_BASE_DLL Extern<math::SoaTransform> {
+  static void Save(OArchive& _archive, const math::SoaTransform* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, math::SoaTransform* _values,
+                   size_t _count, uint32_t _version);
+};
+}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_MATHS_SOA_TRANSFORM_H_
+#endif  // OZZ_OZZ_BASE_MATHS_SOA_MATH_ARCHIVE_H_

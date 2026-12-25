@@ -25,71 +25,92 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHOOTER_H_
-#define OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHOOTER_H_
+#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
 
-#include "ozz/base/containers/vector.h"
+#include "immediate.h"
 
-#include "framework/image.h"
+#include <cassert>
+
+#include "camera.h"
+#include "ozz/base/memory/allocator.h"
+#include "renderer_impl.h"
+#include "shader.h"
 
 namespace ozz {
 namespace sample {
 namespace internal {
 
-// Implements GL screen shot and video shooter
-class Shooter {
- public:
-  Shooter();
-  virtual ~Shooter();
+GlImmediateRenderer::GlImmediateRenderer(RendererImpl* _renderer)
+    : vbo_(0), size_(0), renderer_(_renderer) {}
 
-  // Resize notification, used to resize memory buffers.
-  void Resize(int _width, int _height);
+GlImmediateRenderer::~GlImmediateRenderer() {
+  assert(size_ == 0 && "Immediate rendering still in use.");
 
-  // Updates shooter (output captured buffers to memory).
-  bool Update();
+  if (vbo_) {
+    GL(DeleteBuffers(1, &vbo_));
+    vbo_ = 0;
+  }
+}
 
-  // Captures current (GL_FRONT or GL_BACK) _buffer to memory.
-  bool Capture(int _buffer);
+bool GlImmediateRenderer::Initialize() {
+  GL(GenBuffers(1, &vbo_));
 
- private:
-  // Updates all cooldowns and process terminated shots. Returns false if it
-  // fails, true on success or empty stack.
-  bool Process();
+  immediate_pc_shader = ImmediatePCShader::Build();
+  if (!immediate_pc_shader) {
+    return false;
+  }
+  immediate_ptc_shader = ImmediatePTCShader::Build();
+  if (!immediate_ptc_shader) {
+    return false;
+  }
 
-  // Processes all shots from the stack. Returns false if it fails, true on
-  // success or empty stack.
-  bool ProcessAll();
+  return true;
+}
 
-  // Defines shot buffer (pbo) and data.
-  struct Shot {
-    unsigned int pbo;
-    int width;
-    int height;
-    int cooldown;  // Shot is processed when cooldown falls to 0.
-    Shot() : pbo(0), width(0), height(0), cooldown(0) {}
-  };
+void GlImmediateRenderer::Begin() {
+  assert(size_ == 0 && "Immediate rendering already in use.");
+}
 
-  // Array of pre-allocated shots, used to allow asynchronous dma transfers of
-  // pbos.
-  enum {
-    kInitialCountDown = 2,  // Allows to delay pbo mapping 2 rendering frames.
-    kNumShots = kInitialCountDown,
-  };
-  Shot shots_[kNumShots];
+template <>
+void GlImmediateRenderer::End<VertexPC>(GLenum _mode,
+                                        const ozz::math::Float4x4& _transform) {
+  GL(BindBuffer(GL_ARRAY_BUFFER, vbo_));
+  GL(BufferData(GL_ARRAY_BUFFER, size_, buffer_.data(), GL_STREAM_DRAW));
 
-  // Format of pixels to use to glReadPixels calls.
-  int gl_shot_format_;
+  immediate_pc_shader->Bind(_transform, renderer_->camera()->view_proj(),
+                            sizeof(VertexPC), 0, sizeof(VertexPC), 12);
 
-  // Image format that matches GL format.
-  image::Format::Value image_format_;
+  const int count = static_cast<int>(size_ / sizeof(VertexPC));
+  GL(DrawArrays(_mode, 0, count));
 
-  // Shot number, used to name images.
-  int shot_number_;
+  immediate_pc_shader->Unbind();
 
-  // Is the shooter functionality supported.
-  bool supported_;
-};
+  GL(BindBuffer(GL_ARRAY_BUFFER, 0));
+
+  // Reset vertex count for the next call
+  size_ = 0;
+}
+
+template <>
+void GlImmediateRenderer::End<VertexPTC>(
+    GLenum _mode, const ozz::math::Float4x4& _transform) {
+  GL(BindBuffer(GL_ARRAY_BUFFER, vbo_));
+  GL(BufferData(GL_ARRAY_BUFFER, size_, buffer_.data(), GL_STREAM_DRAW));
+
+  immediate_ptc_shader->Bind(_transform, renderer_->camera()->view_proj(),
+                             sizeof(VertexPTC), 0, sizeof(VertexPTC), 12,
+                             sizeof(VertexPTC), 20);
+
+  const int count = static_cast<int>(size_ / sizeof(VertexPTC));
+  GL(DrawArrays(_mode, 0, count));
+
+  immediate_ptc_shader->Unbind();
+
+  GL(BindBuffer(GL_ARRAY_BUFFER, 0));
+
+  // Reset vertex count for the next call
+  size_ = 0;
+}
 }  // namespace internal
 }  // namespace sample
 }  // namespace ozz
-#endif  // OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHOOTER_H_

@@ -25,74 +25,36 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_OPTIMIZER_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_OPTIMIZER_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_SKELETON_BUILDER_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_SKELETON_BUILDER_H_
 
 #include "ozz/animation/offline/export.h"
-#include "ozz/base/containers/map.h"
+#include "ozz/base/maths/transform.h"
+#include "ozz/base/memory/unique_ptr.h"
 
 namespace ozz {
 namespace animation {
 
-// Forward declare runtime skeleton type.
+// Forward declares the runtime skeleton type.
 class Skeleton;
+
 namespace offline {
 
-// Forward declare offline animation type.
-struct RawAnimation;
+// Forward declares the offline skeleton type.
+struct RawSkeleton;
 
-// Defines the class responsible of optimizing an offline raw animation
-// instance. Optimization is performed using a key frame reduction technique. It
-// deciamtes redundant / interpolable key frames, within error tolerances given
-// as input. The optimizer takes into account for each joint the error
-// generated on its whole child hierarchy. This allows for example to take into
-// consideration the error generated on a finger when optimizing the shoulder. A
-// small error on the shoulder can be magnified when propagated to the finger
-// indeed.
-// It's possible to override optimization settings for a joint. This implicitely
-// have an effect on the whole chain, up to that joint. This allows for example
-// to have aggressive optimization for a whole skeleton, except for the chain
-// that leads to the hand if user wants it to be precise. Default optimization
-// tolerances are set in order to favor quality over runtime performances and
-// memory footprint.
-class OZZ_ANIMOFFLINE_DLL AnimationOptimizer {
+// Defines the class responsible of building Skeleton instances.
+class OZZ_ANIMOFFLINE_DLL SkeletonBuilder {
  public:
-  // Optimizes _input using *this parameters. _skeleton is required to evaluate
-  // optimization error along joint hierarchy (see hierarchical_tolerance).
-  // Returns true on success and fills _output animation with the optimized
-  // version of _input animation.
-  // *_output must be a valid RawAnimation instance.
-  // Returns false on failure and resets _output to an empty animation.
-  // See RawAnimation::Validate() for more details about failure reasons.
-  bool operator()(const RawAnimation& _input, const Skeleton& _skeleton,
-                  RawAnimation* _output) const;
-
-  // Optimization settings.
-  struct Setting {
-    // Default settings
-    Setting() = default;
-
-    Setting(float _tolerance, float _distance)
-        : tolerance(_tolerance), distance(_distance) {}
-
-    // The maximum error that an optimization is allowed to generate on a whole
-    // joint hierarchy.
-    float tolerance = 1e-3f;  // 1mm
-
-    // The distance (from the joint) at which error is measured (if bigger that
-    // joint hierarchy). This allows to emulate effect on skinning.
-    float distance = 1e-1f;  // 10cm
-  };
-
-  // Global optimization settings. These settings apply to all joints of the
-  // hierarchy, unless overriden by joint specific settings.
-  Setting setting;
-
-  // Per joint override of optimization settings.
-  typedef ozz::map<int, Setting> JointsSetting;
-  JointsSetting joints_setting_override;
+  // Creates a Skeleton based on _raw_skeleton and *this builder parameters.
+  // Returns a Skeleton instance on success, an empty unique_ptr on failure. See
+  // RawSkeleton::Validate() for more details about failure reasons.
+  // The skeleton is returned as an unique_ptr as ownership is given back to the
+  // caller.
+  ozz::unique_ptr<ozz::animation::Skeleton> operator()(
+      const RawSkeleton& _raw_skeleton) const;
 };
 }  // namespace offline
 }  // namespace animation
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_ANIMATION_OPTIMIZER_H_
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_SKELETON_BUILDER_H_

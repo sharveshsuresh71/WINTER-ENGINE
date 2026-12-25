@@ -1,5 +1,5 @@
 //========================================================================
-// Iconify/restore test program
+// Multi-threading test
 // Copyright (c) Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
@@ -23,10 +23,12 @@
 //
 //========================================================================
 //
-// This program is used to test the iconify/restore functionality for
-// both full screen and windowed mode windows
+// This test is intended to verify whether the OpenGL context part of
+// the GLFW API is able to be used from multiple threads
 //
 //========================================================================
+
+#include "tinycthread.h"
 
 #define GLAD_GL_IMPLEMENTATION
 #include <glad/gl.h>
@@ -35,19 +37,17 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 
-#include "getopt.h"
-
-static int windowed_xpos, windowed_ypos, windowed_width = 640, windowed_height = 480;
-
-static void usage(void)
+typedef struct
 {
-    printf("Usage: iconify [-h] [-f [-a] [-n]]\n");
-    printf("Options:\n");
-    printf("  -a create windows for all monitors\n");
-    printf("  -f create full screen window(s)\n");
-    printf("  -h show this help\n");
-}
+    GLFWwindow* window;
+    const char* title;
+    float r, g, b;
+    thrd_t id;
+} Thread;
+
+static volatile int running = GLFW_TRUE;
 
 static void error_callback(int error, const char* description)
 {
@@ -56,243 +56,96 @@ static void error_callback(int error, const char* description)
 
 static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
 {
-    printf("%0.2f Key %s\n",
-           glfwGetTime(),
-           action == GLFW_PRESS ? "pressed" : "released");
+    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
+        glfwSetWindowShouldClose(window, GLFW_TRUE);
+}
 
-    if (action != GLFW_PRESS)
-        return;
+static int thread_main(void* data)
+{
+    const Thread* thread = data;
 
-    switch (key)
+    glfwMakeContextCurrent(thread->window);
+    glfwSwapInterval(1);
+
+    while (running)
     {
-        case GLFW_KEY_I:
-            glfwIconifyWindow(window);
-            break;
-        case GLFW_KEY_M:
-            glfwMaximizeWindow(window);
-            break;
-        case GLFW_KEY_R:
-            glfwRestoreWindow(window);
-            break;
-        case GLFW_KEY_ESCAPE:
-            glfwSetWindowShouldClose(window, GLFW_TRUE);
-            break;
-        case GLFW_KEY_A:
-            glfwSetWindowAttrib(window, GLFW_AUTO_ICONIFY, !glfwGetWindowAttrib(window, GLFW_AUTO_ICONIFY));
-            break;
-        case GLFW_KEY_B:
-            glfwSetWindowAttrib(window, GLFW_RESIZABLE, !glfwGetWindowAttrib(window, GLFW_RESIZABLE));
-            break;
-        case GLFW_KEY_D:
-            glfwSetWindowAttrib(window, GLFW_DECORATED, !glfwGetWindowAttrib(window, GLFW_DECORATED));
-            break;
-        case GLFW_KEY_F:
-            glfwSetWindowAttrib(window, GLFW_FLOATING, !glfwGetWindowAttrib(window, GLFW_FLOATING));
-            break;
-        case GLFW_KEY_F11:
-        case GLFW_KEY_ENTER:
-        {
-            if (mods != GLFW_MOD_ALT)
-                return;
+        const float v = (float) fabs(sin(glfwGetTime() * 2.f));
+        glClearColor(thread->r * v, thread->g * v, thread->b * v, 0.f);
 
-            if (glfwGetWindowMonitor(window))
-            {
-                glfwSetWindowMonitor(window, NULL,
-                                     windowed_xpos, windowed_ypos,
-                                     windowed_width, windowed_height,
-                                     0);
-            }
-            else
-            {
-                GLFWmonitor* monitor = glfwGetPrimaryMonitor();
-                if (monitor)
-                {
-                    const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-                    glfwGetWindowPos(window, &windowed_xpos, &windowed_ypos);
-                    glfwGetWindowSize(window, &windowed_width, &windowed_height);
-                    glfwSetWindowMonitor(window, monitor,
-                                         0, 0, mode->width, mode->height,
-                                         mode->refreshRate);
-                }
-            }
-
-            break;
-        }
-    }
-}
-
-static void window_size_callback(GLFWwindow* window, int width, int height)
-{
-    printf("%0.2f Window resized to %ix%i\n", glfwGetTime(), width, height);
-}
-
-static void framebuffer_size_callback(GLFWwindow* window, int width, int height)
-{
-    printf("%0.2f Framebuffer resized to %ix%i\n", glfwGetTime(), width, height);
-}
-
-static void window_focus_callback(GLFWwindow* window, int focused)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           focused ? "focused" : "defocused");
-}
-
-static void window_iconify_callback(GLFWwindow* window, int iconified)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           iconified ? "iconified" : "uniconified");
-}
-
-static void window_maximize_callback(GLFWwindow* window, int maximized)
-{
-    printf("%0.2f Window %s\n",
-           glfwGetTime(),
-           maximized ? "maximized" : "unmaximized");
-}
-
-static void window_refresh_callback(GLFWwindow* window)
-{
-    printf("%0.2f Window refresh\n", glfwGetTime());
-
-    glfwMakeContextCurrent(window);
-
-    glClear(GL_COLOR_BUFFER_BIT);
-    glfwSwapBuffers(window);
-}
-
-static GLFWwindow* create_window(GLFWmonitor* monitor)
-{
-    int width, height;
-    GLFWwindow* window;
-
-    if (monitor)
-    {
-        const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-
-        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
-        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-
-        width = mode->width;
-        height = mode->height;
-    }
-    else
-    {
-        width = windowed_width;
-        height = windowed_height;
+        glClear(GL_COLOR_BUFFER_BIT);
+        glfwSwapBuffers(thread->window);
     }
 
-    window = glfwCreateWindow(width, height, "Iconify", monitor, NULL);
-    if (!window)
-    {
-        glfwTerminate();
-        exit(EXIT_FAILURE);
-    }
-
-    glfwMakeContextCurrent(window);
-    gladLoadGL(glfwGetProcAddress);
-
-    return window;
+    glfwMakeContextCurrent(NULL);
+    return 0;
 }
 
-int main(int argc, char** argv)
+int main(void)
 {
-    int ch, i, window_count;
-    int fullscreen = GLFW_FALSE, all_monitors = GLFW_FALSE;
-    GLFWwindow** windows;
-
-    while ((ch = getopt(argc, argv, "afhn")) != -1)
+    int i, result;
+    Thread threads[] =
     {
-        switch (ch)
-        {
-            case 'a':
-                all_monitors = GLFW_TRUE;
-                break;
-
-            case 'h':
-                usage();
-                exit(EXIT_SUCCESS);
-
-            case 'f':
-                fullscreen = GLFW_TRUE;
-                break;
-
-            default:
-                usage();
-                exit(EXIT_FAILURE);
-        }
-    }
+        { NULL, "Red", 1.f, 0.f, 0.f, 0 },
+        { NULL, "Green", 0.f, 1.f, 0.f, 0 },
+        { NULL, "Blue", 0.f, 0.f, 1.f, 0 }
+    };
+    const int count = sizeof(threads) / sizeof(Thread);
 
     glfwSetErrorCallback(error_callback);
 
     if (!glfwInit())
         exit(EXIT_FAILURE);
 
-    if (fullscreen && all_monitors)
+    for (i = 0;  i < count;  i++)
     {
-        int monitor_count;
-        GLFWmonitor** monitors = glfwGetMonitors(&monitor_count);
+        glfwWindowHint(GLFW_POSITION_X, 200 + 250 * i);
+        glfwWindowHint(GLFW_POSITION_Y, 200);
 
-        window_count = monitor_count;
-        windows = calloc(window_count, sizeof(GLFWwindow*));
-
-        for (i = 0;  i < monitor_count;  i++)
+        threads[i].window = glfwCreateWindow(200, 200,
+                                             threads[i].title,
+                                             NULL, NULL);
+        if (!threads[i].window)
         {
-            windows[i] = create_window(monitors[i]);
-            if (!windows[i])
-                break;
+            glfwTerminate();
+            exit(EXIT_FAILURE);
+        }
+
+        glfwSetKeyCallback(threads[i].window, key_callback);
+    }
+
+    glfwMakeContextCurrent(threads[0].window);
+    gladLoadGL(glfwGetProcAddress);
+    glfwMakeContextCurrent(NULL);
+
+    for (i = 0;  i < count;  i++)
+    {
+        if (thrd_create(&threads[i].id, thread_main, threads + i) !=
+            thrd_success)
+        {
+            fprintf(stderr, "Failed to create secondary thread\n");
+
+            glfwTerminate();
+            exit(EXIT_FAILURE);
         }
     }
-    else
-    {
-        GLFWmonitor* monitor = NULL;
 
-        if (fullscreen)
-            monitor = glfwGetPrimaryMonitor();
-
-        window_count = 1;
-        windows = calloc(window_count, sizeof(GLFWwindow*));
-        windows[0] = create_window(monitor);
-    }
-
-    for (i = 0;  i < window_count;  i++)
-    {
-        glfwSetKeyCallback(windows[i], key_callback);
-        glfwSetFramebufferSizeCallback(windows[i], framebuffer_size_callback);
-        glfwSetWindowSizeCallback(windows[i], window_size_callback);
-        glfwSetWindowFocusCallback(windows[i], window_focus_callback);
-        glfwSetWindowIconifyCallback(windows[i], window_iconify_callback);
-        glfwSetWindowMaximizeCallback(windows[i], window_maximize_callback);
-        glfwSetWindowRefreshCallback(windows[i], window_refresh_callback);
-
-        window_refresh_callback(windows[i]);
-
-        printf("Window is %s and %s\n",
-            glfwGetWindowAttrib(windows[i], GLFW_ICONIFIED) ? "iconified" : "restored",
-            glfwGetWindowAttrib(windows[i], GLFW_FOCUSED) ? "focused" : "defocused");
-    }
-
-    for (;;)
+    while (running)
     {
         glfwWaitEvents();
 
-        for (i = 0;  i < window_count;  i++)
+        for (i = 0;  i < count;  i++)
         {
-            if (glfwWindowShouldClose(windows[i]))
-                break;
+            if (glfwWindowShouldClose(threads[i].window))
+                running = GLFW_FALSE;
         }
-
-        if (i < window_count)
-            break;
-
-        // Workaround for an issue with msvcrt and mintty
-        fflush(stdout);
     }
 
-    glfwTerminate();
+    for (i = 0;  i < count;  i++)
+        glfwHideWindow(threads[i].window);
+
+    for (i = 0;  i < count;  i++)
+        thrd_join(threads[i].id, &result);
+
     exit(EXIT_SUCCESS);
 }
 

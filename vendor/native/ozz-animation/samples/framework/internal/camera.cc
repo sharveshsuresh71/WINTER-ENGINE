@@ -25,348 +25,238 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_SAMPLES_FRAMEWORK_INTERNAL_RENDERER_IMPL_H_
-#define OZZ_SAMPLES_FRAMEWORK_INTERNAL_RENDERER_IMPL_H_
+#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
 
-#ifndef OZZ_INCLUDE_PRIVATE_HEADER
-#error "This header is private, it cannot be included from public headers."
-#endif  // OZZ_INCLUDE_PRIVATE_HEADER
+#include "camera.h"
 
-// GL and GL ext requires that ptrdif_t is defined on APPLE platforms.
-#include <cstddef>
-
-// Prevent system gl.h from auto-including glext.h (Linux/macOS Mesa).
-#define GL_GLEXT_LEGACY
-
-#ifdef __EMSCRIPTEN__
-#include <GLFW/emscripten_glfw3.h>
-
-// include features as core functions.
-#include <GLES2/gl2.h>
-
-#else  // __EMSCRIPTEN__
-
-// Including GLFW3 also pulls in the platform-appropriate OpenGL headers.
-#include "GLFW/glfw3.h"
-
-// Detects already defined GL_VERSION and deduces required extensions.
-#ifndef GL_VERSION_1_5
-#define OZZ_GL_VERSION_1_5_EXT
-#endif  // GL_VERSION_1_5
-#ifndef GL_VERSION_2_0
-#define OZZ_GL_VERSION_2_0_EXT
-#endif  // GL_VERSION_2_0
-#ifndef GL_VERSION_3_0
-#define OZZ_GL_VERSION_3_0_EXT
-#endif  // GL_VERSION_3_0
-
-#endif  // __EMSCRIPTEN__
-
-// Include features as extentions
-#include "GL/glext.h"
-#include "framework/renderer.h"
-#include "ozz/base/containers/vector.h"
+#include "framework/application.h"
+#include "framework/imgui.h"
 #include "ozz/base/log.h"
-#include "ozz/base/memory/unique_ptr.h"
+#include "ozz/base/maths/box.h"
+#include "ozz/base/maths/math_constant.h"
+#include "ozz/base/maths/math_ex.h"
+#include "ozz/base/platform.h"
+#include "renderer_impl.h"
 
-// Provides helper macro to test for glGetError on a gl call.
-#ifndef NDEBUG
-#define GL(_f)                                                     \
-  do {                                                             \
-    gl##_f;                                                        \
-    GLenum gl_err = glGetError();                                  \
-    if (gl_err != 0) {                                             \
-      ozz::log::Err() << "GL error 0x" << std::hex << gl_err       \
-                      << " returned from 'gl" << #_f << std::endl; \
-    }                                                              \
-    assert(gl_err == GL_NO_ERROR);                                 \
-  } while (void(0), 0)
-
-#else  // NDEBUG
-#define GL(_f) gl##_f
-#endif  // NDEBUG
-
-// Convenient macro definition for specifying buffer offsets.
-#define GL_PTR_OFFSET(i) reinterpret_cast<void*>(static_cast<intptr_t>(i))
+using ozz::math::Float2;
+using ozz::math::Float3;
+using ozz::math::Float4x4;
 
 namespace ozz {
-namespace animation {
-class Skeleton;
-}
-namespace math {
-struct Float4x4;
-}
 namespace sample {
 namespace internal {
-class Camera;
-class Shader;
-class PointsShader;
-class SkeletonShader;
-class AmbientShader;
-class AmbientTexturedShader;
-class AmbientShaderInstanced;
-class GlImmediateRenderer;
 
-// Implements Renderer interface.
-class RendererImpl : public Renderer {
- public:
-  RendererImpl(Camera* _camera);
-  virtual ~RendererImpl();
+// Declares camera navigation constants.
+const float kDefaultDistance = 8.f;
+const Float3 kDefaultCenter = Float3(0.f, .5f, 0.f);
+const Float2 kDefaultAngle =
+    Float2(-ozz::math::kPi * .1f, ozz::math::kPi * .9f);
+const float kAngleFactor = .01f;
+const float kDistanceFactor = .1f;
+const float kPanFactor = .05f;
+const float kKeyboardFactor = 100.f;
+const float kNear = .01f;
+const float kFar = 1000.f;
+const float kFovY = ozz::math::kPi / 3.f;
+const float kFrameAllZoomOut = 1.3f;  // 30% bigger than the scene.
 
-  // See Renderer for all the details about the API.
-  virtual bool Initialize();
+// Setups initial values.
+Camera::Camera()
+    : projection_(Float4x4::identity()),
+      projection_2d_(Float4x4::identity()),
+      view_(Float4x4::identity()),
+      view_proj_(Float4x4::identity()),
+      angles_(kDefaultAngle),
+      center_(kDefaultCenter),
+      distance_(kDefaultDistance),
+      mouse_last_x_(0),
+      mouse_last_y_(0),
+      auto_framing_(true) {}
 
-  virtual bool DrawAxes(const ozz::math::Float4x4& _transform);
+Camera::~Camera() {}
 
-  virtual bool DrawGrid(int _cell_count, float _cell_size);
+void Camera::Update(GLFWwindow* _window, const math::Box& _box,
+                    float _delta_time, bool _first_frame) {
+  // Frame the scene according to the provided box.
+  if (_box.is_valid()) {
+    if (auto_framing_ || _first_frame) {
+      center_ = (_box.max + _box.min) * .5f;
+      if (_first_frame) {
+        const float radius = Length(_box.max - _box.min) * .5f;
+        distance_ = radius * kFrameAllZoomOut / tanf(kFovY * .5f);
+      }
+    }
+  }
 
-  virtual bool DrawSkeleton(const animation::Skeleton& _skeleton,
-                            const ozz::math::Float4x4& _transform,
-                            bool _draw_joints);
+  // Update manual controls.
+  const Controls controls = UpdateControls(_window, _delta_time);
 
-  virtual bool DrawPosture(const animation::Skeleton& _skeleton,
-                           ozz::span<const ozz::math::Float4x4> _matrices,
-                           const ozz::math::Float4x4& _transform,
-                           bool _draw_joints);
+  // Disable autoframing according to inputs.
+  auto_framing_ &= !controls.panning;
+}
 
-  virtual bool DrawPoints(const ozz::span<const float>& _positions,
-                          const ozz::span<const float>& _sizes,
-                          const ozz::span<const Color>& _colors,
-                          const ozz::math::Float4x4& _transform,
-                          bool _screen_space);
+void Camera::Update(GLFWwindow* _window, const math::Float4x4& _transform,
+                    const math::Box& _box, float _delta_time,
+                    bool _first_frame) {
+  // Extract distance and angles such that they are coherent when switching out
+  // of auto_framing_.
+  if (_box.is_valid()) {
+    if (auto_framing_ || _first_frame) {
+      // Extract components from the view matrix.
+      ozz::math::Float3 camera_dir;
+      ozz::math::Store3PtrU(-ozz::math::Normalize3(_transform.cols[2]),
+                            &camera_dir.x);
+      ozz::math::Float3 camera_pos;
+      ozz::math::Store3PtrU(_transform.cols[3], &camera_pos.x);
 
-  virtual bool DrawBoxIm(const ozz::math::Box& _box,
-                         const ozz::math::Float4x4& _transform,
-                         const Color& _color);
+      // Arbitrary decides that distance (focus point) is from camera to scene
+      // center.
+      const ozz::math::Float3 box_center_ = (_box.max + _box.min) * .5f;
+      distance_ = Length(box_center_ - camera_pos);
+      center_ = camera_pos + camera_dir * distance_;
+      angles_.x = asinf(camera_dir.y);
+      angles_.y = atan2(-camera_dir.x, -camera_dir.z);
+    }
+  }
 
-  virtual bool DrawBoxIm(const ozz::math::Box& _box,
-                         const ozz::math::Float4x4& _transform,
-                         const Color _colors[2]);
+  // Update manual controls.
+  const Controls controls = UpdateControls(_window, _delta_time);
 
-  virtual bool DrawBoxShaded(const ozz::math::Box& _box,
-                             ozz::span<const ozz::math::Float4x4> _transforms,
-                             const Color& _color);
+  // Disable autoframing according to inputs.
+  auto_framing_ &= !controls.panning;
 
-  virtual bool DrawSphereIm(float _radius,
-                            const ozz::math::Float4x4& _transform,
-                            const Color& _color);
+  if (auto_framing_) {
+    view_ = Invert(_transform);
+  }
+}
 
-  virtual bool DrawSphereShaded(
-      float _radius, ozz::span<const ozz::math::Float4x4> _transforms,
-      const Color& _color);
+Camera::Controls Camera::UpdateControls(GLFWwindow* _window,
+                                        float _delta_time) {
+  Controls controls = {false, false, false, false};
 
-  virtual bool DrawSkinnedMesh(const Mesh& _mesh,
-                               const span<math::Float4x4> _skinning_matrices,
-                               const ozz::math::Float4x4& _transform,
-                               const Options& _options = Options());
+  // Fetches current mouse position and compute its movement since last frame.
+  double cursor_x, cursor_y;
+  glfwGetCursorPos(_window, &cursor_x, &cursor_y);
+  int x = static_cast<int>(cursor_x);
+  int y = static_cast<int>(cursor_y);
+  const int mdx = x - mouse_last_x_;
+  const int mdy = y - mouse_last_y_;
+  mouse_last_x_ = x;
+  mouse_last_y_ = y;
 
-  virtual bool DrawMesh(const Mesh& _mesh,
-                        const ozz::math::Float4x4& _transform,
-                        const Options& _options = Options());
+  // Finds keyboard relative dx and dy commmands.
+  const int timed_factor =
+      ozz::math::Max(1, static_cast<int>(kKeyboardFactor * _delta_time));
+  const int kdx = timed_factor * (glfwGetKey(_window, GLFW_KEY_LEFT) -
+                                  glfwGetKey(_window, GLFW_KEY_RIGHT));
+  const int kdy = timed_factor * (glfwGetKey(_window, GLFW_KEY_DOWN) -
+                                  glfwGetKey(_window, GLFW_KEY_UP));
+  const bool keyboard_interact = kdx || kdy;
 
-  virtual bool DrawLines(ozz::span<const math::Float3> _vertices,
-                         const Color& _color,
-                         const ozz::math::Float4x4& _transform);
+  // Computes composed keyboard and mouse dx and dy.
+  const int dx = mdx + kdx;
+  const int dy = mdy + kdy;
 
-  virtual bool DrawLineStrip(ozz::span<const math::Float3> _vertices,
-                             const Color& _color,
-                             const ozz::math::Float4x4& _transform);
+  // Mouse right button activates Zoom, Pan and Orbit modes.
+  if (keyboard_interact ||
+      glfwGetMouseButton(_window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS) {
+    if (glfwGetKey(_window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS) {  // Zoom mode.
+      controls.zooming = true;
 
-  virtual bool DrawVectors(ozz::span<const float> _positions,
-                           size_t _positions_stride,
-                           ozz::span<const float> _directions,
-                           size_t _directions_stride, int _num_vectors,
-                           float _vector_length, const Color& _color,
-                           const ozz::math::Float4x4& _transform);
+      distance_ += dy * kDistanceFactor;
+    } else if (glfwGetKey(_window, GLFW_KEY_LEFT_ALT) ==
+               GLFW_PRESS) {  // Pan mode.
+      controls.panning = true;
 
-  virtual bool DrawBinormals(
-      ozz::span<const float> _positions, size_t _positions_stride,
-      ozz::span<const float> _normals, size_t _normals_stride,
-      ozz::span<const float> _tangents, size_t _tangents_stride,
-      ozz::span<const float> _handenesses, size_t _handenesses_stride,
-      int _num_vectors, float _vector_length, const Color& _color,
-      const ozz::math::Float4x4& _transform);
+      const float dx_pan = -dx * kPanFactor;
+      const float dy_pan = -dy * kPanFactor;
 
-  // Get GL immediate renderer implementation;
-  GlImmediateRenderer* immediate_renderer() const { return immediate_.get(); }
+      // Moves along camera axes.
+      math::Float4x4 transpose = Transpose(view_);
+      math::Float3 right_transpose, up_transpose;
+      math::Store3PtrU(transpose.cols[0], &right_transpose.x);
+      math::Store3PtrU(transpose.cols[1], &up_transpose.x);
+      center_ = center_ + right_transpose * dx_pan + up_transpose * dy_pan;
+    } else {  // Orbit mode.
+      controls.rotating = true;
 
-  // Get application camera that provides rendering matrices.
-  Camera* camera() const { return camera_; }
+      angles_.x = fmodf(angles_.x - dy * kAngleFactor, ozz::math::k2Pi);
+      angles_.y = fmodf(angles_.y - dx * kAngleFactor, ozz::math::k2Pi);
+    }
+  }
 
- private:
-  // Defines the internal structure used to define a model.
-  struct Model {
-    Model();
-    ~Model();
+  // Build the model view matrix components.
+  const Float4x4 center = Float4x4::Translation(
+      math::simd_float4::Load(center_.x, center_.y, center_.z, 1.f));
+  const Float4x4 y_rotation = Float4x4::FromAxisAngle(
+      math::simd_float4::y_axis(), math::simd_float4::Load1(angles_.y));
+  const Float4x4 x_rotation = Float4x4::FromAxisAngle(
+      math::simd_float4::x_axis(), math::simd_float4::Load1(angles_.x));
+  const Float4x4 distance =
+      Float4x4::Translation(math::simd_float4::Load(0.f, 0.f, distance_, 1.f));
 
-    GLuint vbo;
-    GLenum mode;
-    GLsizei count;
-    ozz::unique_ptr<SkeletonShader> shader;
-  };
+  // Concatenate view matrix components.
+  view_ = Invert(center * y_rotation * x_rotation * distance);
 
-  // Detects and initializes all OpenGL extension.
-  // Return true if all mandatory extensions were found.
-  bool InitOpenGLExtensions();
+  return controls;
+}
 
-  // Initializes posture rendering.
-  // Return true if initialization succeeded.
-  bool InitPostureRendering();
+void Camera::Reset(const math::Float3& _center, const math::Float2& _angles,
+                   float _distance) {
+  center_ = _center;
+  angles_ = _angles;
+  distance_ = _distance;
+}
 
-  // Initializes the checkered texture.
-  // Return true if initialization succeeded.
-  bool InitCheckeredTexture();
+void Camera::OnGui(ImGui* _im_gui) {
+  const char* controls_label =
+      "-RMB: Rotate\n"
+      "-Shift + Wheel: Zoom\n"
+      "-Shift + RMB: Zoom\n"
+      "-Alt + RMB: Pan\n";
+  _im_gui->DoLabel(controls_label, ImGui::kLeft, false);
 
-  // Draw posture internal non-instanced rendering fall back implementation.
-  void DrawPosture_Impl(const ozz::math::Float4x4& _transform,
-                        const float* _uniforms, int _instance_count,
-                        bool _draw_joints);
+  _im_gui->DoCheckBox("Automatic", &auto_framing_);
+}
 
-  // Draw posture internal instanced rendering implementation.
-  void DrawPosture_InstancedImpl(const ozz::math::Float4x4& _transform,
-                                 const float* _uniforms, int _instance_count,
-                                 bool _draw_joints);
+void Camera::Bind3D() {
+  // Updates internal vp matrix.
+  view_proj_ = projection_ * view_;
+}
 
-  // Array of matrices used to store model space matrices during DrawSkeleton
-  // execution.
-  ozz::vector<ozz::math::Float4x4> prealloc_models_;
+void Camera::Bind2D() {
+  // Updates internal vp matrix. View matrix is identity.
+  view_proj_ = projection_2d_;
+}
 
-  // Application camera that provides rendering matrices.
-  Camera* camera_;
+void Camera::Resize(int _width, int _height, const math::Float2& _scale) {
+  // Handle empty windows.
+  if (_width <= 0 || _height <= 0) {
+    projection_ = ozz::math::Float4x4::identity();
+    projection_2d_ = ozz::math::Float4x4::identity();
+    return;
+  }
 
-  // Bone and joint model objects.
-  Model models_[2];
+  // Compute the 3D projection matrix.
+  const float ratio = 1.f * _width / _height;
+  const float h = tan(kFovY * .5f);
+  const float w = h * ratio;
 
-#ifndef __EMSCRIPTEN__
-  // Vertex array
-  GLuint vertex_array_o_ = 0;
-#endif  // __EMSCRIPTEN__
+  projection_.cols[0] = math::simd_float4::Load(1.f / w, 0.f, 0.f, 0.f);
+  projection_.cols[1] = math::simd_float4::Load(0.f, 1.f / h, 0.f, 0.f);
+  projection_.cols[2] =
+      math::simd_float4::Load(0.f, 0.f, -(kFar + kNear) / (kFar - kNear), -1.f);
+  projection_.cols[3] = math::simd_float4::Load(
+      0.f, 0.f, -(2.f * kFar * kNear) / (kFar - kNear), 0.f);
 
-  // Dynamic vbo used for arrays.
-  GLuint dynamic_array_bo_ = 0;
-
-  // Dynamic vbo used for indices.
-  GLuint dynamic_index_bo_ = 0;
-
-  // Volatile memory buffer that can be used within function scope.
-  // Minimum alignment is 16 bytes.
-  class ScratchBuffer {
-   public:
-    ScratchBuffer();
-    ~ScratchBuffer();
-
-    // Resizes the buffer to the new size and return the memory address.
-    void* Resize(size_t _size);
-
-   private:
-    void* buffer_;
-    size_t size_;
-  };
-  ScratchBuffer scratch_buffer_;
-
-  // Immediate renderer implementation.
-  ozz::unique_ptr<GlImmediateRenderer> immediate_;
-
-  // Ambient rendering shader.
-  ozz::unique_ptr<AmbientShader> ambient_shader;
-  ozz::unique_ptr<AmbientTexturedShader> ambient_textured_shader;
-  ozz::unique_ptr<AmbientShaderInstanced> ambient_shader_instanced;
-  ozz::unique_ptr<PointsShader> points_shader;
-
-  // Checkered texture
-  GLuint checkered_texture_ = 0;
-};
+  // Computes the 2D projection matrix.
+  projection_2d_.cols[0] =
+      math::simd_float4::Load(_scale.x * 2.f / _width, 0.f, 0.f, 0.f);
+  projection_2d_.cols[1] =
+      math::simd_float4::Load(0.f, _scale.y * 2.f / _height, 0.f, 0.f);
+  projection_2d_.cols[2] = math::simd_float4::Load(0.f, 0.f, -2.0f, 0.f);
+  projection_2d_.cols[3] = math::simd_float4::Load(-1.f, -1.f, 0.f, 1.f);
+}
 }  // namespace internal
 }  // namespace sample
 }  // namespace ozz
-
-// OpenGL 1.5 buffer object management functions, mandatory.
-#ifdef OZZ_GL_VERSION_1_5_EXT
-extern PFNGLBINDBUFFERPROC glBindBuffer;
-extern PFNGLDELETEBUFFERSPROC glDeleteBuffers;
-extern PFNGLGENBUFFERSPROC glGenBuffers;
-extern PFNGLISBUFFERPROC glIsBuffer;
-extern PFNGLBUFFERDATAPROC glBufferData;
-extern PFNGLBUFFERSUBDATAPROC glBufferSubData;
-extern PFNGLGETBUFFERSUBDATAPROC glGetBufferSubData;
-extern PFNGLMAPBUFFERPROC glMapBuffer;
-extern PFNGLUNMAPBUFFERPROC glUnmapBuffer;
-extern PFNGLGETBUFFERPARAMETERIVPROC glGetBufferParameteriv;
-extern PFNGLGETBUFFERPOINTERVPROC glGetBufferPointerv;
-#endif  // OZZ_GL_VERSION_1_5_EXT
-
-// OpenGL 2.0 shader management functions, mandatory.
-#ifdef OZZ_GL_VERSION_2_0_EXT
-extern PFNGLATTACHSHADERPROC glAttachShader;
-extern PFNGLBINDATTRIBLOCATIONPROC glBindAttribLocation;
-extern PFNGLCOMPILESHADERPROC glCompileShader;
-extern PFNGLCREATEPROGRAMPROC glCreateProgram;
-extern PFNGLCREATESHADERPROC glCreateShader;
-extern PFNGLDELETEPROGRAMPROC glDeleteProgram;
-extern PFNGLDELETESHADERPROC glDeleteShader;
-extern PFNGLDETACHSHADERPROC glDetachShader;
-extern PFNGLDISABLEVERTEXATTRIBARRAYPROC glDisableVertexAttribArray;
-extern PFNGLENABLEVERTEXATTRIBARRAYPROC glEnableVertexAttribArray;
-extern PFNGLGETACTIVEATTRIBPROC glGetActiveAttrib;
-extern PFNGLGETACTIVEUNIFORMPROC glGetActiveUniform;
-extern PFNGLGETATTACHEDSHADERSPROC glGetAttachedShaders;
-extern PFNGLGETATTRIBLOCATIONPROC glGetAttribLocation;
-extern PFNGLGETPROGRAMIVPROC glGetProgramiv;
-extern PFNGLGETPROGRAMINFOLOGPROC glGetProgramInfoLog;
-extern PFNGLGETSHADERIVPROC glGetShaderiv;
-extern PFNGLGETSHADERINFOLOGPROC glGetShaderInfoLog;
-extern PFNGLGETSHADERSOURCEPROC glGetShaderSource;
-extern PFNGLGETUNIFORMLOCATIONPROC glGetUniformLocation;
-extern PFNGLGETUNIFORMFVPROC glGetUniformfv;
-extern PFNGLGETUNIFORMIVPROC glGetUniformiv;
-extern PFNGLGETVERTEXATTRIBDVPROC glGetVertexAttribdv;
-extern PFNGLGETVERTEXATTRIBFVPROC glGetVertexAttribfv;
-extern PFNGLGETVERTEXATTRIBIVPROC glGetVertexAttribiv;
-extern PFNGLGETVERTEXATTRIBPOINTERVPROC glGetVertexAttribPointerv;
-extern PFNGLISPROGRAMPROC glIsProgram;
-extern PFNGLISSHADERPROC glIsShader;
-extern PFNGLLINKPROGRAMPROC glLinkProgram;
-extern PFNGLSHADERSOURCEPROC glShaderSource;
-extern PFNGLUSEPROGRAMPROC glUseProgram;
-extern PFNGLUNIFORM1FPROC glUniform1f;
-extern PFNGLUNIFORM2FPROC glUniform2f;
-extern PFNGLUNIFORM3FPROC glUniform3f;
-extern PFNGLUNIFORM4FPROC glUniform4f;
-extern PFNGLUNIFORM1IPROC glUniform1i;
-extern PFNGLUNIFORM2IPROC glUniform2i;
-extern PFNGLUNIFORM3IPROC glUniform3i;
-extern PFNGLUNIFORM4IPROC glUniform4i;
-extern PFNGLUNIFORM1FVPROC glUniform1fv;
-extern PFNGLUNIFORM2FVPROC glUniform2fv;
-extern PFNGLUNIFORM3FVPROC glUniform3fv;
-extern PFNGLUNIFORM4FVPROC glUniform4fv;
-extern PFNGLUNIFORMMATRIX2FVPROC glUniformMatrix2fv;
-extern PFNGLUNIFORMMATRIX3FVPROC glUniformMatrix3fv;
-extern PFNGLUNIFORMMATRIX4FVPROC glUniformMatrix4fv;
-extern PFNGLVALIDATEPROGRAMPROC glValidateProgram;
-extern PFNGLVERTEXATTRIB1FPROC glVertexAttrib1f;
-extern PFNGLVERTEXATTRIB1FVPROC glVertexAttrib1fv;
-extern PFNGLVERTEXATTRIB2FPROC glVertexAttrib2f;
-extern PFNGLVERTEXATTRIB2FVPROC glVertexAttrib2fv;
-extern PFNGLVERTEXATTRIB3FPROC glVertexAttrib3f;
-extern PFNGLVERTEXATTRIB3FVPROC glVertexAttrib3fv;
-extern PFNGLVERTEXATTRIB4FPROC glVertexAttrib4f;
-extern PFNGLVERTEXATTRIB4FVPROC glVertexAttrib4fv;
-extern PFNGLVERTEXATTRIBPOINTERPROC glVertexAttribPointer;
-#endif  // OZZ_GL_VERSION_2_0_EXT
-
-// OpenGL 3.0 vertex array
-#ifdef OZZ_GL_VERSION_3_0_EXT
-extern PFNGLBINDVERTEXARRAYPROC glBindVertexArray;
-extern PFNGLDELETEVERTEXARRAYSPROC glDeleteVertexArrays;
-extern PFNGLGENVERTEXARRAYSPROC glGenVertexArrays;
-extern PFNGLISVERTEXARRAYPROC glIsVertexArray;
-#endif  // OZZ_GL_VERSION_3_0_EXT
-
-// OpenGL ARB_instanced_arrays extension, optional.
-extern bool GL_ARB_instanced_arrays_supported;
-extern PFNGLVERTEXATTRIBDIVISORARBPROC glVertexAttribDivisor_;
-extern PFNGLDRAWARRAYSINSTANCEDARBPROC glDrawArraysInstanced_;
-extern PFNGLDRAWELEMENTSINSTANCEDARBPROC glDrawElementsInstanced_;
-
-#endif  // OZZ_SAMPLES_FRAMEWORK_INTERNAL_RENDERER_IMPL_H_

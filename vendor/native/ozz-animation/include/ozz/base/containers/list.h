@@ -25,17 +25,27 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_CONTAINERS_STRING_H_
-#define OZZ_OZZ_BASE_CONTAINERS_STRING_H_
+#ifndef OZZ_OZZ_BASE_CONTAINERS_LIST_H_
+#define OZZ_OZZ_BASE_CONTAINERS_LIST_H_
 
-#include <string>
+#ifdef _MSC_VER
+#pragma warning(push)
+// Removes constant conditional expression warning.
+#pragma warning(disable : 4127)
+#endif  // _MSC_VER
+
+#include <list>
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif  // _MSC_VER
 
 #include "ozz/base/containers/std_allocator.h"
 
 namespace ozz {
-// Redirects std::basic_string to ozz::string in order to replace std default
-// allocator by ozz::StdAllocator.
-using string =
-    std::basic_string<char, std::char_traits<char>, ozz::StdAllocator<char>>;
+// Redirects std::list to ozz::list in order to replace std default allocator by
+// ozz::StdAllocator.
+template <class _Ty, class _Allocator = ozz::StdAllocator<_Ty>>
+using list = std::list<_Ty, _Allocator>;
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_CONTAINERS_STRING_H_
+#endif  // OZZ_OZZ_BASE_CONTAINERS_LIST_H_

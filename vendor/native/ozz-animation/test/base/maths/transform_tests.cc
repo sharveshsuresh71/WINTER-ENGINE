@@ -25,124 +25,37 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/base/maths/box.h"
-#include "ozz/base/maths/simd_math.h"
-
 #include "gtest/gtest.h"
-
 #include "ozz/base/gtest_helper.h"
 #include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/base/maths/transform.h"
 
-TEST(BoxValidity, ozz_math) {
-  EXPECT_FALSE(ozz::math::Box().is_valid());
-  EXPECT_FALSE(ozz::math::Box(ozz::math::Float3(0.f, 1.f, 2.f),
-                              ozz::math::Float3(0.f, -1.f, 2.f))
-                   .is_valid());
-  EXPECT_TRUE(ozz::math::Box(ozz::math::Float3(0.f, -1.f, 2.f),
-                             ozz::math::Float3(0.f, 1.f, 2.f))
-                  .is_valid());
-  EXPECT_TRUE(ozz::math::Box(ozz::math::Float3(0.f, 1.f, 2.f),
-                             ozz::math::Float3(0.f, 1.f, 2.f))
-                  .is_valid());
+using ozz::math::Transform;
+
+TEST(TransformDefault, ozz_math) {
+  EXPECT_FLOAT3_EQ(Transform{}.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(Transform{}.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(Transform{}.scale, 1.f, 1.f, 1.f);
 }
 
-TEST(BoxInside, ozz_math) {
-  const ozz::math::Box invalid(ozz::math::Float3(0.f, 1.f, 2.f),
-                               ozz::math::Float3(0.f, -1.f, 2.f));
-  EXPECT_FALSE(invalid.is_valid());
-  EXPECT_FALSE(invalid.is_inside(ozz::math::Float3(0.f, 1.f, 2.f)));
-  EXPECT_FALSE(invalid.is_inside(ozz::math::Float3(0.f, -.5f, 2.f)));
-  EXPECT_FALSE(invalid.is_inside(ozz::math::Float3(-1.f, -2.f, -3.f)));
-
-  const ozz::math::Box valid(ozz::math::Float3(-1.f, -2.f, -3.f),
-                             ozz::math::Float3(1.f, 2.f, 3.f));
-  EXPECT_TRUE(valid.is_valid());
-  EXPECT_FALSE(valid.is_inside(ozz::math::Float3(0.f, -3.f, 0.f)));
-  EXPECT_FALSE(valid.is_inside(ozz::math::Float3(0.f, 3.f, 0.f)));
-  EXPECT_TRUE(valid.is_inside(ozz::math::Float3(-1.f, -2.f, -3.f)));
-  EXPECT_TRUE(valid.is_inside(ozz::math::Float3(0.f, 0.f, 0.f)));
+TEST(TransformConstant, ozz_math) {
+  EXPECT_FLOAT3_EQ(Transform::identity().translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(Transform::identity().rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(Transform::identity().scale, 1.f, 1.f, 1.f);
 }
 
-TEST(BoxMerge, ozz_math) {
-  const ozz::math::Box invalid1(ozz::math::Float3(0.f, 1.f, 2.f),
-                                ozz::math::Float3(0.f, -1.f, 2.f));
-  EXPECT_FALSE(invalid1.is_valid());
-  const ozz::math::Box invalid2(ozz::math::Float3(0.f, -1.f, 2.f),
-                                ozz::math::Float3(0.f, 1.f, -2.f));
-  EXPECT_FALSE(invalid2.is_valid());
+TEST(TransformOperation, ozz_math) {
+  const Transform t0{ozz::math::Float3(1.f, 0.f, 0.f),
+                     ozz::math::Quaternion::FromAxisAngle(
+                         ozz::math::Float3::y_axis(), ozz::math::kPi_2),
+                     ozz::math::Float3(2.f, 2.f, 2.f)};
+  const Transform t1{ozz::math::Float3(0.f, 1.f, 1.f),
+                     ozz::math::Quaternion::FromAxisAngle(
+                         ozz::math::Float3::x_axis(), ozz::math::kPi_2),
+                     ozz::math::Float3(3.f, 3.f, 3.f)};
 
-  const ozz::math::Box valid1(ozz::math::Float3(-1.f, -2.f, -3.f),
-                              ozz::math::Float3(1.f, 2.f, 3.f));
-  EXPECT_TRUE(valid1.is_valid());
-  const ozz::math::Box valid2(ozz::math::Float3(0.f, 5.f, -8.f),
-                              ozz::math::Float3(1.f, 6.f, 0.f));
-  EXPECT_TRUE(valid2.is_valid());
-
-  // Both boxes are invalid.
-  EXPECT_FALSE(Merge(invalid1, invalid2).is_valid());
-
-  // One box is invalid.
-  EXPECT_TRUE(Merge(invalid1, valid1).is_valid());
-  EXPECT_TRUE(Merge(valid1, invalid1).is_valid());
-
-  // Both boxes are valid.
-  const ozz::math::Box merge = Merge(valid1, valid2);
-  EXPECT_FLOAT3_EQ(merge.min, -1.f, -2.f, -8.f);
-  EXPECT_FLOAT3_EQ(merge.max, 1.f, 6.f, 3.f);
-}
-
-TEST(BoxTransform, ozz_math) {
-  const ozz::math::Box a(ozz::math::Float3(1.f, 2.f, 3.f),
-                         ozz::math::Float3(4.f, 5.f, 6.f));
-
-  const ozz::math::Box ia = TransformBox(ozz::math::Float4x4::identity(), a);
-  EXPECT_FLOAT3_EQ(ia.min, 1.f, 2.f, 3.f);
-  EXPECT_FLOAT3_EQ(ia.max, 4.f, 5.f, 6.f);
-
-  const ozz::math::Box ta =
-      TransformBox(ozz::math::Float4x4::Translation(
-                       ozz::math::simd_float4::Load(2.f, -2.f, 3.f, 0.f)),
-                   a);
-  EXPECT_FLOAT3_EQ(ta.min, 3.f, 0.f, 6.f);
-  EXPECT_FLOAT3_EQ(ta.max, 6.f, 3.f, 9.f);
-
-  const ozz::math::Box ra =
-      TransformBox(ozz::math::Float4x4::FromAxisAngle(
-                       ozz::math::simd_float4::y_axis(),
-                       ozz::math::simd_float4::LoadX(ozz::math::kPi)),
-                   a);
-  EXPECT_FLOAT3_EQ(ra.min, -4.f, 2.f, -6.f);
-  EXPECT_FLOAT3_EQ(ra.max, -1.f, 5.f, -3.f);
-}
-
-TEST(BoxBuild, ozz_math) {
-  const struct {
-    ozz::math::Float3 value;
-    char pad;
-  } points[] = {
-      {ozz::math::Float3(0.f, 0.f, 0.f), 0},
-      {ozz::math::Float3(1.f, -1.f, 0.f), 0},
-      {ozz::math::Float3(0.f, 0.f, 46.f), 0},
-      {ozz::math::Float3(-27.f, 0.f, 0.f), 0},
-      {ozz::math::Float3(0.f, 58.f, 0.f), 0},
-  };
-
-  // Builds from a single point
-  const ozz::math::Box single_valid(points[1].value);
-  EXPECT_TRUE(single_valid.is_valid());
-  EXPECT_FLOAT3_EQ(single_valid.min, 1.f, -1.f, 0.f);
-  EXPECT_FLOAT3_EQ(single_valid.max, 1.f, -1.f, 0.f);
-
-  // Builds from multiple points
-  EXPECT_ASSERTION(ozz::math::Box(&points->value, 1, OZZ_ARRAY_SIZE(points)),
-                   "_stride must be greater or equal to sizeof\\(Float3\\)");
-
-  const ozz::math::Box multi_invalid(&points->value, sizeof(points[0]), 0);
-  EXPECT_FALSE(multi_invalid.is_valid());
-
-  const ozz::math::Box multi_valid(&points->value, sizeof(points[0]),
-                                   OZZ_ARRAY_SIZE(points));
-  EXPECT_TRUE(multi_valid.is_valid());
-  EXPECT_FLOAT3_EQ(multi_valid.min, -27.f, -1.f, 0.f);
-  EXPECT_FLOAT3_EQ(multi_valid.max, 1.f, 58.f, 46.f);
+  const auto tm = t0 * t1;
+  EXPECT_FLOAT3_EQ(tm.translation, 3.f, 2.f, 0.f);
+  EXPECT_QUATERNION_EQ(tm.rotation, .5f, .5f, -.5f, .5f);
+  EXPECT_FLOAT3_EQ(tm.scale, 6.f, 6.f, 6.f);
 }

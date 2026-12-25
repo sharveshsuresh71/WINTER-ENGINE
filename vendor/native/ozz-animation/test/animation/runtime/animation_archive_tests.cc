@@ -26,461 +26,155 @@
 //----------------------------------------------------------------------------//
 
 #include "gtest/gtest.h"
-#include "ozz/animation/offline/raw_track.h"
-#include "ozz/animation/offline/track_builder.h"
-#include "ozz/animation/runtime/track.h"
-#include "ozz/animation/runtime/track_sampling_job.h"
+#include "ozz/animation/offline/animation_builder.h"
+#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/animation/runtime/animation.h"
+#include "ozz/animation/runtime/sampling_job.h"
+#include "ozz/base/io/archive.h"
+#include "ozz/base/io/stream.h"
 #include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/base/maths/soa_transform.h"
 #include "ozz/base/memory/unique_ptr.h"
 
-using ozz::animation::Float2Track;
-using ozz::animation::Float3Track;
-using ozz::animation::Float4Track;
-using ozz::animation::FloatTrack;
-using ozz::animation::FloatTrackSamplingJob;
-using ozz::animation::QuaternionTrack;
-using ozz::animation::offline::RawFloatTrack;
-using ozz::animation::offline::RawTrackInterpolation;
-using ozz::animation::offline::TrackBuilder;
+using ozz::animation::Animation;
+using ozz::animation::offline::AnimationBuilder;
+using ozz::animation::offline::RawAnimation;
 
-TEST(JobValidity, TrackSamplingJob) {
-  // Instantiates a builder objects with default parameters.
-  TrackBuilder builder;
+TEST(Empty, AnimationSerialize) {
+  ozz::io::MemoryStream stream;
 
-  // Building default RawFloatTrack succeeds.
-  RawFloatTrack raw_float_track;
-  EXPECT_TRUE(raw_float_track.Validate());
+  // Streams out.
+  ozz::io::OArchive o(&stream, ozz::GetNativeEndianness());
 
-  // Builds track
-  ozz::unique_ptr<FloatTrack> track(builder(raw_float_track));
-  ASSERT_TRUE(track);
+  Animation o_animation;
+  o << o_animation;
 
-  {  // Empty/default job
-    FloatTrackSamplingJob job;
-    EXPECT_FALSE(job.Validate());
-    EXPECT_FALSE(job.Run());
+  // Streams in.
+  stream.Seek(0, ozz::io::Stream::kSet);
+  ozz::io::IArchive i(&stream);
+
+  Animation i_animation;
+  i >> i_animation;
+
+  EXPECT_EQ(o_animation.num_tracks(), i_animation.num_tracks());
+}
+
+TEST(Filled, AnimationSerialize) {
+  // Builds a valid animation.
+  ozz::unique_ptr<Animation> o_animation;
+  {
+    RawAnimation raw_animation;
+    raw_animation.duration = 1.f;
+    raw_animation.tracks.resize(1);
+
+    RawAnimation::TranslationKey t_key0 = {0.f,
+                                           ozz::math::Float3(93.f, 58.f, 46.f)};
+    raw_animation.tracks[0].translations.push_back(t_key0);
+    RawAnimation::TranslationKey t_key1 = {.9f,
+                                           ozz::math::Float3(46.f, 58.f, 93.f)};
+    raw_animation.tracks[0].translations.push_back(t_key1);
+
+    RawAnimation::RotationKey r_key = {
+        0.7f, ozz::math::Quaternion(0.f, 1.f, 0.f, 0.f)};
+    raw_animation.tracks[0].rotations.push_back(r_key);
+
+    RawAnimation::ScaleKey s_key = {0.1f, ozz::math::Float3(99.f, 26.f, 14.f)};
+    raw_animation.tracks[0].scales.push_back(s_key);
+
+    AnimationBuilder builder;
+    o_animation = builder(raw_animation);
+    ASSERT_TRUE(o_animation);
   }
 
-  {  // Invalid output
-    FloatTrackSamplingJob job;
-    job.track = track.get();
-    EXPECT_FALSE(job.Validate());
-    EXPECT_FALSE(job.Run());
+  for (int e = 0; e < 2; ++e) {
+    ozz::Endianness endianess = e == 0 ? ozz::kBigEndian : ozz::kLittleEndian;
+    ozz::io::MemoryStream stream;
+
+    // Streams out.
+    ozz::io::OArchive o(&stream, endianess);
+    o << *o_animation;
+
+    // Streams in.
+    stream.Seek(0, ozz::io::Stream::kSet);
+    ozz::io::IArchive i(&stream);
+
+    Animation i_animation;
+    i >> i_animation;
+
+    ASSERT_FLOAT_EQ(o_animation->duration(), i_animation.duration());
+    ASSERT_EQ(o_animation->num_tracks(), i_animation.num_tracks());
+    EXPECT_EQ(o_animation->size(), i_animation.size());
+
+    // Needs to sample to test the animation.
+    ozz::animation::SamplingJob job;
+    ozz::animation::SamplingJob::Context context(1);
+    ozz::math::SoaTransform output[1];
+    job.animation = o_animation.get();
+    job.context = &context;
+    job.output = output;
+
+    // Samples and compares the two animations
+    {  // Samples at t = 0
+      job.ratio = 0.f;
+      job.Run();
+      EXPECT_SOAFLOAT3_EQ_EST(output[0].translation, 93.f, 0.f, 0.f, 0.f, 58.f,
+                              0.f, 0.f, 0.f, 46.f, 0.f, 0.f, 0.f);
+      EXPECT_SOAQUATERNION_EQ_EST(output[0].rotation, 0.f, 0.f, 0.f, 0.f, 1.f,
+                                  0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f,
+                                  1.f, 1.f);
+      EXPECT_SOAFLOAT3_EQ_EST(output[0].scale, 99.f, 1.f, 1.f, 1.f, 26.f, 1.f,
+                              1.f, 1.f, 14.f, 1.f, 1.f, 1.f);
+    }
+    {  // Samples at t = 1
+      job.ratio = 1.f;
+      job.Run();
+      EXPECT_SOAFLOAT3_EQ_EST(output[0].translation, 46.f, 0.f, 0.f, 0.f, 58.f,
+                              0.f, 0.f, 0.f, 93.f, 0.f, 0.f, 0.f);
+      EXPECT_SOAQUATERNION_EQ_EST(output[0].rotation, 0.f, 0.f, 0.f, 0.f, 1.f,
+                                  0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f,
+                                  1.f, 1.f);
+      EXPECT_SOAFLOAT3_EQ_EST(output[0].scale, 99.f, 1.f, 1.f, 1.f, 26.f, 1.f,
+                              1.f, 1.f, 14.f, 1.f, 1.f, 1.f);
+    }
+  }
+}
+
+TEST(AlreadyInitialized, AnimationSerialize) {
+  ozz::io::MemoryStream stream;
+
+  {
+    ozz::io::OArchive o(&stream);
+
+    RawAnimation raw_animation;
+    raw_animation.duration = 1.f;
+    raw_animation.tracks.resize(1);
+
+    AnimationBuilder builder;
+    ozz::unique_ptr<Animation> o_animation(builder(raw_animation));
+    ASSERT_TRUE(o_animation);
+    o << *o_animation;
+
+    raw_animation.duration = 2.f;
+    raw_animation.tracks.resize(2);
+    o_animation = builder(raw_animation);
+    ASSERT_TRUE(o_animation);
+    o << *o_animation;
   }
 
-  {  // Invalid track.
-    FloatTrackSamplingJob job;
-    float result;
-    job.result = &result;
-    EXPECT_FALSE(job.Validate());
-    EXPECT_FALSE(job.Run());
+  {
+    // Streams in.
+    stream.Seek(0, ozz::io::Stream::kSet);
+    ozz::io::IArchive i(&stream);
+
+    // Reads and check the first animation.
+    Animation i_animation;
+    i >> i_animation;
+    EXPECT_FLOAT_EQ(i_animation.duration(), 1.f);
+    EXPECT_EQ(i_animation.num_tracks(), 1);
+
+    // Reuse the animation a second time.
+    i >> i_animation;
+    EXPECT_FLOAT_EQ(i_animation.duration(), 2.f);
+    ASSERT_EQ(i_animation.num_tracks(), 2);
   }
-
-  {  // Valid
-    FloatTrackSamplingJob job;
-    job.track = track.get();
-    float result;
-    job.result = &result;
-    EXPECT_TRUE(job.Validate());
-    EXPECT_TRUE(job.Run());
-  }
-}
-
-TEST(Default, TrackSamplingJob) {
-  FloatTrack default_track;
-  FloatTrackSamplingJob job;
-  job.track = &default_track;
-  float result = 1.f;
-  job.result = &result;
-  EXPECT_TRUE(job.Validate());
-  EXPECT_TRUE(job.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-}
-
-TEST(Constant, TrackSamplingJob) {
-  TrackBuilder builder;
-  float result;
-
-  RawFloatTrack raw_float_track;
-
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key0);
-
-  // Builds track
-  ozz::unique_ptr<FloatTrack> track(builder(raw_float_track));
-  ASSERT_TRUE(track);
-
-  FloatTrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 46.f);
-}
-
-TEST(Bounds, TrackSamplingJob) {
-  TrackBuilder builder;
-  float result;
-
-  RawFloatTrack raw_float_track;
-
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kStep, .5f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .7f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key2);
-
-  // Builds track
-  ozz::unique_ptr<FloatTrack> track(builder(raw_float_track));
-  ASSERT_TRUE(track);
-
-  // Samples to verify build output.
-  FloatTrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f - 1e-7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 46.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = 1.f + 1e-7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = 1.5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-}
-
-TEST(Float, TrackSamplingJob) {
-  TrackBuilder builder;
-  float result;
-
-  ozz::animation::offline::RawFloatTrack raw_track;
-
-  const ozz::animation::offline::RawFloatTrack::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f, 0.f};
-  raw_track.keyframes.push_back(key0);
-  const ozz::animation::offline::RawFloatTrack::Keyframe key1 = {
-      RawTrackInterpolation::kStep, .5f, 4.6f};
-  raw_track.keyframes.push_back(key1);
-  const ozz::animation::offline::RawFloatTrack::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .7f, 9.2f};
-  raw_track.keyframes.push_back(key2);
-  const ozz::animation::offline::RawFloatTrack::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .9f, 0.f};
-  raw_track.keyframes.push_back(key3);
-
-  // Builds track
-  ozz::unique_ptr<FloatTrack> track(builder(raw_track));
-  ASSERT_TRUE(track);
-
-  // Samples to verify build output.
-  ozz::animation::FloatTrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = .25f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 2.3f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 4.6f);
-
-  sampling.ratio = .6f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 4.6f);
-
-  sampling.ratio = .7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 9.2f);
-
-  sampling.ratio = .8f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 4.6f);
-
-  sampling.ratio = .9f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT_EQ(result, 0.f);
-}
-
-TEST(Float2, TrackSamplingJob) {
-  TrackBuilder builder;
-  ozz::math::Float2 result;
-
-  ozz::animation::offline::RawFloat2Track raw_track;
-
-  const ozz::animation::offline::RawFloat2Track::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f, ozz::math::Float2(0.f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const ozz::animation::offline::RawFloat2Track::Keyframe key1 = {
-      RawTrackInterpolation::kStep, .5f, ozz::math::Float2(2.3f, 4.6f)};
-  raw_track.keyframes.push_back(key1);
-  const ozz::animation::offline::RawFloat2Track::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .7f, ozz::math::Float2(4.6f, 9.2f)};
-  raw_track.keyframes.push_back(key2);
-  const ozz::animation::offline::RawFloat2Track::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .9f, ozz::math::Float2(0.f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-
-  // Builds track
-  ozz::unique_ptr<Float2Track> track(builder(raw_track));
-  ASSERT_TRUE(track);
-
-  // Samples to verify build output.
-  ozz::animation::Float2TrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 0.f, 0.f);
-
-  sampling.ratio = .25f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 1.15f, 2.3f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 2.3f, 4.6f);
-
-  sampling.ratio = .6f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 2.3f, 4.6f);
-
-  sampling.ratio = .7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 4.6f, 9.2f);
-
-  sampling.ratio = .8f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 2.3f, 4.6f);
-
-  sampling.ratio = .9f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 0.f, 0.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT2_EQ(result, 0.f, 0.f);
-}
-
-TEST(Float3, TrackSamplingJob) {
-  TrackBuilder builder;
-  ozz::math::Float3 result;
-
-  ozz::animation::offline::RawFloat3Track raw_track;
-
-  const ozz::animation::offline::RawFloat3Track::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f, ozz::math::Float3(0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const ozz::animation::offline::RawFloat3Track::Keyframe key1 = {
-      RawTrackInterpolation::kStep, .5f, ozz::math::Float3(0.f, 2.3f, 4.6f)};
-  raw_track.keyframes.push_back(key1);
-  const ozz::animation::offline::RawFloat3Track::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .7f, ozz::math::Float3(0.f, 4.6f, 9.2f)};
-  raw_track.keyframes.push_back(key2);
-  const ozz::animation::offline::RawFloat3Track::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .9f, ozz::math::Float3(0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-
-  // Builds track
-  ozz::unique_ptr<Float3Track> track(builder(raw_track));
-  ASSERT_TRUE(track);
-
-  // Samples to verify build output.
-  ozz::animation::Float3TrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 0.f, 0.f);
-
-  sampling.ratio = .25f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 1.15f, 2.3f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 2.3f, 4.6f);
-
-  sampling.ratio = .6f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 2.3f, 4.6f);
-
-  sampling.ratio = .7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 4.6f, 9.2f);
-
-  sampling.ratio = .8f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 2.3f, 4.6f);
-
-  sampling.ratio = .9f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 0.f, 0.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT3_EQ(result, 0.f, 0.f, 0.f);
-}
-
-TEST(Float4, TrackSamplingJob) {
-  TrackBuilder builder;
-  ozz::math::Float4 result;
-
-  ozz::animation::offline::RawFloat4Track raw_track;
-
-  const ozz::animation::offline::RawFloat4Track::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f,
-      ozz::math::Float4(0.f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const ozz::animation::offline::RawFloat4Track::Keyframe key1 = {
-      RawTrackInterpolation::kStep, .5f,
-      ozz::math::Float4(0.f, 2.3f, 0.f, 4.6f)};
-  raw_track.keyframes.push_back(key1);
-  const ozz::animation::offline::RawFloat4Track::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .7f,
-      ozz::math::Float4(0.f, 4.6f, 0.f, 9.2f)};
-  raw_track.keyframes.push_back(key2);
-  const ozz::animation::offline::RawFloat4Track::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .9f,
-      ozz::math::Float4(0.f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-
-  // Builds track
-  ozz::unique_ptr<Float4Track> track(builder(raw_track));
-  ASSERT_TRUE(track);
-
-  // Samples to verify build output.
-  ozz::animation::Float4TrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 0.f, 0.f, 0.f);
-
-  sampling.ratio = .25f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 1.15f, 0.f, 2.3f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 2.3f, 0.f, 4.6f);
-
-  sampling.ratio = .6f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 2.3f, 0.f, 4.6f);
-
-  sampling.ratio = .7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 4.6f, 0.f, 9.2f);
-
-  sampling.ratio = .8f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 2.3f, 0.f, 4.6f);
-
-  sampling.ratio = .9f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 0.f, 0.f, 0.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_FLOAT4_EQ(result, 0.f, 0.f, 0.f, 0.f);
-}
-
-TEST(Quaternion, TrackSamplingJob) {
-  TrackBuilder builder;
-  ozz::math::Quaternion result;
-
-  ozz::animation::offline::RawQuaternionTrack raw_track;
-
-  const ozz::animation::offline::RawQuaternionTrack::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f,
-      ozz::math::Quaternion(.70710677f, 0.f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key0);
-  const ozz::animation::offline::RawQuaternionTrack::Keyframe key1 = {
-      RawTrackInterpolation::kStep, .5f,
-      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key1);
-  const ozz::animation::offline::RawQuaternionTrack::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .7f,
-      ozz::math::Quaternion(.70710677f, 0.f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key2);
-  const ozz::animation::offline::RawQuaternionTrack::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .9f, ozz::math::Quaternion::identity()};
-  raw_track.keyframes.push_back(key3);
-
-  // Builds track
-  ozz::unique_ptr<QuaternionTrack> track(builder(raw_track));
-  ASSERT_TRUE(track);
-  // Samples to verify build output.
-  ozz::animation::QuaternionTrackSamplingJob sampling;
-  sampling.track = track.get();
-  sampling.result = &result;
-
-  sampling.ratio = 0.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, .70710677f, 0.f, 0.f, .70710677f);
-
-  sampling.ratio = .1f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, .61721331f, .15430345f, 0.f, .77151674f);
-
-  sampling.ratio = .4999999f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, 0.f, .70710677f, 0.f, .70710677f);
-
-  sampling.ratio = .5f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, 0.f, .70710677f, 0.f, .70710677f);
-
-  sampling.ratio = .6f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, 0.f, .70710677f, 0.f, .70710677f);
-
-  sampling.ratio = .7f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, .70710677f, 0.f, 0.f, .70710677f);
-
-  sampling.ratio = .8f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, .38268333f, 0.f, 0.f, .92387962f);
-
-  sampling.ratio = .9f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, 0.f, 0.f, 0.f, 1.f);
-
-  sampling.ratio = 1.f;
-  ASSERT_TRUE(sampling.Run());
-  EXPECT_QUATERNION_EQ(result, 0.f, 0.f, 0.f, 1.f);
 }

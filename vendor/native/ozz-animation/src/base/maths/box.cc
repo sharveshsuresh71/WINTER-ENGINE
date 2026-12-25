@@ -25,46 +25,51 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/base/maths/simd_math_archive.h"
+#include "ozz/base/maths/box.h"
 
-#include <cassert>
+#include <limits>
 
-#include "ozz/base/io/archive.h"
+#include "ozz/base/maths/math_ex.h"
+#include "ozz/base/maths/simd_math.h"
 
 namespace ozz {
-namespace io {
-void Extern<math::SimdFloat4>::Save(OArchive& _archive,
-                                    const math::SimdFloat4* _values,
-                                    size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(_values), 4 * _count);
-}
-void Extern<math::SimdFloat4>::Load(IArchive& _archive,
-                                    math::SimdFloat4* _values, size_t _count,
-                                    uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(_values), 4 * _count);
+namespace math {
+
+Box::Box()
+    : min(std::numeric_limits<float>::max()),
+      max(-std::numeric_limits<float>::max()) {}
+
+Box::Box(const Float3* _points, size_t _stride, size_t _count) {
+  assert(_stride >= sizeof(Float3) &&
+         "_stride must be greater or equal to sizeof(Float3)");
+
+  Float3 local_min(std::numeric_limits<float>::max());
+  Float3 local_max(-std::numeric_limits<float>::max());
+
+  const Float3* end = PointerStride(_points, _stride * _count);
+  for (; _points < end; _points = PointerStride(_points, _stride)) {
+    local_min = Min(local_min, *_points);
+    local_max = Max(local_max, *_points);
+  }
+
+  min = local_min;
+  max = local_max;
 }
 
-void Extern<math::SimdInt4>::Save(OArchive& _archive,
-                                  const math::SimdInt4* _values,
-                                  size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const int*>(_values), 4 * _count);
-}
-void Extern<math::SimdInt4>::Load(IArchive& _archive, math::SimdInt4* _values,
-                                  size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<int*>(_values), 4 * _count);
+Box TransformBox(const Float4x4& _matrix, const Box& _box) {
+  const SimdFloat4 min = simd_float4::Load3PtrU(&_box.min.x);
+  const SimdFloat4 max = simd_float4::Load3PtrU(&_box.max.x);
+
+  // Transforms min and max.
+  const SimdFloat4 ta = TransformPoint(_matrix, min);
+  const SimdFloat4 tb = TransformPoint(_matrix, max);
+
+  // Finds new min and max and store them in box.
+  Box tbox;
+  math::Store3PtrU(Min(ta, tb), &tbox.min.x);
+  math::Store3PtrU(Max(ta, tb), &tbox.max.x);
+  return tbox;
 }
 
-void Extern<math::Float4x4>::Save(OArchive& _archive,
-                                  const math::Float4x4* _values,
-                                  size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(_values), 16 * _count);
-}
-void Extern<math::Float4x4>::Load(IArchive& _archive, math::Float4x4* _values,
-                                  size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(_values), 16 * _count);
-}
-}  // namespace io
+}  // namespace math
 }  // namespace ozz

@@ -1,35 +1,56 @@
-# Ozz-animation sample: Motion playback
 
-## Description
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/pab/skeleton.ozz"
+          "${ozz_media_directory}/bin/pab/jog_no_motion.ozz"
+          "${ozz_media_directory}/bin/pab/jog_motion_track.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/motion.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/skeleton.ozz" "./media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/jog_no_motion.ozz" "./media/animation.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/jog_motion_track.ozz" "./media/motion.ozz"
+  VERBATIM)
 
-Extracting root motion is the process of capturing character motion (translation and rotation) from an animation. The purpose is to re-apply motion at runtime to drive the character and its collision capsule. This allows the capsule (responsible for physical collisions) to follow precisely the character, even if it moves during the animation. Furthermore it also allows to animate motion with a speed that matches with the animation (compared to the code driven approach).
+add_executable(sample_motion_playback
+sample_motion_playback.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/motion.ozz")
+target_link_libraries(sample_motion_playback
+  sample_framework)
+target_copy_shared_libraries(sample_motion_playback)
 
-## Concept
+set_target_properties(sample_motion_playback
+  PROPERTIES FOLDER "samples")
 
-The sample uses animation and motion tracks converted using *2ozz tools, relying itself on `ozz::animation::offline::MotionExtractor`. It uses animation.tracks.motion settings as described in the reference configuration.
-The motion track for this sample is composed of:
-- A translation track, built from the xz projection of the root joint.
-- A rotation track, built from the yaw only movement of the root joint. Motion extractor loop option is also activated to ensure animation begin and end rotation matches.
+if(EMSCRIPTEN)
+  # Resource files are embedded to the output file with emscripten
+  set_target_properties(sample_motion_playback
+    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
 
-Note also that *2ozz baked (ie: removed/extracted) the motion from the animation, so it can be re-applied at runtime.
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_playback.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_playback.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_motion_playback.wasm
+    DESTINATION bin/samples/motion_playback)
+else()
+  install(TARGETS sample_motion_playback DESTINATION bin/samples/motion_playback)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/motion_playback)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/motion_playback)
+endif(EMSCRIPTEN)
 
-At runtime, the position and rotation are sampled from the motion tracks each frame. They are accumulated to move the character transform (by delta motion each frame), allowing to continue moving when the animation loops.
-The sample uses `ozz::sample::MotionAccumulator` and `ozz::sample::MotionSampler` utilities to help with the complexity of managing loops.
+add_test(NAME sample_motion_playback COMMAND sample_motion_playback "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_motion_playback_path COMMAND sample_motion_playback "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--motion=media/motion.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_motion_playback_invalid_skeleton_path COMMAND sample_motion_playback "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_playback_invalid_skeleton_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_motion_playback_invalid_animation_path COMMAND sample_motion_playback "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_playback_invalid_animation_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_motion_playback_invalid_motion_path COMMAND sample_motion_playback "--motion=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_motion_playback_invalid_motion_path PROPERTIES WILL_FAIL true)
 
-## Sample usage
-
-The sample allows to activate / deactivate usage of motion tracks. Deactivating motion tracks shows the baked animation only.
-
-The sample exposes `ozz::sample::MotionAccumulator` capability of applying a rotation to the path.
-
-Finally, different options allows to render the motion track/path, as well as character trace.
-
-## Implementation
-
-1. Load the skeleton and the animation with root motion extracted. See "playback" sample for more details.
-2. Load position (ozz::animation::Float3Track) and rotation (ozz::animation::QuaternionTrack) tracks from the file exported by *2ozz tool.
-3. Sample the animation local-space transforms and convert them to model-space.
-4. Uses animation sampling time/ratio to sample also the motion tracks.
-5. Accumulate motion using `ozz::sample::MotionAccumulator` utility, which handles animation loops.
-6. The rotation to apply this frame is computed from the angular velocity and frame duration.
-6. Get current transform from the accumulator. Convert it to a Float4x4 matrix to render the character at this location.

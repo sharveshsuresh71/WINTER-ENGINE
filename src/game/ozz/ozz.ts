@@ -19,6 +19,7 @@ export interface OzzExports {
   oz_sampler_create(skeleton: number, animation: number): number;
   oz_sampler_free(handle: number): void;
   oz_sampler_sample(handle: number, time: number, out: number): number;
+  oz_blend(skeleton: number, samplers: number, times: number, weights: number, count: number, out: number): number;
 }
 
 export class OzzError extends Error {}
@@ -106,6 +107,41 @@ export class OzzRuntime {
     return new OzzClip(this.x, handle);
   }
 
+  /**
+   * Blends several sampled clips on `skeleton` into one pose. Each layer samples its sampler at its own
+   * time; weights are normalised by ozz. Returns model-space joint matrices (16 floats per joint).
+   */
+  blend(skeleton: OzzSkeleton, layers: ReadonlyArray<{ sampler: OzzSampler; timeSeconds: number; weight: number }>): Float32Array {
+    if (layers.length === 0) throw new OzzError('blend needs at least one layer');
+    const n = layers.length;
+    const samplers = this.x.oz_alloc(n * 4);
+    const times = this.x.oz_alloc(n * 4);
+    const weights = this.x.oz_alloc(n * 4);
+    const out = this.x.oz_alloc(skeleton.jointCount * 16 * 4);
+    try {
+      const mem = this.x.memory.buffer;
+      const hs = new Uint32Array(mem, samplers, n);
+      const ts = new Float32Array(mem, times, n);
+      const ws = new Float32Array(mem, weights, n);
+      layers.forEach((l, i) => {
+        if (!Number.isFinite(l.timeSeconds) || !Number.isFinite(l.weight) || l.weight < 0) {
+          throw new OzzError('blend layer time and weight must be finite, weight >= 0');
+        }
+        if (l.sampler.isDisposed) throw new OzzError('blend layer sampler is disposed');
+        hs[i] = l.sampler.handle;
+        ts[i] = l.timeSeconds;
+        ws[i] = l.weight;
+      });
+      if (!this.x.oz_blend(skeleton.handle, samplers, times, weights, n, out)) throw new OzzError('ozz blending failed');
+      return new Float32Array(this.x.memory.buffer, out, skeleton.jointCount * 16).slice();
+    } finally {
+      this.x.oz_free(samplers);
+      this.x.oz_free(times);
+      this.x.oz_free(weights);
+      this.x.oz_free(out);
+    }
+  }
+
   /** Creates a sampler that poses `skeleton` with `clip`. Dispose it when done. */
   createSampler(skeleton: OzzSkeleton, clip: OzzClip): OzzSampler {
     const handle = this.x.oz_sampler_create(skeleton.handle, clip.handle);
@@ -133,9 +169,11 @@ export class OzzClip {
 export class OzzSampler {
   private out: number;
   private disposed = false;
-  constructor(private readonly x: OzzExports, private readonly handle: number, readonly jointCount: number) {
+  constructor(private readonly x: OzzExports, readonly handle: number, readonly jointCount: number) {
     this.out = x.oz_alloc(jointCount * 16 * 4);
   }
+
+  get isDisposed(): boolean { return this.disposed; }
 
   /** Model-space joint matrices (column-major, 16 floats per joint) at `timeSeconds`, wrapped to the clip. */
   sample(timeSeconds: number): Float32Array {

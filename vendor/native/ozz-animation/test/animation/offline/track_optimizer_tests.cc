@@ -25,346 +25,444 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include <string.h>
+#include "gtest/gtest.h"
+#include "ozz/animation/offline/raw_track.h"
+#include "ozz/animation/offline/track_builder.h"
+#include "ozz/animation/offline/track_optimizer.h"
+#include "ozz/base/maths/gtest_math_helper.h"
 
-#include "ozz/animation/offline/tools/import2ozz.h"
-#include "ozz/animation/runtime/skeleton.h"
-#include "ozz/base/io/stream.h"
-#include "ozz/base/memory/unique_ptr.h"
+using ozz::animation::offline::RawFloat2Track;
+using ozz::animation::offline::RawFloat3Track;
+using ozz::animation::offline::RawFloat4Track;
+using ozz::animation::offline::RawFloatTrack;
+using ozz::animation::offline::RawQuaternionTrack;
+using ozz::animation::offline::RawTrackInterpolation;
+using ozz::animation::offline::TrackOptimizer;
 
-class TestConverter : public ozz::animation::offline::OzzImporter {
- public:
-  TestConverter() {}
-  ~TestConverter() {}
+TEST(Error, TrackOptimizer) {
+  TrackOptimizer optimizer;
 
- private:
-  virtual bool Load(const char* _filename) {
-    file_ = ozz::make_unique<ozz::io::File>(_filename, "rb");
-    if (!file_->opened()) {
-      file_.reset(nullptr);
-      return false;
-    }
+  {  // nullptr output.
+    RawFloatTrack input;
+    EXPECT_TRUE(input.Validate());
 
-    
-    char buffer[256];
-    bool valid = true;
-    {
-      const char good_content[] = "good content";
-      valid = file_->Read(buffer, sizeof(buffer)) >= sizeof(good_content) - 1 &&
-              memcmp(buffer, good_content, sizeof(good_content) - 1) == 0;
-      file_->Seek(0, ozz::io::File::kSet);
-    }
-
-    if (!valid) {
-      const char partial_good_content[] = "partial good content";
-      valid = file_->Read(buffer, sizeof(buffer)) >= sizeof(partial_good_content) - 1 &&
-              memcmp(buffer, partial_good_content, sizeof(partial_good_content) - 1) == 0;
-      file_->Seek(0, ozz::io::File::kSet);
-    }
-    return valid;
+    // Builds animation
+    EXPECT_FALSE(optimizer(input, nullptr));
   }
 
-  virtual bool Import(ozz::animation::offline::RawSkeleton* _skeleton,
-                      const NodeType& _types) {
-    (void)_types;
-    if (file_ && file_->opened()) {
-      char buffer[256];
+  {  // same input and output.
+    RawFloatTrack input;
+    EXPECT_TRUE(input.Validate());
 
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 1";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          _skeleton->roots.resize(1);
-          ozz::animation::offline::RawSkeleton::Joint& root =
-              _skeleton->roots[0];
-          root.name = "root";
-
-          root.children.resize(3);
-          ozz::animation::offline::RawSkeleton::Joint& joint0 =
-              root.children[0];
-          joint0.name = "joint0";
-          ozz::animation::offline::RawSkeleton::Joint& joint1 =
-              root.children[1];
-          joint1.name = "joint1";
-          ozz::animation::offline::RawSkeleton::Joint& joint2 =
-              root.children[2];
-          joint2.name = "joint2";
-
-          return true;
-        }
-      }
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content renamed";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          _skeleton->roots.resize(1);
-          ozz::animation::offline::RawSkeleton::Joint& root =
-              _skeleton->roots[0];
-          root.name = "root";
-
-          return true;
-        }
-      }
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] =
-            "good content but not unique joint names";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          _skeleton->roots.resize(1);
-          ozz::animation::offline::RawSkeleton::Joint& root =
-              _skeleton->roots[0];
-          root.name = "jointx";
-
-          root.children.resize(3);
-          ozz::animation::offline::RawSkeleton::Joint& joint0 =
-              root.children[0];
-          joint0.name = "joint0";
-          ozz::animation::offline::RawSkeleton::Joint& joint1 =
-              root.children[1];
-          joint1.name = "joint1";
-          ozz::animation::offline::RawSkeleton::Joint& joint2 =
-              root.children[2];
-          joint2.name = "jointx";
-
-          return true;
-        }
-      }
-    }
-    return false;
+    // Builds animation
+    EXPECT_FALSE(optimizer(input, &input));
   }
 
-  virtual AnimationNames GetAnimationNames() {
-    AnimationNames names;
+  {  // Invalid input animation.
+    RawFloatTrack input;
+    input.keyframes.resize(1);
+    input.keyframes[0].ratio = 99.f;
+    EXPECT_FALSE(input.Validate());
 
-    if (file_ && file_->opened()) {
-      char buffer[256];
+    // Builds animation
+    RawFloatTrack output;
+    output.keyframes.resize(1);
+    EXPECT_FALSE(optimizer(input, &output));
+    EXPECT_EQ(output.keyframes.size(), 0u);
+  }
+}
 
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 0";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          return names;  // No animations
-        }
-      }
+TEST(Name, FloatTrackOptimizer) {
+  // Step keys aren't optimized.
+  TrackOptimizer optimizer;
 
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 1";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          names.push_back("one");
-          return names;
-        }
-      }
+  RawFloatTrack raw_float_track;
+  raw_float_track.name = "FloatTrackOptimizer test";
 
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content renamed";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          names.push_back("renamed?");
-          return names;
-        }
-      }
+  RawFloatTrack output;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
 
-      // Handles more than one animation per file.
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 2";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          names.push_back("one");
-          names.push_back("TWO");
-          return names;
-        }
-      }
+  EXPECT_STREQ(raw_float_track.name.c_str(), output.name.c_str());
+}
 
-      // Handles one of animation is good
-      {
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "partial good content";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          names.push_back("bad");
-          names.push_back("good");
-          return names;
-        }
-      }
-    }
+TEST(Identity, TrackOptimizer) {
+  TrackOptimizer optimizer;
 
-    return names;
+  RawFloatTrack raw_float_track;
+  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, .5f,
+                                        0.f};
+  raw_float_track.keyframes.push_back(key0);
+  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .7f,
+                                        0.f};
+  raw_float_track.keyframes.push_back(key1);
+  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .8f,
+                                        0.f};
+  raw_float_track.keyframes.push_back(key2);
+
+  RawFloatTrack output;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
+  EXPECT_TRUE(output.keyframes.empty());
+
+  // Step keys aren't optimized.
+  raw_float_track.keyframes[1].interpolation = RawTrackInterpolation::kStep;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
+  EXPECT_EQ(output.keyframes.size(), 2u);
+}
+
+TEST(Constant, TrackOptimizer) {
+  TrackOptimizer optimizer;
+
+  RawFloatTrack raw_float_track;
+  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, .5f,
+                                        46.f};
+  raw_float_track.keyframes.push_back(key0);
+  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .7f,
+                                        46.f};
+  raw_float_track.keyframes.push_back(key1);
+  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .8f,
+                                        46.f};
+  raw_float_track.keyframes.push_back(key2);
+
+  RawFloatTrack output;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
+  EXPECT_EQ(output.keyframes.size(), 1u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+
+  // Step keys aren't optimized.
+  raw_float_track.keyframes[2].interpolation = RawTrackInterpolation::kStep;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
+  EXPECT_EQ(output.keyframes.size(), 2u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+
+  EXPECT_EQ(output.keyframes[1].interpolation, RawTrackInterpolation::kStep);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[1].value, key2.value);
+}
+
+TEST(OptimizeSteps, TrackOptimizer) {
+  // Step keys aren't optimized.
+  TrackOptimizer optimizer;
+
+  RawFloatTrack raw_float_track;
+  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kStep, .5f,
+                                        46.f};
+  raw_float_track.keyframes.push_back(key0);
+  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kStep, .7f, 0.f};
+  raw_float_track.keyframes.push_back(key1);
+  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kStep, .8f,
+                                        1e-9f};
+  raw_float_track.keyframes.push_back(key2);
+
+  RawFloatTrack output;
+  ASSERT_TRUE(optimizer(raw_float_track, &output));
+
+  EXPECT_EQ(output.keyframes.size(), 3u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+
+  EXPECT_EQ(output.keyframes[1].interpolation, key1.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key1.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[1].value, key1.value);
+
+  EXPECT_EQ(output.keyframes[2].interpolation, key2.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[2].ratio, key2.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[2].value, key2.value);
+}
+
+TEST(OptimizeInterpolate, TrackOptimizer) {
+  // Step keys aren't optimized.
+  TrackOptimizer optimizer;
+
+  RawFloatTrack raw_float_track;
+  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
+                                        69.f};
+  raw_float_track.keyframes.push_back(key0);
+  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
+                                        46.f};
+  raw_float_track.keyframes.push_back(key1);
+  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
+                                        23.f};
+  raw_float_track.keyframes.push_back(key2);
+  const RawFloatTrack::Keyframe key3 = {RawTrackInterpolation::kLinear,
+                                        .500001f, 23.000001f};
+  raw_float_track.keyframes.push_back(key3);
+  const RawFloatTrack::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
+                                        0.f};
+  raw_float_track.keyframes.push_back(key4);
+  const RawFloatTrack::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
+                                        1e-12f};
+  raw_float_track.keyframes.push_back(key5);
+  const RawFloatTrack::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
+                                        -1e-12f};
+  raw_float_track.keyframes.push_back(key6);
+
+  {
+    RawFloatTrack output;
+
+    optimizer.tolerance = 1e-3f;
+    ASSERT_TRUE(optimizer(raw_float_track, &output));
+
+    EXPECT_EQ(output.keyframes.size(), 2u);
+
+    EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+
+    EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[1].value, key4.value);
   }
 
-  virtual bool Import(const char* _animation_name,
-                      const ozz::animation::Skeleton& _skeleton,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawAnimation* _animation) {
-    (void)_sampling_rate;
-    (void)_skeleton;
+  {
+    RawFloatTrack output;
+    optimizer.tolerance = 1e-9f;
+    ASSERT_TRUE(optimizer(raw_float_track, &output));
 
-    if (file_ && file_->opened()) {
-      char buffer[256];
-      {  // Handles a single animation per file.
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 1";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          if (strcmp(_animation_name, "one") != 0) {
-            return false;
-          }
-          _animation->tracks.resize(_skeleton.num_joints());
-          return true;
-        }
-      }
-      {  // Handles a single animation per file that needs renaming.
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content renamed";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          if (strcmp(_animation_name, "renamed?") != 0) {
-            return false;
-          }
-          _animation->tracks.resize(_skeleton.num_joints());
-          return true;
-        }
-      }
-      {  // Handles more than one animation per file.
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "good content 2";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0) {
-          if (strcmp(_animation_name, "one") != 0 &&
-              strcmp(_animation_name, "TWO") != 0) {
-            return false;
-          }
-          _animation->tracks.resize(_skeleton.num_joints());
-          return true;
-        }
-      }
-      {  // Handles one of animation is good
-        file_->Seek(0, ozz::io::File::kSet);
-        const char content[] = "partial good content";
-        if (file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1 &&
-            memcmp(buffer, content, sizeof(content) - 1) == 0){
-        
-          if (strcmp(_animation_name, "good") == 0){
-            _animation->tracks.resize(_skeleton.num_joints());
-            return true;
-          }
+    EXPECT_EQ(output.keyframes.size(), 4u);
 
-          return false;
-        }
-      }
-    }
-    return false;
+    EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+
+    EXPECT_EQ(output.keyframes[1].interpolation, key2.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[1].value, key2.value);
+
+    EXPECT_EQ(output.keyframes[2].interpolation, key3.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[2].ratio, key3.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[2].value, key3.value);
+
+    EXPECT_EQ(output.keyframes[3].interpolation, key4.interpolation);
+    EXPECT_FLOAT_EQ(output.keyframes[3].ratio, key4.ratio);
+    EXPECT_FLOAT_EQ(output.keyframes[3].value, key4.value);
   }
+}
 
-  virtual NodeProperties GetNodeProperties(const char* _node_name) {
-    NodeProperties ppts;
-    bool found =
-        strcmp(_node_name, "joint0") == 0 || strcmp(_node_name, "joint1") == 0;
+TEST(float, TrackOptimizer) {
+  TrackOptimizer optimizer;
 
-    if (found) {
-      const NodeProperty ppt0 = {"property0", NodeProperty::kFloat1};
-      ppts.push_back(ppt0);
-      const NodeProperty ppt1 = {"property1", NodeProperty::kFloat1};
-      ppts.push_back(ppt1);
-      const NodeProperty ppt2 = {"property2", NodeProperty::kFloat2};
-      ppts.push_back(ppt2);
-      const NodeProperty ppt3 = {"property3", NodeProperty::kFloat3};
-      ppts.push_back(ppt3);
-    }
-    return ppts;
-  }
+  RawFloatTrack raw_track;
+  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
+                                        6.9f};
+  raw_track.keyframes.push_back(key0);
+  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
+                                        4.6f};
+  raw_track.keyframes.push_back(key1);
+  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
+                                        2.3f};
+  raw_track.keyframes.push_back(key2);
+  const RawFloatTrack::Keyframe key3 = {RawTrackInterpolation::kLinear,
+                                        .500001f, 2.300001f};
+  raw_track.keyframes.push_back(key3);
+  const RawFloatTrack::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
+                                        0.f};
+  raw_track.keyframes.push_back(key4);
+  const RawFloatTrack::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
+                                        1e-12f};
+  raw_track.keyframes.push_back(key5);
+  const RawFloatTrack::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
+                                        -1e-12f};
+  raw_track.keyframes.push_back(key6);
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name, NodeProperty::Type _track_type,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawFloatTrack* _track) {
-    (void)_animation_name;
-    (void)_track_type;
-    (void)_sampling_rate;
-    (void)_track;
+  RawFloatTrack output;
+  ASSERT_TRUE(optimizer(raw_track, &output));
 
-    {
-      char buffer[256];
-      const char content[] = "partial good content";
-      if (strcmp(_animation_name, "good") == 0 ||
-          strcmp(_animation_name, "bad") == 0) {
-          file_->Seek(0, ozz::io::File::kSet);
-          bool valid = file_->Read(buffer, sizeof(buffer)) >= sizeof(content) - 1;
-          valid &= memcmp(buffer, content, sizeof(content) - 1) == 0;
-          if (valid){
-            return !((strcmp(_node_name, "joint0") == 0) &&
-                     (strcmp(_track_name, "property0") == 0));
-          }
-      }
-    }
+  EXPECT_EQ(output.keyframes.size(), 2u);
 
-    // joint2 doesn't have the property
-    bool found = (strcmp(_node_name, "joint0") == 0 ||
-                  strcmp(_node_name, "joint1") == 0) &&
-                 (strcmp(_track_name, "property0") == 0 ||
-                  strcmp(_track_name, "property1") == 0);
-    return found;
-  }
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name, NodeProperty::Type _track_type,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawFloat2Track* _track) {
-    (void)_animation_name;
-    (void)_track_type;
-    (void)_sampling_rate;
-    (void)_track;
+  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
+  EXPECT_FLOAT_EQ(output.keyframes[1].value, key4.value);
+}
 
-    // joint2 doesn't have the property
-    bool found = (strcmp(_node_name, "joint0") == 0 ||
-                  strcmp(_node_name, "joint1") == 0) &&
-                 strcmp(_track_name, "property2") == 0;
-    return found;
-  }
+TEST(Float2, TrackOptimizer) {
+  TrackOptimizer optimizer;
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name, NodeProperty::Type _track_type,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawFloat3Track* _track) {
-    (void)_animation_name;
-    (void)_track_type;
-    (void)_sampling_rate;
-    (void)_track;
+  RawFloat2Track raw_track;
+  const RawFloat2Track::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
+                                         ozz::math::Float2(6.9f, 0.f)};
+  raw_track.keyframes.push_back(key0);
+  const RawFloat2Track::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
+                                         ozz::math::Float2(4.6f, 0.f)};
+  raw_track.keyframes.push_back(key1);
+  const RawFloat2Track::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
+                                         ozz::math::Float2(2.3f, 0.f)};
+  raw_track.keyframes.push_back(key2);
+  const RawFloat2Track::Keyframe key3 = {RawTrackInterpolation::kLinear,
+                                         .500001f,
+                                         ozz::math::Float2(2.3000001f, 0.f)};
+  raw_track.keyframes.push_back(key3);
+  const RawFloat2Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
+                                         ozz::math::Float2(0.f, 0.f)};
+  raw_track.keyframes.push_back(key4);
+  const RawFloat2Track::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
+                                         ozz::math::Float2(0.f, 1e-12f)};
+  raw_track.keyframes.push_back(key5);
+  const RawFloat2Track::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
+                                         ozz::math::Float2(-1e-12f, 0.f)};
+  raw_track.keyframes.push_back(key6);
 
-    // joint2 doesn't have the property
-    bool found = (strcmp(_node_name, "joint0") == 0 ||
-                  strcmp(_node_name, "joint1") == 0) &&
-                 strcmp(_track_name, "property3") == 0;
-    return found;
-  }
+  RawFloat2Track output;
+  ASSERT_TRUE(optimizer(raw_track, &output));
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name, NodeProperty::Type _track_type,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawFloat4Track* _track) {
-    (void)_animation_name;
-    (void)_track_type;
-    (void)_sampling_rate;
-    (void)_track;
+  EXPECT_EQ(output.keyframes.size(), 2u);
 
-    // joint2 doesn't have the property
-    bool found = (strcmp(_node_name, "joint0") == 0 ||
-                  strcmp(_node_name, "joint1") == 0) &&
-                 strcmp(_track_name, "property4") == 0;
-    return found;
-  }
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT2_EQ(output.keyframes[0].value, key0.value.x, key0.value.y);
 
-  ozz::unique_ptr<ozz::io::File> file_;
-};
+  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
+  EXPECT_FLOAT2_EQ(output.keyframes[1].value, key4.value.x, key4.value.y);
+}
 
-int main(int _argc, const char** _argv) {
-  TestConverter converter;
-  return converter(_argc, _argv);
+TEST(Float3, TrackOptimizer) {
+  TrackOptimizer optimizer;
+
+  RawFloat3Track raw_track;
+  const RawFloat3Track::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
+                                         ozz::math::Float3(6.9f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key0);
+  const RawFloat3Track::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
+                                         ozz::math::Float3(4.6f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key1);
+  const RawFloat3Track::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
+                                         ozz::math::Float3(2.3f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key2);
+  const RawFloat3Track::Keyframe key3 = {
+      RawTrackInterpolation::kLinear, .500001f,
+      ozz::math::Float3(2.3000001f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key3);
+  const RawFloat3Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
+                                         ozz::math::Float3(0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key4);
+  const RawFloat3Track::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
+                                         ozz::math::Float3(0.f, 0.f, 1e-12f)};
+  raw_track.keyframes.push_back(key5);
+  const RawFloat3Track::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
+                                         ozz::math::Float3(0.f, -1e-12f, 0.f)};
+  raw_track.keyframes.push_back(key6);
+
+  RawFloat3Track output;
+  ASSERT_TRUE(optimizer(raw_track, &output));
+
+  EXPECT_EQ(output.keyframes.size(), 2u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT3_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
+                   key0.value.z);
+
+  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
+  EXPECT_FLOAT3_EQ(output.keyframes[1].value, key4.value.x, key4.value.y,
+                   key4.value.z);
+}
+
+TEST(Float4, TrackOptimizer) {
+  TrackOptimizer optimizer;
+
+  RawFloat4Track raw_track;
+  const RawFloat4Track::Keyframe key0 = {
+      RawTrackInterpolation::kLinear, 0.f,
+      ozz::math::Float4(6.9f, 0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key0);
+  const RawFloat4Track::Keyframe key1 = {
+      RawTrackInterpolation::kLinear, .25f,
+      ozz::math::Float4(4.6f, 0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key1);
+  const RawFloat4Track::Keyframe key2 = {
+      RawTrackInterpolation::kLinear, .5f,
+      ozz::math::Float4(2.3f, 0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key2);
+  const RawFloat4Track::Keyframe key3 = {
+      RawTrackInterpolation::kLinear, .500001f,
+      ozz::math::Float4(2.3000001f, 0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key3);
+  const RawFloat4Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
+                                         ozz::math::Float4(0.f, 0.f, 0.f, 0.f)};
+  raw_track.keyframes.push_back(key4);
+  const RawFloat4Track::Keyframe key5 = {
+      RawTrackInterpolation::kLinear, .8f,
+      ozz::math::Float4(0.f, 0.f, 0.f, 1e-12f)};
+  raw_track.keyframes.push_back(key5);
+  const RawFloat4Track::Keyframe key6 = {
+      RawTrackInterpolation::kLinear, 1.f,
+      ozz::math::Float4(0.f, 0.f, 0.f, -1e-12f)};
+  raw_track.keyframes.push_back(key6);
+
+  RawFloat4Track output;
+  ASSERT_TRUE(optimizer(raw_track, &output));
+
+  EXPECT_EQ(output.keyframes.size(), 2u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_FLOAT4_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
+                   key0.value.z, key0.value.w);
+
+  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
+  EXPECT_FLOAT4_EQ(output.keyframes[1].value, key4.value.x, key4.value.y,
+                   key4.value.z, key0.value.w);
+}
+
+TEST(Quaternion, TrackOptimizer) {
+  TrackOptimizer optimizer;
+
+  RawQuaternionTrack raw_track;
+  const RawQuaternionTrack::Keyframe key0 = {
+      RawTrackInterpolation::kLinear, 0.f,
+      ozz::math::Quaternion(.70710677f, 0.f, 0.f, .70710677f)};
+  raw_track.keyframes.push_back(key0);
+  const RawQuaternionTrack::Keyframe key1 = {
+      RawTrackInterpolation::kLinear, .1f,
+      ozz::math::Quaternion(.6172133f, .1543033f, 0.f, .7715167f)};  // NLerp
+  raw_track.keyframes.push_back(key1);
+  const RawQuaternionTrack::Keyframe key2 = {
+      RawTrackInterpolation::kLinear, .5f,
+      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
+  raw_track.keyframes.push_back(key2);
+  const RawQuaternionTrack::Keyframe key3 = {
+      RawTrackInterpolation::kLinear, .500001f,
+      ozz::math::Quaternion(0.f, .70710676f, 0.f, .70710678f)};
+  raw_track.keyframes.push_back(key3);
+  const RawQuaternionTrack::Keyframe key4 = {
+      RawTrackInterpolation::kLinear, .75f,
+      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
+  raw_track.keyframes.push_back(key4);
+  const RawQuaternionTrack::Keyframe key5 = {
+      RawTrackInterpolation::kLinear, .8f,
+      ozz::math::Quaternion(-0.f, -0.70710677f, -0.f, -.70710677f)};
+  raw_track.keyframes.push_back(key5);
+  const RawQuaternionTrack::Keyframe key6 = {
+      RawTrackInterpolation::kLinear, 1.f,
+      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
+  raw_track.keyframes.push_back(key6);
+
+  RawQuaternionTrack output;
+  ASSERT_TRUE(optimizer(raw_track, &output));
+
+  EXPECT_EQ(output.keyframes.size(), 2u);
+
+  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
+  EXPECT_QUATERNION_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
+                       key0.value.z, key0.value.w);
+
+  EXPECT_EQ(output.keyframes[1].interpolation, key2.interpolation);
+  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
+  EXPECT_QUATERNION_EQ(output.keyframes[1].value, key2.value.x, key2.value.y,
+                       key2.value.z, key2.value.w);
 }

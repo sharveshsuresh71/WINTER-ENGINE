@@ -1,521 +1,402 @@
-# Moving from GLFW 2 to 3 {#moving_guide}
+# Release notes for version 3.4 {#news}
 
 [TOC]
 
-This is a transition guide for moving from GLFW 2 to 3.  It describes what has
-changed or been removed, but does _not_ include
-[new features](@ref news) unless they are required when moving an existing code
-base onto the new API.  For example, the new multi-monitor functions are
-required to create full screen windows with GLFW 3.
+
+## New features {#features}
+
+### Runtime platform selection {#runtime_platform_selection}
+
+GLFW now supports being compiled for multiple backends and selecting between
+them at runtime with the @ref GLFW_PLATFORM init hint.  After initialization the
+selected platform can be queried with @ref glfwGetPlatform.  You can check if
+support for a given platform is compiled in with @ref glfwPlatformSupported.
+
+For more information see @ref platform.
 
 
-## Changed and removed features {#moving_removed}
+### More standard cursor shapes {#more_cursor_shapes}
 
-### Renamed library and header file {#moving_renamed_files}
+GLFW now provides the standard cursor shapes @ref GLFW_RESIZE_NWSE_CURSOR and
+@ref GLFW_RESIZE_NESW_CURSOR for diagonal resizing, @ref GLFW_RESIZE_ALL_CURSOR
+for omnidirectional resizing and @ref GLFW_NOT_ALLOWED_CURSOR for showing an
+action is not allowed.
 
-The GLFW 3 header is named @ref glfw3.h and moved to the `GLFW` directory, to
-avoid collisions with the headers of other major versions.  Similarly, the GLFW
-3 library is named `glfw3,` except when it's installed as a shared library on
-Unix-like systems, where it uses the [soname][] `libglfw.so.3`.
+Unlike the original set, these shapes may not be available everywhere and
+creation will then fail with the new @ref GLFW_CURSOR_UNAVAILABLE error.
 
-[soname]: https://en.wikipedia.org/wiki/soname
+The cursors for horizontal and vertical resizing are now referred to as @ref
+GLFW_RESIZE_EW_CURSOR and @ref GLFW_RESIZE_NS_CURSOR, and the pointing hand
+cursor is now referred to as @ref GLFW_POINTING_HAND_CURSOR.  The older names
+are still available.
 
-__Old syntax__
-```c
-#include <GL/glfw.h>
-```
-
-__New syntax__
-```c
-#include <GLFW/glfw3.h>
-```
+For more information see @ref cursor_standard.
 
 
-### Removal of threading functions {#moving_threads}
+### Mouse event passthrough {#mouse_input_passthrough}
 
-The threading functions have been removed, including the per-thread sleep
-function.  They were fairly primitive, under-used, poorly integrated and took
-time away from the focus of GLFW (i.e.  context, input and window).  There are
-better threading libraries available and native threading support is available
-in both [C++11][] and [C11][], both of which are gaining traction.
-
-[C++11]: https://en.cppreference.com/w/cpp/thread
-[C11]: https://en.cppreference.com/w/c/thread
-
-If you wish to use the C++11 or C11 facilities but your compiler doesn't yet
-support them, see the [TinyThread++][] and [TinyCThread][] projects created by
-the original author of GLFW.  These libraries implement a usable subset of the
-threading APIs in C++11 and C11, and in fact some GLFW 3 test programs use
-TinyCThread.
-
-[TinyThread++]: https://gitorious.org/tinythread/tinythreadpp
-[TinyCThread]: https://github.com/tinycthread/tinycthread
-
-However, GLFW 3 has better support for _use from multiple threads_ than GLFW
-2 had.  Contexts can be made current on any thread, although only a single
-thread at a time, and the documentation explicitly states which functions may be
-used from any thread and which must only be used from the main thread.
-
-__Removed functions__
-> `glfwSleep`, `glfwCreateThread`, `glfwDestroyThread`, `glfwWaitThread`,
-> `glfwGetThreadID`, `glfwCreateMutex`, `glfwDestroyMutex`, `glfwLockMutex`,
-> `glfwUnlockMutex`, `glfwCreateCond`, `glfwDestroyCond`, `glfwWaitCond`,
-> `glfwSignalCond`, `glfwBroadcastCond` and `glfwGetNumberOfProcessors`.
-
-__Removed types__
-> `GLFWthreadfun`
+GLFW now provides the [GLFW_MOUSE_PASSTHROUGH](@ref GLFW_MOUSE_PASSTHROUGH_hint)
+window hint for making a window transparent to mouse input, lettings events pass
+to whatever window is behind it.  This can also be changed after window
+creation with the matching [window attribute](@ref GLFW_MOUSE_PASSTHROUGH_attrib).
 
 
-### Removal of image and texture loading {#moving_image}
+### Ability to get window title {#window_title_function}
 
-The image and texture loading functions have been removed.  They only supported
-the Targa image format, making them mostly useful for beginner level examples.
-To become of sufficiently high quality to warrant keeping them in GLFW 3, they
-would need not only to support other formats, but also modern extensions to
-OpenGL texturing.  This would either add a number of external
-dependencies (libjpeg, libpng, etc.), or force GLFW to ship with inline versions
-of these libraries.
+GLFW now supports querying the title of a window with the @ref glfwGetWindowTitle
+function.
 
-As there already are libraries doing this, it is unnecessary both to duplicate
-the work and to tie the duplicate to GLFW.  The resulting library would also be
-platform-independent, as both OpenGL and stdio are available wherever GLFW is.
-
-__Removed functions__
-> `glfwReadImage`, `glfwReadMemoryImage`, `glfwFreeImage`, `glfwLoadTexture2D`,
-> `glfwLoadMemoryTexture2D` and `glfwLoadTextureImage2D`.
+For more information see @ref window_title.
 
 
-### Removal of GLFWCALL macro {#moving_stdcall}
+### Captured cursor mode {#captured_cursor_mode}
 
-The `GLFWCALL` macro, which made callback functions use [\_\_stdcall][stdcall]
-on Windows, has been removed.  GLFW is written in C, not Pascal.  Removing this
-macro means there's one less thing for application programmers to remember, i.e.
-the requirement to mark all callback functions with `GLFWCALL`.  It also
-simplifies the creation of DLLs and DLL link libraries, as there's no need to
-explicitly disable `@n` entry point suffixes.
+GLFW now supports confining the cursor to the window content area with the @ref
+GLFW_CURSOR_CAPTURED cursor mode.
 
-[stdcall]: https://msdn.microsoft.com/en-us/library/zxk0tw93.aspx
-
-__Old syntax__
-```c
-void GLFWCALL callback_function(...);
-```
-
-__New syntax__
-```c
-void callback_function(...);
-```
+For more information see @ref cursor_mode.
 
 
-### Window handle parameters {#moving_window_handles}
+### Support for custom heap memory allocator {#custom_heap_allocator}
 
-Because GLFW 3 supports multiple windows, window handle parameters have been
-added to all window-related GLFW functions and callbacks.  The handle of
-a newly created window is returned by @ref glfwCreateWindow (formerly
-`glfwOpenWindow`).  Window handles are pointers to the
-[opaque][opaque-type] type @ref GLFWwindow.
+GLFW now supports plugging a custom heap memory allocator at initialization with
+@ref glfwInitAllocator.  The allocator is a struct of type @ref GLFWallocator
+with function pointers corresponding to the standard library functions `malloc`,
+`realloc` and `free`.
 
-[opaque-type]: https://en.wikipedia.org/wiki/Opaque_data_type
-
-__Old syntax__
-```c
-glfwSetWindowTitle("New Window Title");
-```
-
-__New syntax__
-```c
-glfwSetWindowTitle(window, "New Window Title");
-```
+For more information see @ref init_allocator.
 
 
-### Explicit monitor selection {#moving_monitor}
+### Window hint for framebuffer scaling {#scale_framebuffer_hint}
 
-GLFW 3 provides support for multiple monitors.  To request a full screen mode window,
-instead of passing `GLFW_FULLSCREEN` you specify which monitor you wish the
-window to use.  The @ref glfwGetPrimaryMonitor function returns the monitor that
-GLFW 2 would have selected, but there are many other
-[monitor functions](@ref monitor_guide).  Monitor handles are pointers to the
-[opaque][opaque-type] type @ref GLFWmonitor.
+GLFW now allows provides the
+[GLFW_SCALE_FRAMEBUFFER](@ref GLFW_SCALE_FRAMEBUFFER_hint) window hint for
+controlling framebuffer scaling on platforms that handle scaling by keeping the
+window size the same while resizing the framebuffer.  The default value is to
+allow framebuffer scaling.
 
-__Old basic full screen__
-```c
-glfwOpenWindow(640, 480, 8, 8, 8, 0, 24, 0, GLFW_FULLSCREEN);
-```
+This was already possible on macOS via the
+[GLFW_COCOA_RETINA_FRAMEBUFFER](@ref GLFW_COCOA_RETINA_FRAMEBUFFER_hint) window
+hint.  This is now another name for the same hint value.
 
-__New basic full screen__
-```c
-window = glfwCreateWindow(640, 480, "My Window", glfwGetPrimaryMonitor(), NULL);
-```
-
-@note The framebuffer bit depth parameters of `glfwOpenWindow` have been turned
-into [window hints](@ref window_hints), but as they have been given
-[sane defaults](@ref window_hints_values) you rarely need to set these hints.
+For more information see @ref window_scale.
 
 
-### Removal of automatic event polling {#moving_autopoll}
+### Window hints for initial window position {#window_position_hint}
 
-GLFW 3 does not automatically poll for events in @ref glfwSwapBuffers, meaning
-you need to call @ref glfwPollEvents or @ref glfwWaitEvents yourself.  Unlike
-buffer swap, which acts on a single window, the event processing functions act
-on all windows at once.
+GLFW now provides the @ref GLFW_POSITION_X and @ref GLFW_POSITION_Y window hints for
+specifying the initial position of the window.  This removes the need to create a hidden
+window, move it and then show it.  The default value of these hints is
+`GLFW_ANY_POSITION`, which selects the previous behavior.
 
-__Old basic main loop__
-```c
-while (...)
-{
-    // Process input
-    // Render output
-    glfwSwapBuffers();
-}
-```
-
-__New basic main loop__
-```c
-while (...)
-{
-    // Process input
-    // Render output
-    glfwSwapBuffers(window);
-    glfwPollEvents();
-}
-```
+For more information see @ref window_pos.
 
 
-### Explicit context management {#moving_context}
+### ANGLE rendering backend hint {#angle_renderer_hint}
 
-Each GLFW 3 window has its own OpenGL context and only you, the application
-programmer, can know which context should be current on which thread at any
-given time.  Therefore, GLFW 3 leaves that decision to you.
+GLFW now provides the
+[GLFW_ANGLE_PLATFORM_TYPE](@ref GLFW_ANGLE_PLATFORM_TYPE_hint) init hint for
+requesting a specific rendering backend when using [ANGLE][] to create OpenGL ES
+contexts.
 
-This means that you need to call @ref glfwMakeContextCurrent after creating
-a window before you can call any OpenGL functions.
+[ANGLE]: https://chromium.googlesource.com/angle/angle/
 
 
-### Separation of window and framebuffer sizes {#moving_hidpi}
+### Windows window menu keyboard access hint {#win32_keymenu_hint}
 
-Window positions and sizes now use screen coordinates, which may not be the same
-as pixels on machines with high-DPI monitors.  This is important as OpenGL uses
-pixels, not screen coordinates.  For example, the rectangle specified with
-`glViewport` needs to use pixels.  Therefore, framebuffer size functions have
-been added.  You can retrieve the size of the framebuffer of a window with @ref
-glfwGetFramebufferSize function.  A framebuffer size callback has also been
-added, which can be set with @ref glfwSetFramebufferSizeCallback.
+GLFW now provides the
+[GLFW_WIN32_KEYBOARD_MENU](@ref GLFW_WIN32_KEYBOARD_MENU_hint) window hint for
+enabling keyboard access to the window menu via the Alt+Space and
+Alt-and-then-Space shortcuts.  This may be useful for more GUI-oriented
+applications.
 
-__Old basic viewport setup__
-```c
-glfwGetWindowSize(&width, &height);
-glViewport(0, 0, width, height);
-```
 
-__New basic viewport setup__
-```c
-glfwGetFramebufferSize(window, &width, &height);
-glViewport(0, 0, width, height);
+### Windows STARTUPINFO show command hint {#win32_showdefault_hint}
+
+GLFW now provides the [GLFW_WIN32_SHOWDEFAULT](@ref GLFW_WIN32_SHOWDEFAULT_hint) window
+hint for applying the show command in the program's `STARTUPINFO` when showing the window
+for the first time.  This may be useful for the main window of a windowed-mode tool.
+
+
+### Cocoa NSView native access function {#cocoa_nsview_function}
+
+GLFW now provides the @ref glfwGetCocoaView native access function
+for returning the Cocoa NSView.
+
+
+### Wayland libdecor decorations {#wayland_libdecor_decorations}
+
+GLFW now supports improved client-side window decorations via
+[libdecor](https://gitlab.freedesktop.org/libdecor/libdecor).  This provides
+fully featured window decorations on desktop environments like GNOME.
+
+Support for libdecor can be toggled before GLFW is initialized with the
+[GLFW_WAYLAND_LIBDECOR](@ref GLFW_WAYLAND_LIBDECOR_hint) init hint.  It is
+enabled by default.
+
+This feature has also been available in GLFW 3.3 since 3.3.9.
+
+
+### Wayland surface app_id hint {#wayland_app_id_hint}
+
+GLFW now supports specifying the app_id for a Wayland window using the
+[GLFW_WAYLAND_APP_ID](@ref GLFW_WAYLAND_APP_ID_hint) window hint string.
+
+
+### X11 Vulkan window surface hint {#x11_xcb_vulkan_surface}
+
+GLFW now supports disabling the use of `VK_KHR_xcb_surface` over
+`VK_KHR_xlib_surface` where available, with the
+[GLFW_X11_XCB_VULKAN_SURFACE](@ref GLFW_X11_XCB_VULKAN_SURFACE_hint) init hint.
+This affects @ref glfwGetRequiredInstanceExtensions and @ref
+glfwCreateWindowSurface.
+
+
+## Caveats {#caveats}
+
+### Multiple sets of native access functions {#multiplatform_caveat}
+
+Because GLFW now supports runtime selection of platform (window system), a library binary
+may export native access functions for multiple platforms.  Starting with version 3.4 you
+must not assume that GLFW is running on a platform just because it exports native access
+functions for it.  After initialization, you can query the selected platform with @ref
+glfwGetPlatform.
+
+
+### Version string format has been changed {#version_string_caveat}
+
+Because GLFW now supports runtime selection of platform (window system), the version
+string returned by @ref glfwGetVersionString has been expanded.  It now contains the names
+of all APIs for all the platforms that the library binary supports.
+
+The version string is intended for bug reporting and should not be parsed.  See
+@ref glfwGetVersion and @ref glfwPlatformSupported instead.
+
+
+### Joystick support is initialized on demand {#joystick_init_caveat}
+
+The joystick part of GLFW is now initialized when first used, primarily to work
+around faulty Windows drivers that cause DirectInput to take up to several
+seconds to enumerate devices.
+
+This change is mostly not observable.  However, if your application waits for
+events without having first called any joystick function or created any visible
+windows, the wait may never unblock as GLFW may not yet have subscribed to
+joystick related OS events.
+
+To work around this, call any joystick function before waiting for events, for
+example by setting a [joystick callback](@ref joystick_event).
+
+
+### Tests and examples are disabled when built as a subproject {#standalone_caveat}
+
+GLFW now by default does not build the tests or examples when it is added as
+a subdirectory of another CMake project.  If you were setting @ref
+GLFW_BUILD_TESTS or @ref GLFW_BUILD_EXAMPLES to false in your CMake files, you
+can now remove this.
+
+If you do want these to be built, set @ref GLFW_BUILD_TESTS and @ref
+GLFW_BUILD_EXAMPLES in your CMake files before adding the GLFW subdirectory.
+
+```cmake
+set(GLFW_BUILD_EXAMPLES ON CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS ON CACHE BOOL "" FORCE)
+add_subdirectory(path/to/glfw)
 ```
 
 
-### Window closing changes {#moving_window_close}
+### Configuration header is no longer generated {#config_header_caveat}
 
-The `GLFW_OPENED` window parameter has been removed.  As long as the window has
-not been destroyed, whether through @ref glfwDestroyWindow or @ref
-glfwTerminate, the window is "open".
+The `glfw_config.h` configuration header is no longer generated by CMake and the
+platform selection macros are now part of the GLFW CMake target.  The
+`_GLFW_USE_CONFIG_H` macro is still supported in case you are generating
+a configuration header in a custom build setup.
 
-A user attempting to close a window is now just an event like any other.  Unlike
-GLFW 2, windows and contexts created with GLFW 3 will never be destroyed unless
-you choose them to be.  Each window now has a close flag that is set to
-`GLFW_TRUE` when the user attempts to close that window.  By default, nothing else
-happens and the window stays visible.  It is then up to you to either destroy
-the window, take some other action or ignore the request.
 
-You can query the close flag at any time with @ref glfwWindowShouldClose and set
-it at any time with @ref glfwSetWindowShouldClose.
+### Documentation generation requires Doxygen 1.9.8 or later {#docs_target_caveat}
 
-__Old basic main loop__
-```c
-while (glfwGetWindowParam(GLFW_OPENED))
-{
-    ...
-}
-```
+Doxygen 1.9.8 or later is now required for the `docs` CMake target to be
+generated.  This is because the documentation now uses more of the Markdown
+support in Doxygen and this support has until recently been relatively unstable.
 
-__New basic main loop__
-```c
-while (!glfwWindowShouldClose(window))
-{
-    ...
-}
-```
 
-The close callback no longer returns a value.  Instead, it is called after the
-close flag has been set, so it can optionally override its value, before
-event processing completes.  You may however not call @ref glfwDestroyWindow
-from the close callback (or any other window related callback).
+### Windows 7 framebuffer transparency requires DWM transparency {#win7_framebuffer_caveat}
 
-__Old syntax__
-```c
-int GLFWCALL window_close_callback(void);
-```
+GLFW no longer supports per-pixel framebuffer transparency via @ref
+GLFW_TRANSPARENT_FRAMEBUFFER on Windows 7 if DWM transparency is off
+(the Transparency setting under Personalization > Window Color).
 
-__New syntax__
-```c
-void window_close_callback(GLFWwindow* window);
-```
 
-@note GLFW never clears the close flag to `GLFW_FALSE`, meaning you can use it
-for other reasons to close the window as well, for example the user choosing
-Quit from an in-game menu.
+### macOS main menu now created at initialization {#macos_menu_caveat}
 
+GLFW now creates the main menu and completes the initialization of NSApplication
+during initialization.  Programs that do not want a main menu can disable it
+with the [GLFW_COCOA_MENUBAR](@ref GLFW_COCOA_MENUBAR_hint) init hint.
 
-### Persistent window hints {#moving_hints}
 
-The `glfwOpenWindowHint` function has been renamed to @ref glfwWindowHint.
+### macOS CoreVideo dependency has been removed {#corevideo_caveat}
 
-Window hints are no longer reset to their default values on window creation, but
-instead retain their values until modified by @ref glfwWindowHint or @ref
-glfwDefaultWindowHints, or until the library is terminated and re-initialized.
+GLFW no longer depends on the CoreVideo framework on macOS and it no longer
+needs to be specified during compilation or linking.
 
 
-### Video mode enumeration {#moving_video_modes}
+### Wayland framebuffer may lack alpha channel on older systems {#wayland_alpha_caveat}
 
-Video mode enumeration is now per-monitor.  The @ref glfwGetVideoModes function
-now returns all available modes for a specific monitor instead of requiring you
-to guess how large an array you need.  The `glfwGetDesktopMode` function, which
-had poorly defined behavior, has been replaced by @ref glfwGetVideoMode, which
-returns the current mode of a monitor.
+On Wayland, when creating an EGL context on a machine lacking the new
+`EGL_EXT_present_opaque` extension, the @ref GLFW_ALPHA_BITS window hint will be
+ignored and the framebuffer will not have an alpha channel.  This is because
+some Wayland compositors treat any buffer with an alpha channel as per-pixel
+transparent.
 
+If you want a per-pixel transparent window, see the
+[GLFW_TRANSPARENT_FRAMEBUFFER](@ref GLFW_TRANSPARENT_FRAMEBUFFER_hint) window
+hint.
 
-### Removal of character actions {#moving_char_up}
 
-The action parameter of the [character callback](@ref GLFWcharfun) has been
-removed.  This was an artefact of the origin of GLFW, i.e. being developed in
-English by a Swede.  However, many keyboard layouts require more than one key to
-produce characters with diacritical marks. Even the Swedish keyboard layout
-requires this for uncommon cases like ü.
+### X11 empty events no longer round-trip to server {#x11_emptyevent_caveat}
 
-__Old syntax__
-```c
-void GLFWCALL character_callback(int character, int action);
-```
+Events posted with @ref glfwPostEmptyEvent now use a separate unnamed pipe
+instead of sending an X11 client event to the helper window.
 
-__New syntax__
-```c
-void character_callback(GLFWwindow* window, int character);
-```
 
+## Deprecations {#deprecations}
 
-### Cursor position changes {#moving_cursorpos}
+### Windows XP and Vista support is deprecated {#winxp_deprecated}
 
-The `glfwGetMousePos` function has been renamed to @ref glfwGetCursorPos,
-`glfwSetMousePos` to @ref glfwSetCursorPos and `glfwSetMousePosCallback` to @ref
-glfwSetCursorPosCallback.
+Support for Windows XP and Vista has been deprecated and will be removed in
+a future release.  Windows XP has been out of extended support since 2014.
 
-The cursor position is now `double` instead of `int`, both for the direct
-functions and for the callback.  Some platforms can provide sub-pixel cursor
-movement and this data is now passed on to the application where available.  On
-platforms where this is not provided, the decimal part is zero.
 
-GLFW 3 only allows you to position the cursor within a window using @ref
-glfwSetCursorPos (formerly `glfwSetMousePos`) when that window is active.
-Unless the window is active, the function fails silently.
+### Original MinGW support is deprecated {#mingw_deprecated}
 
+Support for the now unmaintained original MinGW distribution has been deprecated
+and will be removed in a future release.
 
-### Wheel position replaced by scroll offsets {#moving_wheel}
+This does not apply to the much more capable MinGW-w64, which remains fully
+supported, actively maintained and available on many platforms.
 
-The `glfwGetMouseWheel` function has been removed.  Scrolling is the input of
-offsets and has no absolute position.  The mouse wheel callback has been
-replaced by a [scroll callback](@ref GLFWscrollfun) that receives
-two-dimensional floating point scroll offsets.  This allows you to receive
-precise scroll data from for example modern touchpads.
 
-__Old syntax__
-```c
-void GLFWCALL mouse_wheel_callback(int position);
-```
+### OS X Yosemite support is deprecated {#yosemite_deprecated}
 
-__New syntax__
-```c
-void scroll_callback(GLFWwindow* window, double xoffset, double yoffset);
-```
+Support for OS X 10.10 Yosemite and earlier has been deprecated and will be
+removed in a future release.  OS X 10.10 has been out of support since 2017.
 
-__Removed functions__
-> `glfwGetMouseWheel`
 
+## Removals {#removals}
 
-### Key repeat action {#moving_repeat}
+### GLFW_VULKAN_STATIC CMake option has been removed {#vulkan_static_removed}
 
-The `GLFW_KEY_REPEAT` enable has been removed and key repeat is always enabled
-for both keys and characters.  A new key action, `GLFW_REPEAT`, has been added
-to allow the [key callback](@ref GLFWkeyfun) to distinguish an initial key press
-from a repeat.  Note that @ref glfwGetKey still returns only `GLFW_PRESS` or
-`GLFW_RELEASE`.
+This option was used to compile GLFW directly linked with the Vulkan loader, instead of
+using dynamic loading to get hold of `vkGetInstanceProcAddr` at initialization.  This is
+now done by calling the @ref glfwInitVulkanLoader function before initialization.
 
+If you need backward compatibility, this macro can still be defined for GLFW 3.4 and will
+have no effect.  The call to @ref glfwInitVulkanLoader can be conditionally enabled in
+your code by checking the @ref GLFW_VERSION_MAJOR and @ref GLFW_VERSION_MINOR macros.
 
-### Physical key input {#moving_keys}
 
-GLFW 3 key tokens map to physical keys, unlike in GLFW 2 where they mapped to
-the values generated by the current keyboard layout.  The tokens are named
-according to the values they would have in the standard US layout, but this
-is only a convenience, as most programmers are assumed to know that layout.
-This means that (for example) `GLFW_KEY_LEFT_BRACKET` is always a single key and
-is the same key in the same place regardless of what keyboard layouts the users
-of your program have.
+### GLFW_USE_WAYLAND CMake option has been removed {#use_wayland_removed}
 
-The key input facility was never meant for text input, although using it that
-way worked slightly better in GLFW 2.  If you were using it to input text, you
-should be using the character callback instead, on both GLFW 2 and 3.  This will
-give you the characters being input, as opposed to the keys being pressed.
+This option was used to compile GLFW for Wayland instead of X11.  GLFW now
+supports selecting the platform at run-time.  By default GLFW is compiled for
+both Wayland and X11 on Linux and other Unix-like systems.
 
-GLFW 3 has key tokens for all keys on a standard 105 key keyboard, so instead of
-having to remember whether to check for `a` or `A`, you now check for
-@ref GLFW_KEY_A.
+To disable Wayland or X11 or both, set the @ref GLFW_BUILD_WAYLAND and @ref
+GLFW_BUILD_X11 CMake options.
 
-
-### Joystick function changes {#moving_joystick}
-
-The `glfwGetJoystickPos` function has been renamed to @ref glfwGetJoystickAxes.
-
-The `glfwGetJoystickParam` function and the `GLFW_PRESENT`, `GLFW_AXES` and
-`GLFW_BUTTONS` tokens have been replaced by the @ref glfwJoystickPresent
-function as well as axis and button counts returned by the @ref
-glfwGetJoystickAxes and @ref glfwGetJoystickButtons functions.
-
-
-### Win32 MBCS support {#moving_mbcs}
-
-The Win32 port of GLFW 3 will not compile in [MBCS mode][MBCS].  However,
-because the use of the Unicode version of the Win32 API doesn't affect the
-process as a whole, but only those windows created using it, it's perfectly
-possible to call MBCS functions from other parts of the same application.
-Therefore, even if an application using GLFW has MBCS mode code, there's no need
-for GLFW itself to support it.
-
-[MBCS]: https://msdn.microsoft.com/en-us/library/5z097dxa.aspx
-
-
-### Support for versions of Windows older than XP {#moving_windows}
-
-All explicit support for version of Windows older than XP has been removed.
-There is no code that actively prevents GLFW 3 from running on these earlier
-versions, but it uses Win32 functions that those versions lack.
-
-Windows XP was released in 2001, and by now (January 2015) it has not only
-replaced almost all earlier versions of Windows, but is itself rapidly being
-replaced by Windows 7 and 8.  The MSDN library doesn't even provide
-documentation for version older than Windows 2000, making it difficult to
-maintain compatibility with these versions even if it was deemed worth the
-effort.
-
-The Win32 API has also not stood still, and GLFW 3 uses many functions only
-present on Windows XP or later.  Even supporting an OS as new as XP (new
-from the perspective of GLFW 2, which still supports Windows 95) requires
-runtime checking for a number of functions that are present only on modern
-version of Windows.
-
-
-### Capture of system-wide hotkeys {#moving_syskeys}
-
-The ability to disable and capture system-wide hotkeys like Alt+Tab has been
-removed.  Modern applications, whether they're games, scientific visualisations
-or something else, are nowadays expected to be good desktop citizens and allow
-these hotkeys to function even when running in full screen mode.
-
-
-### Automatic termination {#moving_terminate}
-
-GLFW 3 does not register @ref glfwTerminate with `atexit` at initialization,
-because `exit` calls registered functions from the calling thread and while it
-is permitted to call `exit` from any thread, @ref glfwTerminate must only be
-called from the main thread.
-
-To release all resources allocated by GLFW, you should call @ref glfwTerminate
-yourself, from the main thread, before the program terminates.  Note that this
-destroys all windows not already destroyed with @ref glfwDestroyWindow,
-invalidating any window handles you may still have.
-
-
-### GLU header inclusion {#moving_glu}
-
-GLFW 3 does not by default include the GLU header and GLU itself has been
-deprecated by [Khronos][].  __New projects should not use GLU__, but if you need
-it for legacy code that has been moved to GLFW 3, you can request that the GLFW
-header includes it by defining @ref GLFW_INCLUDE_GLU before the inclusion of the
-GLFW header.
-
-[Khronos]: https://en.wikipedia.org/wiki/Khronos_Group
-
-__Old syntax__
-```c
-#include <GL/glfw.h>
-```
-
-__New syntax__
-```c
-#define GLFW_INCLUDE_GLU
-#include <GLFW/glfw3.h>
-```
-
-There are many libraries that offer replacements for the functionality offered
-by GLU.  For the matrix helper functions, see math libraries like [GLM][] (for
-C++), [linmath.h][] (for C) and others.  For the tessellation functions, see for
-example [libtess2][].
-
-[GLM]: https://github.com/g-truc/glm
-[linmath.h]: https://github.com/datenwolf/linmath.h
-[libtess2]: https://github.com/memononen/libtess2
-
-
-## Name change tables {#moving_tables}
-
-
-### Renamed functions {#moving_renamed_functions}
-
-| GLFW 2                      | GLFW 3                        | Notes |
-| --------------------------- | ----------------------------- | ----- |
-| `glfwOpenWindow`            | @ref glfwCreateWindow         | All channel bit depths are now hints
-| `glfwCloseWindow`           | @ref glfwDestroyWindow        |       |
-| `glfwOpenWindowHint`        | @ref glfwWindowHint           | Now accepts all `GLFW_*_BITS` tokens |
-| `glfwEnable`                | @ref glfwSetInputMode         |       |
-| `glfwDisable`               | @ref glfwSetInputMode         |       |
-| `glfwGetMousePos`           | @ref glfwGetCursorPos         |       |
-| `glfwSetMousePos`           | @ref glfwSetCursorPos         |       |
-| `glfwSetMousePosCallback`   | @ref glfwSetCursorPosCallback |       |
-| `glfwSetMouseWheelCallback` | @ref glfwSetScrollCallback    | Accepts two-dimensional scroll offsets as doubles |
-| `glfwGetJoystickPos`        | @ref glfwGetJoystickAxes      |       |
-| `glfwGetWindowParam`        | @ref glfwGetWindowAttrib      |       |
-| `glfwGetGLVersion`          | @ref glfwGetWindowAttrib      | Use `GLFW_CONTEXT_VERSION_MAJOR`, `GLFW_CONTEXT_VERSION_MINOR` and `GLFW_CONTEXT_REVISION` |
-| `glfwGetDesktopMode`        | @ref glfwGetVideoMode         | Returns the current mode of a monitor |
-| `glfwGetJoystickParam`      | @ref glfwJoystickPresent      | The axis and button counts are provided by @ref glfwGetJoystickAxes and @ref glfwGetJoystickButtons |
-
-
-### Renamed types {#moving_renamed_types}
-
-| GLFW 2              | GLFW 3                | Notes |
-| ------------------- | --------------------- |       |
-| `GLFWmousewheelfun` | @ref GLFWscrollfun    |       |
-| `GLFWmouseposfun`   | @ref GLFWcursorposfun |       |
-
-
-### Renamed tokens {#moving_renamed_tokens}
-
-| GLFW 2                      | GLFW 3                       | Notes |
-| --------------------------- | ---------------------------- | ----- |
-| `GLFW_OPENGL_VERSION_MAJOR` | `GLFW_CONTEXT_VERSION_MAJOR` | Renamed as it applies to OpenGL ES as well |
-| `GLFW_OPENGL_VERSION_MINOR` | `GLFW_CONTEXT_VERSION_MINOR` | Renamed as it applies to OpenGL ES as well |
-| `GLFW_FSAA_SAMPLES`         | `GLFW_SAMPLES`               | Renamed to match the OpenGL API |
-| `GLFW_ACTIVE`               | `GLFW_FOCUSED`               | Renamed to match the window focus callback |
-| `GLFW_WINDOW_NO_RESIZE`     | `GLFW_RESIZABLE`             | The default has been inverted |
-| `GLFW_MOUSE_CURSOR`         | `GLFW_CURSOR`                | Used with @ref glfwSetInputMode |
-| `GLFW_KEY_ESC`              | `GLFW_KEY_ESCAPE`            |       |
-| `GLFW_KEY_DEL`              | `GLFW_KEY_DELETE`            |       |
-| `GLFW_KEY_PAGEUP`           | `GLFW_KEY_PAGE_UP`           |       |
-| `GLFW_KEY_PAGEDOWN`         | `GLFW_KEY_PAGE_DOWN`         |       |
-| `GLFW_KEY_KP_NUM_LOCK`      | `GLFW_KEY_NUM_LOCK`          |       |
-| `GLFW_KEY_LCTRL`            | `GLFW_KEY_LEFT_CONTROL`      |       |
-| `GLFW_KEY_LSHIFT`           | `GLFW_KEY_LEFT_SHIFT`        |       |
-| `GLFW_KEY_LALT`             | `GLFW_KEY_LEFT_ALT`          |       |
-| `GLFW_KEY_LSUPER`           | `GLFW_KEY_LEFT_SUPER`        |       |
-| `GLFW_KEY_RCTRL`            | `GLFW_KEY_RIGHT_CONTROL`     |       |
-| `GLFW_KEY_RSHIFT`           | `GLFW_KEY_RIGHT_SHIFT`       |       |
-| `GLFW_KEY_RALT`             | `GLFW_KEY_RIGHT_ALT`         |       |
-| `GLFW_KEY_RSUPER`           | `GLFW_KEY_RIGHT_SUPER`       |       |
+The `GLFW_USE_WAYLAND` CMake variable must not be present in the CMake cache at
+all, or GLFW will fail to configure.  If you are getting this error, delete the
+CMake cache for GLFW and configure again.
+
+
+### GLFW_USE_OSMESA CMake option has been removed {#use_osmesa_removed}
+
+This option was used to compile GLFW for the Null platform.  The Null platform
+is now always available.  To produce a library binary that only supports this
+platform, the way this CMake option used to do, you will instead need to disable
+the default platforms for the target OS.  This means setting the @ref
+GLFW_BUILD_WIN32, @ref GLFW_BUILD_COCOA or @ref GLFW_BUILD_WAYLAND and @ref
+GLFW_BUILD_X11 CMake options to false.
+
+You can set all of them to false and the ones that don't apply for the target OS
+will be ignored.
+
+
+### wl_shell protocol support has been removed {#wl_shell_removed}
+
+Support for the deprecated wl_shell protocol has been removed and GLFW now only
+supports the XDG-Shell protocol.  If your Wayland compositor does not support
+XDG-Shell then GLFW will fail to initialize.
+
+
+## New symbols {#new_symbols}
+
+### New functions {#new_functions}
+
+ - @ref glfwInitAllocator
+ - @ref glfwGetPlatform
+ - @ref glfwPlatformSupported
+ - @ref glfwInitVulkanLoader
+ - @ref glfwGetWindowTitle
+ - @ref glfwGetCocoaView
+
+
+### New types {#new_types}
+
+ - @ref GLFWallocator
+ - @ref GLFWallocatefun
+ - @ref GLFWreallocatefun
+ - @ref GLFWdeallocatefun
+
+
+### New constants {#new_constants}
+
+ - @ref GLFW_PLATFORM
+ - @ref GLFW_ANY_PLATFORM
+ - @ref GLFW_PLATFORM_WIN32
+ - @ref GLFW_PLATFORM_COCOA
+ - @ref GLFW_PLATFORM_WAYLAND
+ - @ref GLFW_PLATFORM_X11
+ - @ref GLFW_PLATFORM_NULL
+ - @ref GLFW_PLATFORM_UNAVAILABLE
+ - @ref GLFW_POINTING_HAND_CURSOR
+ - @ref GLFW_RESIZE_EW_CURSOR
+ - @ref GLFW_RESIZE_NS_CURSOR
+ - @ref GLFW_RESIZE_NWSE_CURSOR
+ - @ref GLFW_RESIZE_NESW_CURSOR
+ - @ref GLFW_RESIZE_ALL_CURSOR
+ - @ref GLFW_MOUSE_PASSTHROUGH
+ - @ref GLFW_NOT_ALLOWED_CURSOR
+ - @ref GLFW_CURSOR_UNAVAILABLE
+ - @ref GLFW_WIN32_KEYBOARD_MENU
+ - @ref GLFW_WIN32_SHOWDEFAULT
+ - @ref GLFW_CONTEXT_DEBUG
+ - @ref GLFW_FEATURE_UNAVAILABLE
+ - @ref GLFW_FEATURE_UNIMPLEMENTED
+ - @ref GLFW_ANGLE_PLATFORM_TYPE
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_NONE
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_OPENGL
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_OPENGLES
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_D3D9
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_D3D11
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_VULKAN
+ - @ref GLFW_ANGLE_PLATFORM_TYPE_METAL
+ - @ref GLFW_X11_XCB_VULKAN_SURFACE
+ - @ref GLFW_CURSOR_CAPTURED
+ - @ref GLFW_POSITION_X
+ - @ref GLFW_POSITION_Y
+ - @ref GLFW_ANY_POSITION
+ - @ref GLFW_WAYLAND_APP_ID
+ - @ref GLFW_WAYLAND_LIBDECOR
+ - @ref GLFW_WAYLAND_PREFER_LIBDECOR
+ - @ref GLFW_WAYLAND_DISABLE_LIBDECOR
+ - @ref GLFW_SCALE_FRAMEBUFFER
+
+
+## Release notes for earlier versions {#news_archive}
+
+- [Release notes for 3.3](https://www.glfw.org/docs/3.3/news.html)
+- [Release notes for 3.2](https://www.glfw.org/docs/3.2/news.html)
+- [Release notes for 3.1](https://www.glfw.org/docs/3.1/news.html)
+- [Release notes for 3.0](https://www.glfw.org/docs/3.0/news.html)
 

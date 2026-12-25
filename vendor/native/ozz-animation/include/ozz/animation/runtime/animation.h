@@ -25,101 +25,199 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
-#define OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
+#ifndef OZZ_OZZ_ANIMATION_RUNTIME_ANIMATION_H_
+#define OZZ_OZZ_ANIMATION_RUNTIME_ANIMATION_H_
 
 #include "ozz/animation/runtime/export.h"
-#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/io/archive_traits.h"
 #include "ozz/base/platform.h"
+#include "ozz/base/span.h"
 
 namespace ozz {
-// Forward declaration of math structures.
-namespace math {
-struct SimdQuaternion;
-}
-
+namespace io {
+class IArchive;
+class OArchive;
+}  // namespace io
 namespace animation {
 
-// ozz::animation::IKTwoBoneJob performs inverse kinematic on a three joints
-// chain (two bones).
-// The job computes the transformations (rotations) that needs to be applied to
-// the first two joints of the chain (named start and middle joints) such that
-// the third joint (named end) reaches the provided target position (if
-// possible). The job outputs start and middle joint rotation corrections as
-// quaternions.
-// The three joints must be ancestors, but don't need to be direct
-// ancestors (joints in-between will simply remain fixed).
-// Implementation is inspired by Autodesk Maya 2 bone IK, improved stability
-// wise and extended with Soften IK.
-struct OZZ_ANIMATION_DLL IKTwoBoneJob {
-  // Validates job parameters. Returns true for a valid job, or false otherwise:
-  // -if any input pointer is nullptr
-  // -if mid_axis isn't normalized.
-  bool Validate() const;
+// Forward declares the AnimationBuilder, used to instantiate an Animation.
+namespace offline {
+class AnimationBuilder;
+}
 
-  // Runs job's execution task.
-  // The job is validated before any operation is performed, see Validate() for
-  // more details.
-  // Returns false if *this job is not valid.
-  bool Run() const;
+// Forward declaration of key frame's type.
+namespace internal {
+struct Float3Key;
+struct QuaternionKey;
+}  // namespace internal
 
-  // Job input.
+// Defines a runtime skeletal animation clip.
+// The runtime animation data structure stores animation keyframes, for all the
+// joints of a skeleton. This structure is usually filled by the
+// AnimationBuilder and deserialized/loaded at runtime.
+// For each transformation type (translation, rotation and scale), Animation
+// structure stores a single array of keyframes that contains all the tracks
+// required to animate all the joints of a skeleton, matching breadth-first
+// joints order of the runtime skeleton structure. In order to optimize cache
+// coherency when sampling the animation, Keyframes in this array are sorted by
+// time, then by track number.
+class OZZ_ANIMATION_DLL Animation {
+ public:
+  // Builds a default animation.
+  Animation() = default;
 
-  // Target IK position, in model-space. This is the position the end of the
-  // joint chain will try to reach.
-  math::SimdFloat4 target = math::simd_float4::zero();
+  // Allow moves.
+  Animation(Animation&&);
+  Animation& operator=(Animation&&);
 
-  // Normalized middle joint rotation axis, in middle joint local-space.
-  // Default value is z axis. This axis is usually fixed for a given
-  // skeleton (as it's in middle joint space). Its direction is defined like
-  // this: a positive rotation around this axis will open the angle between
-  // the two bones. This in turn also to define which side the two joints
-  // must bend. Job validation will fail if mid_axis isn't normalized.
-  math::SimdFloat4 mid_axis = math::simd_float4::z_axis();
+  // Delete copies.
+  Animation(Animation const&) = delete;
+  Animation& operator=(Animation const&) = delete;
 
-  // Pole vector, in model-space. The pole vector defines the direction the
-  // middle joint should point to, allowing to control IK chain orientation.
-  // Note that IK chain orientation will flip when target vector and the
-  // pole vector are aligned/crossing each other. It's caller responsibility
-  // to ensure that this doesn't happen.
-  math::SimdFloat4 pole_vector = math::simd_float4::y_axis();
+  // Declares the public non-virtual destructor.
+  ~Animation();
 
-  // Twist_angle rotates IK chain around the vector define by start-to-target
-  // vector. Default is 0.
-  float twist_angle = 0.f;
+  // Gets the animation clip duration.
+  float duration() const { return duration_; }
 
-  // Soften ratio allows the chain to gradually fall behind the target
-  // position. This prevents the joint chain from snapping into the final
-  // position, softening the final degrees before the joint chain becomes flat.
-  // This ratio represents the distance to the end, from which softening is
-  // starting.
-  float soften = 1.f;
+  // Gets the number of animated tracks.
+  int num_tracks() const { return num_tracks_; }
 
-  // Weight given to the IK correction clamped in range [0,1]. This allows to
-  // blend / interpolate from no IK applied (0 weight) to full IK (1).
-  float weight = 1.f;
+  // Returns the number of SoA elements matching the number of tracks of *this
+  // animation. This value is useful to allocate SoA runtime data structures.
+  int num_soa_tracks() const { return (num_tracks_ + 3) / 4; }
 
-  // Model-space matrices of the start, middle and end joints of the chain.
-  // The 3 joints should be ancestors. They don't need to be direct
-  // ancestors though.
-  const math::Float4x4* start_joint = nullptr;
-  const math::Float4x4* mid_joint = nullptr;
-  const math::Float4x4* end_joint = nullptr;
+  // Gets animation name.
+  const char* name() const { return name_ ? name_ : ""; }
 
-  // Job output.
+  // Gets the buffer of time points.
+  span<const float> timepoints() const { return timepoints_; }
 
-  // Local-space corrections to apply to start and middle joints in order for
-  // end joint to reach target position.
-  // These quaternions must be multiplied to the local-space quaternion of their
-  // respective joints.
-  math::SimdQuaternion* start_joint_correction = nullptr;
-  math::SimdQuaternion* mid_joint_correction = nullptr;
+  template <bool _Const>
+  struct TKeyframesCtrl {
+    size_t size_bytes() const {
+      return ratios.size_bytes() + previouses.size_bytes() +
+             iframe_entries.size_bytes() + iframe_desc.size_bytes();
+    }
 
-  // Optional boolean output value, set to true if target can be reached with IK
-  // computations. Reachability is driven by bone chain length, soften ratio and
-  // target distance. Target is considered unreached if weight is less than 1.
-  bool* reached = nullptr;
+    // Implicit conversion to const.
+    operator TKeyframesCtrl<true>() const {
+      return {ratios, previouses, iframe_entries, iframe_desc, iframe_interval};
+    }
+
+    template <typename _Ty, bool>
+    struct ConstQualifier {
+      typedef const _Ty type;
+    };
+
+    template <typename _Ty>
+    struct ConstQualifier<_Ty, false> {
+      typedef _Ty type;
+    };
+
+    // Indices to timepoints. uint8_t or uint16_t depending on timepoints size.
+    span<typename ConstQualifier<byte, _Const>::type> ratios;
+
+    // Offsets from the previous keyframe of the same track.
+    span<typename ConstQualifier<uint16_t, _Const>::type> previouses;
+
+    // Cached iframe entries packed with GV4 encoding.
+    span<typename ConstQualifier<byte, _Const>::type> iframe_entries;
+
+    // 2 intergers per iframe:
+    // 1. Offset in compressed entries
+    // 2. Maximum key index (latest updated key).
+    span<typename ConstQualifier<uint32_t, _Const>::type> iframe_desc;
+
+    // Interval, used at runtime to index iframe_desc.
+    float iframe_interval = 0.f;
+  };
+
+  typedef TKeyframesCtrl<true> KeyframesCtrlConst;
+  typedef TKeyframesCtrl<false> KeyframesCtrl;
+
+  // Gets the buffer of translations keys.
+  KeyframesCtrlConst translations_ctrl() const { return translations_ctrl_; }
+  span<const internal::Float3Key> translations_values() const {
+    return translations_values_;
+  }
+
+  // Gets the buffer of rotation keys.
+  KeyframesCtrlConst rotations_ctrl() const { return rotations_ctrl_; }
+  span<const internal::QuaternionKey> rotations_values() const {
+    return rotations_values_;
+  }
+
+  // Gets the buffer of scale keys.
+  KeyframesCtrlConst scales_ctrl() const { return scales_ctrl_; }
+  span<const internal::Float3Key> scales_values() const {
+    return scales_values_;
+  }
+
+  // Get the estimated animation's size in bytes.
+  size_t size() const;
+
+  // Serialization functions.
+  // Should not be called directly but through io::Archive << and >> operators.
+  void Save(ozz::io::OArchive& _archive) const;
+  void Load(ozz::io::IArchive& _archive, uint32_t _version);
+
+ private:
+  // AnimationBuilder class is allowed to instantiate an Animation.
+  friend class offline::AnimationBuilder;
+
+  // Internal memory management functions.
+  struct AllocateParams {
+    size_t name_len;
+    size_t timepoints;
+
+    size_t translations;
+    size_t rotations;
+    size_t scales;
+
+    struct IFrames {
+      size_t entries;
+      size_t offsets;
+    };
+
+    IFrames translation_iframes;
+    IFrames rotation_iframes;
+    IFrames scale_iframes;
+  };
+  void Allocate(const AllocateParams& _params);
+  void Deallocate();
+
+  // Duration of the animation clip.
+  float duration_ = 0.f;
+
+  // The number of joint tracks. Can differ from the data stored in translation/
+  // rotation/scale buffers because of SoA requirements.
+  int num_tracks_ = 0;
+
+  // Allocated buffer for the whole animation.
+  void* allocation_ = nullptr;
+
+  // Animation name.
+  char* name_ = nullptr;
+
+  // Stores all translation/rotation/scale keys.
+  span<float> timepoints_;
+
+  // Keyframes series controllers.
+  KeyframesCtrl translations_ctrl_;
+  KeyframesCtrl rotations_ctrl_;
+  KeyframesCtrl scales_ctrl_;
+
+  // Keyframes series values.
+  span<internal::Float3Key> translations_values_;
+  span<internal::QuaternionKey> rotations_values_;
+  span<internal::Float3Key> scales_values_;
 };
 }  // namespace animation
+
+namespace io {
+OZZ_IO_TYPE_VERSION(7, animation::Animation)
+OZZ_IO_TYPE_TAG("ozz-animation", animation::Animation)
+}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_RUNTIME_IK_TWO_BONE_JOB_H_
+#endif  // OZZ_OZZ_ANIMATION_RUNTIME_ANIMATION_H_

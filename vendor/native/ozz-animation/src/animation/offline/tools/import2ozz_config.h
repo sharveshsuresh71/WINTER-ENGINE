@@ -25,54 +25,61 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_TRACK_H_
-#define OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_TRACK_H_
+#ifndef OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_CONFIG_H_
+#define OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_CONFIG_H_
 
-#include "animation/offline/tools/import2ozz_config.h"
-#include "ozz/animation/offline/motion_extractor.h"
+#include <json/json-forwards.h>
+
 #include "ozz/animation/offline/tools/export.h"
-#include "ozz/animation/offline/tools/import2ozz.h"
-#include "ozz/base/endianness.h"
 #include "ozz/base/platform.h"
-
-namespace Json {
-class Value;
-}
 
 namespace ozz {
 namespace animation {
-class Skeleton;
 namespace offline {
 
-class OzzImporter;
+// Get the sanitized (all members are set, with the right types) configuration.
+OZZ_ANIMTOOLS_DLL bool ProcessConfiguration(Json::Value* _config);
 
-OZZ_ANIMTOOLS_DLL bool ProcessImportTrack(OzzImporter& _importer,
-                                          const char* _clip_name,
-                                          const Skeleton& _skeleton,
-                                          const Json::Value& _config,
-                                          const ozz::Endianness _endianness);
+// Internal function used to compare enum names.
+OZZ_ANIMTOOLS_DLL bool CompareName(const char* _a, const char* _b);
 
-OZZ_ANIMTOOLS_DLL bool ProcessMotionTrack(OzzImporter& _importer,
-                                          const char* _clip_name,
-                                          const RawAnimation& _animation,
-                                          const Skeleton& _skeleton,
-                                          const Json::Value& _config,
-                                          const ozz::Endianness _endianness,
-                                          RawAnimation* _baked_animation);
+// Struct allowing inheriting class to provide enum names.
+template <typename _Type, typename _Enum>
+struct JsonEnum {
+  // Struct allowing inheriting class to provide enum names.
+  struct EnumNames {
+    size_t count;
+    const char** names;
+  };
 
-// Property type enum to config string conversions.
-struct OZZ_ANIMTOOLS_DLL PropertyTypeConfig
-    : JsonEnum<PropertyTypeConfig, OzzImporter::NodeProperty::Type> {
-  static EnumNames GetNames();
+  static bool GetEnumFromName(const char* _name, _Enum* _enum) {
+    const EnumNames enums = _Type::GetNames();
+    for (size_t i = 0; i < enums.count; ++i) {
+      if (CompareName(enums.names[i], _name)) {
+        *_enum = static_cast<_Enum>(i);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static const char* GetEnumName(_Enum _enum) {
+    const EnumNames enums = _Type::GetNames();
+    assert(static_cast<size_t>(_enum) < enums.count);
+    return enums.names[static_cast<size_t>(_enum)];
+  }
+
+  static bool IsValidEnumName(const char* _name) {
+    const EnumNames enums = _Type::GetNames();
+    bool valid = false;
+    for (size_t i = 0; !valid && i < enums.count; ++i) {
+      valid = CompareName(enums.names[i], _name);
+    }
+    return valid;
+  }
 };
 
-// Root motion reference enum to config string conversions.
-struct OZZ_ANIMTOOLS_DLL RootMotionReferenceConfig
-    : JsonEnum<RootMotionReferenceConfig,
-               ozz::animation::offline::MotionExtractor::Reference> {
-  static EnumNames GetNames();
-};
 }  // namespace offline
 }  // namespace animation
 }  // namespace ozz
-#endif  // OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_TRACK_H_
+#endif  // OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_CONFIG_H_

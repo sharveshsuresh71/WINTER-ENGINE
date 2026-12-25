@@ -1,115 +1,84 @@
-//----------------------------------------------------------------------------//
-//                                                                            //
-// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
-// and distributed under the MIT License (MIT).                               //
-//                                                                            //
-// Copyright (c) Guillaume Blanc                                              //
-//                                                                            //
-// Permission is hereby granted, free of charge, to any person obtaining a    //
-// copy of this software and associated documentation files (the "Software"), //
-// to deal in the Software without restriction, including without limitation  //
-// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
-// and/or sell copies of the Software, and to permit persons to whom the      //
-// Software is furnished to do so, subject to the following conditions:       //
-//                                                                            //
-// The above copyright notice and this permission notice shall be included in //
-// all copies or substantial portions of the Software.                        //
-//                                                                            //
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
-// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
-// DEALINGS IN THE SOFTWARE.                                                  //
-//                                                                            //
-//----------------------------------------------------------------------------//
 
-#include "ozz/base/maths/soa_math_archive.h"
+add_library(ozz_base
+  memory/allocator.cc
+  platform.cc
+  log.cc
+  containers/string_archive.cc
+  encode/group_varint.cc
+  io/archive.cc
+  io/stream.cc
+  maths/box.cc
+  maths/simd_math.cc
+  maths/math_archive.cc
+  maths/soa_math_archive.cc
+  maths/simd_math_archive.cc)
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/maths/soa_float.h"
-#include "ozz/base/maths/soa_float4x4.h"
-#include "ozz/base/maths/soa_quaternion.h"
-#include "ozz/base/maths/soa_transform.h"
+target_sources(ozz_base PUBLIC
+  FILE_SET HEADERS
+  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
+  FILES
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/export.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/endianness.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/gtest_helper.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/memory/allocator.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/memory/unique_ptr.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/platform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/span.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/log.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/intrusive_list.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/deque.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/list.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/map.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/queue.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/set.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/stack.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/string.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/string_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/unordered_map.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/unordered_set.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/vector.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/vector_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/containers/std_allocator.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/encode/group_varint.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/archive_traits.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/io/stream.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/box.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/gtest_math_helper.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_config.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_ref-inl.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/internal/simd_math_sse-inl.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_ex.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_constant.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/rect.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_math.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_float.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_quaternion.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_transform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_float4x4.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/transform.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/vec_float.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/math_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/soa_math_archive.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/base/maths/simd_math_archive.h)
 
-namespace ozz {
-namespace io {
-void Extern<math::SoaFloat2>::Save(OArchive& _archive,
-                                   const math::SoaFloat2* _values,
-                                   size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->x),
-                        2 * 4 * _count);
-}
-void Extern<math::SoaFloat2>::Load(IArchive& _archive, math::SoaFloat2* _values,
-                                   size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->x), 2 * 4 * _count);
-}
+target_compile_definitions(ozz_base
+  PUBLIC $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_USE_DYNAMIC_LINKING>
+  PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_BASE_LIB>)
 
-void Extern<math::SoaFloat3>::Save(OArchive& _archive,
-                                   const math::SoaFloat3* _values,
-                                   size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->x),
-                        3 * 4 * _count);
-}
-void Extern<math::SoaFloat3>::Load(IArchive& _archive, math::SoaFloat3* _values,
-                                   size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->x), 3 * 4 * _count);
-}
+target_compile_options(ozz_base PUBLIC $<$<CXX_COMPILER_ID:MSVC>:/wd4251>)
 
-void Extern<math::SoaFloat4>::Save(OArchive& _archive,
-                                   const math::SoaFloat4* _values,
-                                   size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->x),
-                        4 * 4 * _count);
-}
-void Extern<math::SoaFloat4>::Load(IArchive& _archive, math::SoaFloat4* _values,
-                                   size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->x), 4 * 4 * _count);
-}
+target_include_directories(ozz_base
+  PRIVATE
+    ${PROJECT_SOURCE_DIR}/src)
 
-void Extern<math::SoaQuaternion>::Save(OArchive& _archive,
-                                       const math::SoaQuaternion* _values,
-                                       size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->x),
-                        4 * 4 * _count);
-}
-void Extern<math::SoaQuaternion>::Load(IArchive& _archive,
-                                       math::SoaQuaternion* _values,
-                                       size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->x), 4 * 4 * _count);
-}
+set_target_properties(ozz_base PROPERTIES FOLDER "ozz")
 
-void Extern<math::SoaFloat4x4>::Save(OArchive& _archive,
-                                     const math::SoaFloat4x4* _values,
-                                     size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->cols[0].x),
-                        4 * 4 * 4 * _count);
-}
-void Extern<math::SoaFloat4x4>::Load(IArchive& _archive,
-                                     math::SoaFloat4x4* _values, size_t _count,
-                                     uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->cols[0].x),
-                        4 * 4 * 4 * _count);
-}
+install(TARGETS ozz_base
+  DESTINATION lib
+  FILE_SET HEADERS DESTINATION include)
 
-void Extern<math::SoaTransform>::Save(OArchive& _archive,
-                                      const math::SoaTransform* _values,
-                                      size_t _count) {
-  _archive << MakeArray(reinterpret_cast<const float*>(&_values->translation.x),
-                        10 * 4 * _count);
-}
-void Extern<math::SoaTransform>::Load(IArchive& _archive,
-                                      math::SoaTransform* _values,
-                                      size_t _count, uint32_t _version) {
-  (void)_version;
-  _archive >> MakeArray(reinterpret_cast<float*>(&_values->translation.x),
-                        10 * 4 * _count);
-}
-}  // namespace io
-}  // namespace ozz
+fuse_target("ozz_base")
+

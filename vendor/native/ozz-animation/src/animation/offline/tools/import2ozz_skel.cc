@@ -25,170 +25,173 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/tools/import2ozz.h"
+#include "animation/offline/tools/import2ozz_skel.h"
 
-#include <json/json.h>
-
-#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 
-#include "animation/offline/tools/import2ozz_anim.h"
 #include "animation/offline/tools/import2ozz_config.h"
-#include "animation/offline/tools/import2ozz_skel.h"
+
+#include "ozz/animation/offline/tools/import2ozz.h"
+
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/offline/skeleton_builder.h"
+
+#include "ozz/animation/runtime/skeleton.h"
+
+#include "ozz/base/containers/map.h"
+#include "ozz/base/containers/set.h"
+
+#include "ozz/base/io/archive.h"
 #include "ozz/base/io/stream.h"
+
+#include "ozz/base/memory/unique_ptr.h"
+
 #include "ozz/base/log.h"
-#include "ozz/options/options.h"
 
-// Declares command line options.
-OZZ_OPTIONS_DECLARE_STRING(file, "Specifies input file", "", true)
-
-static bool ValidateEndianness(const ozz::options::Option& _option,
-                               int /*_argc*/) {
-  const ozz::options::StringOption& option =
-      static_cast<const ozz::options::StringOption&>(_option);
-  bool valid = std::strcmp(option.value(), "native") == 0 ||
-               std::strcmp(option.value(), "little") == 0 ||
-               std::strcmp(option.value(), "big") == 0;
-  if (!valid) {
-    ozz::log::Err() << "Invalid endianness option \"" << option << "\""
-                    << std::endl;
-  }
-  return valid;
-}
-
-OZZ_OPTIONS_DECLARE_STRING_FN(
-    endian,
-    "Selects output endianness mode. Can be \"native\" (same as current "
-    "platform), \"little\" or \"big\".",
-    "native", false, &ValidateEndianness)
-
-ozz::Endianness InitializeEndianness() {
-  // Initializes output endianness from options.
-  ozz::Endianness endianness = ozz::GetNativeEndianness();
-  if (std::strcmp(OPTIONS_endian, "little") == 0) {
-    endianness = ozz::kLittleEndian;
-  } else if (std::strcmp(OPTIONS_endian, "big") == 0) {
-    endianness = ozz::kBigEndian;
-  }
-  ozz::log::LogV() << (endianness == ozz::kLittleEndian ? "Little" : "Big")
-                   << " endian output binary format selected." << std::endl;
-  return endianness;
-}
-
-static bool ValidateLogLevel(const ozz::options::Option& _option,
-                             int /*_argc*/) {
-  const ozz::options::StringOption& option =
-      static_cast<const ozz::options::StringOption&>(_option);
-  bool valid = std::strcmp(option.value(), "verbose") == 0 ||
-               std::strcmp(option.value(), "standard") == 0 ||
-               std::strcmp(option.value(), "silent") == 0;
-  if (!valid) {
-    ozz::log::Err() << "Invalid log level option \"" << option << "\""
-                    << std::endl;
-  }
-  return valid;
-}
-
-OZZ_OPTIONS_DECLARE_STRING_FN(
-    log_level,
-    "Selects log level. Can be \"silent\", \"standard\" or \"verbose\".",
-    "standard", false, &ValidateLogLevel)
-
-void InitializeLogLevel() {
-  ozz::log::Level log_level = ozz::log::GetLevel();
-  if (std::strcmp(OPTIONS_log_level, "silent") == 0) {
-    log_level = ozz::log::kSilent;
-  } else if (std::strcmp(OPTIONS_log_level, "standard") == 0) {
-    log_level = ozz::log::kStandard;
-  } else if (std::strcmp(OPTIONS_log_level, "verbose") == 0) {
-    log_level = ozz::log::kVerbose;
-  }
-  ozz::log::SetLevel(log_level);
-  ozz::log::LogV() << "Verbose log level activated." << std::endl;
-}
+#include <json/json.h>
 
 namespace ozz {
 namespace animation {
 namespace offline {
+namespace {
 
-int OzzImporter::operator()(int _argc, const char** _argv) {
-  // Parses arguments.
-  ozz::options::ParseResult parse_result = ozz::options::ParseCommandLine(
-      _argc, _argv, "2.0",
-      "Imports skeleton and animations from a file and converts it to ozz "
-      "binary raw or runtime data format.");
-  if (parse_result != ozz::options::kSuccess) {
-    return parse_result == ozz::options::kExitSuccess ? EXIT_SUCCESS
-                                                      : EXIT_FAILURE;
+// Uses a set to detect names uniqueness.
+typedef ozz::set<const char*, ozz::str_less> Names;
+
+bool ValidateJointNamesUniquenessRecurse(
+    const RawSkeleton::Joint::Children& _joints, Names* _names) {
+  for (size_t i = 0; i < _joints.size(); ++i) {
+    const RawSkeleton::Joint& joint = _joints[i];
+    const char* name = joint.name.c_str();
+    if (!_names->insert(name).second) {
+      ozz::log::Err()
+          << "Skeleton contains at least one non-unique joint name \"" << name
+          << "\", which is not supported." << std::endl;
+      return false;
+    }
+    if (!ValidateJointNamesUniquenessRecurse(_joints[i].children, _names)) {
+      return false;
+    }
   }
-
-  // Initialize general executable options.
-  InitializeLogLevel();
-  const ozz::Endianness endianness = InitializeEndianness();
-
-  Json::Value config;
-  if (!ProcessConfiguration(&config)) {
-    // Specific error message are reported during configuration processing.
-    return EXIT_FAILURE;
-  }
-
-  // Ensures file to import actually exist.
-  if (!ozz::io::File::Exist(OPTIONS_file)) {
-    ozz::log::Err() << "File \"" << OPTIONS_file << "\" doesn't exist."
-                    << std::endl;
-    return EXIT_FAILURE;
-  }
-
-  // Imports animations from the document.
-  ozz::log::Log() << "Importing file \"" << OPTIONS_file << "\"" << std::endl;
-  if (!Load(OPTIONS_file)) {
-    ozz::log::Err() << "Failed to import file \"" << OPTIONS_file << "\"."
-                    << std::endl;
-    return EXIT_FAILURE;
-  }
-
-  // Handles skeleton import processing
-  if (!ImportSkeleton(config, this, endianness)) {
-    ozz::log::Err() << "Importing skeleton failed, exiting with failure code."
-                    << std::endl;
-    return EXIT_FAILURE;
-  }
-
-  // Handles animations import processing
-  if (!ImportAnimations(config, this, endianness)) {
-    ozz::log::Err() << "Importing animations failed, exiting with failure code."
-                    << std::endl;
-    return EXIT_FAILURE;
-  }
-  ozz::log::Log() << "Exiting importer successfully." << std::endl;
-  return EXIT_SUCCESS;
+  return true;
 }
 
-ozz::string OzzImporter::BuildFilename(const char* _filename,
-                                       const char* _data_name) const {
-  // Fixup invalid characters for a path.
-  ozz::string data_name(_data_name);
-  for (const char c : {'<', '>', ':', '/', '\\', '|', '?', '*'}) {
-    std::replace(data_name.begin(), data_name.end(), c, '_');
+bool ValidateJointNamesUniqueness(const RawSkeleton& _skeleton) {
+  Names joint_names;
+  return ValidateJointNamesUniquenessRecurse(_skeleton.roots, &joint_names);
+}
+
+void LogHierarchy(const RawSkeleton::Joint::Children& _children,
+                  int _depth = 0) {
+  const std::streamsize pres = ozz::log::LogV().stream().precision();
+  for (size_t i = 0; i < _children.size(); ++i) {
+    const RawSkeleton::Joint& joint = _children[i];
+    ozz::log::LogV() << std::setw(_depth) << std::setfill('.') << "";
+    ozz::log::LogV() << joint.name.c_str() << std::setprecision(4)
+                     << " t: " << joint.transform.translation.x << ", "
+                     << joint.transform.translation.y << ", "
+                     << joint.transform.translation.z
+                     << " r: " << joint.transform.rotation.x << ", "
+                     << joint.transform.rotation.y << ", "
+                     << joint.transform.rotation.z << ", "
+                     << joint.transform.rotation.w
+                     << " s: " << joint.transform.scale.x << ", "
+                     << joint.transform.scale.y << ", "
+                     << joint.transform.scale.z << std::endl;
+
+    // Recurse
+    LogHierarchy(joint.children, _depth + 1);
+  }
+  ozz::log::LogV() << std::setprecision(static_cast<int>(pres));
+}
+}  // namespace
+
+bool ImportSkeleton(const Json::Value& _config, OzzImporter* _importer,
+                    const ozz::Endianness _endianness) {
+  const Json::Value& skeleton_config = _config["skeleton"];
+  const Json::Value& import_config = skeleton_config["import"];
+
+  // First check that we're actually expecting to import a skeleton.
+  if (!import_config["enable"].asBool()) {
+    ozz::log::Log() << "Skeleton build disabled, import will be skipped."
+                    << std::endl;
+    return true;
   }
 
-  // Replaces asterisk with data_name
-  bool used = false;
-  ozz::string output(_filename);
-  for (size_t asterisk = output.find('*'); asterisk != std::string::npos;
-       used = true, asterisk = output.find('*')) {
-    output.replace(asterisk, 1, data_name);
+  // Setup node types import properties.
+  const Json::Value& types_config = import_config["types"];
+  OzzImporter::NodeType types = {};
+  types.skeleton = types_config["skeleton"].asBool();
+  types.marker = types_config["marker"].asBool();
+  types.camera = types_config["camera"].asBool();
+  types.geometry = types_config["geometry"].asBool();
+  types.light = types_config["light"].asBool();
+  types.null = types_config["null"].asBool();
+  types.any = types_config["any"].asBool();
+
+  RawSkeleton raw_skeleton;
+  if (!_importer->Import(&raw_skeleton, types)) {
+    ozz::log::Err() << "Failed to import skeleton." << std::endl;
+    return false;
   }
 
-  // Displays a log only if data name was renamed and used as a filename.
-  if (used && data_name != _data_name) {
-    ozz::log::Log() << "Resource name \"" << _data_name
-                    << "\" was changed to \"" << data_name
-                    << "\" in order to be used as a valid filename."
+  // Log skeleton hierarchy
+  if (ozz::log::GetLevel() == ozz::log::kVerbose) {
+    LogHierarchy(raw_skeleton.roots);
+  }
+
+  // Non unique joint names are not supported.
+  if (!(ValidateJointNamesUniqueness(raw_skeleton))) {
+    // Log Err is done by the validation function.
+    return false;
+  }
+
+  // Needs to be done before opening the output file, so that if it fails then
+  // there's no invalid file outputted.
+  unique_ptr<Skeleton> skeleton;
+  if (!import_config["raw"].asBool()) {
+    // Builds runtime skeleton.
+    ozz::log::Log() << "Builds runtime skeleton." << std::endl;
+    SkeletonBuilder builder;
+    skeleton = builder(raw_skeleton);
+    if (!skeleton) {
+      ozz::log::Err() << "Failed to build runtime skeleton." << std::endl;
+      return false;
+    }
+  }
+
+  // Prepares output stream. File is a RAII so it will close automatically at
+  // the end of this scope.
+  // Once the file is opened, nothing should fail as it would leave an invalid
+  // file on the disk.
+  {
+    const char* filename = skeleton_config["filename"].asCString();
+    ozz::log::Log() << "Opens output file: " << filename << std::endl;
+    ozz::io::File file(filename, "wb");
+    if (!file.opened()) {
+      ozz::log::Err() << "Failed to open output file: \"" << filename << "\"."
+                      << std::endl;
+      return false;
+    }
+
+    // Initializes output archive.
+    ozz::io::OArchive archive(&file, _endianness);
+
+    // Fills output archive with the skeleton.
+    if (import_config["raw"].asBool()) {
+      ozz::log::Log() << "Outputs RawSkeleton to binary archive." << std::endl;
+      archive << raw_skeleton;
+    } else {
+      ozz::log::Log() << "Outputs Skeleton to binary archive." << std::endl;
+      archive << *skeleton;
+    }
+    ozz::log::Log() << "Skeleton binary archive successfully outputted."
                     << std::endl;
   }
-  return output;
+
+  return true;
 }
 }  // namespace offline
 }  // namespace animation

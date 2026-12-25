@@ -25,20 +25,95 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_EXPORT_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_EXPORT_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_
 
-#if defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
+#include "ozz/animation/offline/export.h"
+#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/base/containers/vector.h"
+#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/maths/transform.h"
+#include "ozz/base/span.h"
 
-#ifdef OZZ_BUILD_ANIMOFFLINE_LIB
-// Import/Export for dynamic linking while building ozz
-#define OZZ_ANIMOFFLINE_DLL __declspec(dllexport)
-#else
-#define OZZ_ANIMOFFLINE_DLL __declspec(dllimport)
-#endif
-#else  // defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
-// Static or non msvc linking
-#define OZZ_ANIMOFFLINE_DLL
-#endif  // defined(_MSC_VER) && defined(OZZ_USE_DYNAMIC_LINKING)
+namespace ozz {
+namespace animation {
+class Skeleton;
+namespace offline {
 
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_EXPORT_H_
+// Translation interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Float3 LerpTranslation(const math::Float3& _a,
+                                                 const math::Float3& _b,
+                                                 float _alpha);
+
+// Rotation interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Quaternion LerpRotation(const math::Quaternion& _a,
+                                                  const math::Quaternion& _b,
+                                                  float _alpha);
+
+// Scale interpolation method.
+OZZ_ANIMOFFLINE_DLL math::Float3 LerpScale(const math::Float3& _a,
+                                           const math::Float3& _b,
+                                           float _alpha);
+
+// Samples a RawAnimation track. This function shall be used for offline
+// purpose. Use ozz::animation::Animation and ozz::animation::SamplingJob for
+// runtime purpose.
+// Returns false if track is invalid.
+OZZ_ANIMOFFLINE_DLL bool SampleTrack(const RawAnimation::JointTrack& _track,
+                                     float _time,
+                                     ozz::math::Transform* _transform);
+
+// Samples a RawAnimation. This function shall be used for offline
+// purpose. Use ozz::animation::Animation and ozz::animation::SamplingJob for
+// runtime purpose.
+// _animation must be valid.
+// Returns false output range is too small or animation is invalid.
+OZZ_ANIMOFFLINE_DLL bool SampleAnimation(
+    const RawAnimation& _animation, float _time,
+    const span<ozz::math::Transform>& _transforms);
+
+// Samples a RawAnimation track in model space. This function shall be used for
+// offline purpose. Use ozz::animation::Animation and
+// ozz::animation::SamplingJob and ozz::animation::LocalToModel for runtime
+// purpose.
+// Returns true if valid, and pairs of keyframes as time and transformation
+// matrix.
+OZZ_ANIMOFFLINE_DLL
+std::pair<bool, ozz::vector<std::pair<float, math::Float4x4>>>
+SampleTrackModelSpace(const RawAnimation& _animation,
+                      const ozz::animation::Skeleton& _skeleton, int _joint);
+
+// Get the union of all keyframe times from a valid RawAnimation.
+OZZ_ANIMOFFLINE_DLL std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation);
+
+// Get the union of all keyframe times of specific joints from a valid
+// RawAnimation.
+OZZ_ANIMOFFLINE_DLL std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation, const ozz::span<const int16_t>& _joints);
+
+// Implement fixed rate keyframe time iteration. This utility purpose is to
+// ensure that sampling goes strictly from 0 to duration, and that period
+// between consecutive time samples have a fixed period.
+// This sounds trivial, but floating point error could occur if keyframe time
+// was accumulated for a long duration.
+class OZZ_ANIMOFFLINE_DLL FixedRateSamplingTime {
+ public:
+  FixedRateSamplingTime(float _duration, float _frequency);
+
+  float time(size_t _key) const {
+    assert(_key < num_keys_);
+    return ozz::math::Min(_key * period_, duration_);
+  }
+
+  size_t num_keys() const { return num_keys_; }
+
+ private:
+  float duration_;
+  float period_;
+  size_t num_keys_;
+};
+}  // namespace offline
+}  // namespace animation
+}  // namespace ozz
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_RAW_ANIMATION_UTILS_H_

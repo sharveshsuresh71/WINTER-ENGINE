@@ -1,39 +1,60 @@
-# Ozz-animation sample: Foot IK
 
-## Description
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA_SAMPLE>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/pab/skeleton.ozz"
+          "${ozz_media_directory}/bin/pab/crossarms.ozz"
+          "${ozz_media_directory}/bin/arnaud_mesh.ozz"
+          "${ozz_media_directory}/bin/floor.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/mesh.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/floor.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/skeleton.ozz" "./media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/crossarms.ozz" "./media/animation.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/arnaud_mesh.ozz" "./media/mesh.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/floor.ozz" "./media/floor.ozz"
+  VERBATIM)
 
-Foot IK, or foot planting, is a technique used to correct character legs and ankles procedurally at runtime, as well as character/pelvis height, so that the feet can touch and adapt to the ground.
+add_executable(sample_foot_ik
+  sample_foot_ik.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/mesh.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/floor.ozz")
+target_link_libraries(sample_foot_ik
+  sample_framework)
+target_copy_shared_libraries(sample_foot_ik)
 
-## Concept
+set_target_properties(sample_foot_ik
+  PROPERTIES FOLDER "samples")
 
-The core concept is to apply two bone IK to the hip/knee/ankle joint chains of the character so each foot is at the correct height from the ground, and aim IK to the ankle so that it's aligned to the ground. Raycast (from ankle position, directed down to the ground) is used to find the point and normal where each foot should be on ground. Foot height (heel, sole) and slope angle must be considered when computing ankle position, to be sure the orientated foot remains precisely on ground. 
-The second important aspect is to adjust character height, so that the lowest foot touches the ground. The over leg(s) will be bent by IK. 
+if(EMSCRIPTEN)
+  # Resource files are embedded to the output file with emscripten
+  set_target_properties(sample_foot_ik
+    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
 
-This sample focuses on IK application and core maths. It's not a complete foot planting implementation, as it would require more:
-- Activate/deactivate foot planting, blending in and out when feet are not supposed to be on ground, like during walk cycle.
-- Detect not reachable foot positions: too high, too low, too steep... and deactivate IK.
-- A layer of animation should also be added, to cope with major leg elevation differences. This would allow IK to correct more natural positions.
-- ...
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_foot_ik.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_foot_ik.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_foot_ik.wasm
+    DESTINATION bin/samples/foot_ik)
+else()
+  install(TARGETS sample_foot_ik DESTINATION bin/samples/foot_ik)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/foot_ik)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/foot_ik)
+endif(EMSCRIPTEN)
 
-## Sample usage
-
-The sample allows to move and rotate the character on the collision mesh, with y value being automatically computed if "auto character height" option is enabled.
-Pelvis correction, two bone IK and aim IK can be activated independently.
-Debug settings are exposed to help understanding: showing joints, raycasts, IK targets...
-
-## Implementation
-
-1. At initialization time:
-   1. Loads skeleton, animation and mesh. See "playback" sample for more details.
-   2. Locates hip, knee and ankle joints for each leg, searching them by name.
-2. At run time:
-   1. Updates base animation and skeleton joints model-space matrices. See "playback" sample for more details.
-   2. Estimates character height on the floor, evaluted at its root position.
-   3. For each leg, raycasts a vector going down from the ankle position. This allows to find the intersection point (I) with the floor.
-   4. Comptutes ankle target position (C), so that the foot is in contact with the floor. Because of floor slope (defined by raycast intersection normal), ankle position cannot be simply be offseted by foot offset. See diagram below.
-
-![ankle correction](../../media/doc/samples/foot_ik_ankle.svg)
-
-   6. Offsets the character down, so that the lowest ankle (lowest from its original position) reaches its targetted position. The other leg(s) will be ik-ed.
-   7. Applies two bone IK to each leg, so the ankles reache their targetted position. This in computed in character model-space.
-   8. Applies aim IK to each ankle, so the footis correctly aligned to the floor. Uses floor normal as a reference to align ankle up vector. The forward direction of the foot is then driven by the pole vector, which polls the foot (ankle forward vector) toward it's original (animated) direction.
+add_test(NAME sample_foot_ik COMMAND sample_foot_ik "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_foot_ik_path1 COMMAND sample_foot_ik "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--mesh=media/mesh.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_foot_ik_invalid_skeleton_path COMMAND sample_foot_ik "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_foot_ik_invalid_skeleton_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_foot_ik_invalid_animation_path COMMAND sample_foot_ik "--animation=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_foot_ik_invalid_animation_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_foot_ik_invalid_mesh_path COMMAND sample_foot_ik "--mesh=media/bad_mesh.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_foot_ik_invalid_mesh_path PROPERTIES WILL_FAIL true)

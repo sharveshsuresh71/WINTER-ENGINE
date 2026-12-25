@@ -25,51 +25,101 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
+#include "ozz/base/maths/math_archive.h"
+
+#include <cassert>
+
+#include "ozz/base/io/archive.h"
 #include "ozz/base/maths/box.h"
-
-#include <limits>
-
-#include "ozz/base/maths/math_ex.h"
-#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/maths/quaternion.h"
+#include "ozz/base/maths/rect.h"
+#include "ozz/base/maths/transform.h"
+#include "ozz/base/maths/vec_float.h"
 
 namespace ozz {
-namespace math {
-
-Box::Box()
-    : min(std::numeric_limits<float>::max()),
-      max(-std::numeric_limits<float>::max()) {}
-
-Box::Box(const Float3* _points, size_t _stride, size_t _count) {
-  assert(_stride >= sizeof(Float3) &&
-         "_stride must be greater or equal to sizeof(Float3)");
-
-  Float3 local_min(std::numeric_limits<float>::max());
-  Float3 local_max(-std::numeric_limits<float>::max());
-
-  const Float3* end = PointerStride(_points, _stride * _count);
-  for (; _points < end; _points = PointerStride(_points, _stride)) {
-    local_min = Min(local_min, *_points);
-    local_max = Max(local_max, *_points);
-  }
-
-  min = local_min;
-  max = local_max;
+namespace io {
+void Extern<math::Float2>::Save(OArchive& _archive, const math::Float2* _values,
+                                size_t _count) {
+  _archive << MakeArray(&_values->x, 2 * _count);
+}
+void Extern<math::Float2>::Load(IArchive& _archive, math::Float2* _values,
+                                size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->x, 2 * _count);
 }
 
-Box TransformBox(const Float4x4& _matrix, const Box& _box) {
-  const SimdFloat4 min = simd_float4::Load3PtrU(&_box.min.x);
-  const SimdFloat4 max = simd_float4::Load3PtrU(&_box.max.x);
-
-  // Transforms min and max.
-  const SimdFloat4 ta = TransformPoint(_matrix, min);
-  const SimdFloat4 tb = TransformPoint(_matrix, max);
-
-  // Finds new min and max and store them in box.
-  Box tbox;
-  math::Store3PtrU(Min(ta, tb), &tbox.min.x);
-  math::Store3PtrU(Max(ta, tb), &tbox.max.x);
-  return tbox;
+void Extern<math::Float3>::Save(OArchive& _archive, const math::Float3* _values,
+                                size_t _count) {
+  _archive << MakeArray(&_values->x, 3 * _count);
+}
+void Extern<math::Float3>::Load(IArchive& _archive, math::Float3* _values,
+                                size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->x, 3 * _count);
 }
 
-}  // namespace math
+void Extern<math::Float4>::Save(OArchive& _archive, const math::Float4* _values,
+                                size_t _count) {
+  _archive << MakeArray(&_values->x, 4 * _count);
+}
+void Extern<math::Float4>::Load(IArchive& _archive, math::Float4* _values,
+                                size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->x, 4 * _count);
+}
+
+void Extern<math::Quaternion>::Save(OArchive& _archive,
+                                    const math::Quaternion* _values,
+                                    size_t _count) {
+  _archive << MakeArray(&_values->x, 4 * _count);
+}
+void Extern<math::Quaternion>::Load(IArchive& _archive,
+                                    math::Quaternion* _values, size_t _count,
+                                    uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->x, 4 * _count);
+}
+
+void Extern<math::Transform>::Save(OArchive& _archive,
+                                   const math::Transform* _values,
+                                   size_t _count) {
+  _archive << MakeArray(&_values->translation.x, 10 * _count);
+}
+void Extern<math::Transform>::Load(IArchive& _archive, math::Transform* _values,
+                                   size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->translation.x, 10 * _count);
+}
+
+void Extern<math::Box>::Save(OArchive& _archive, const math::Box* _values,
+                             size_t _count) {
+  _archive << MakeArray(&_values->min.x, 6 * _count);
+}
+void Extern<math::Box>::Load(IArchive& _archive, math::Box* _values,
+                             size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->min.x, 6 * _count);
+}
+
+void Extern<math::RectFloat>::Save(OArchive& _archive,
+                                   const math::RectFloat* _values,
+                                   size_t _count) {
+  _archive << MakeArray(&_values->left, 4 * _count);
+}
+void Extern<math::RectFloat>::Load(IArchive& _archive, math::RectFloat* _values,
+                                   size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->left, 4 * _count);
+}
+
+void Extern<math::RectInt>::Save(OArchive& _archive,
+                                 const math::RectInt* _values, size_t _count) {
+  _archive << MakeArray(&_values->left, 4 * _count);
+}
+void Extern<math::RectInt>::Load(IArchive& _archive, math::RectInt* _values,
+                                 size_t _count, uint32_t _version) {
+  (void)_version;
+  _archive >> MakeArray(&_values->left, 4 * _count);
+}
+}  // namespace io
 }  // namespace ozz

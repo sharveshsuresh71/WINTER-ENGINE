@@ -1,34 +1,48 @@
-# Fuses all target .cc sources in a single file.
-#-----------------------------------------------
+# Finds target dependencies on shared libraries so they can
+# be copied next to the exe.
+#----------------------------------------------------------
 
-function(fuse_target _target_name)
+# Finds all target dependencies
+function(get_link_libraries OUTPUT_LIST _TARGET)
+  get_target_property(LIBS ${_TARGET} LINK_LIBRARIES)
 
-  set(output_file_name "${_target_name}.cc")
-  set(output_file "${PROJECT_BINARY_DIR}/src_fused/${output_file_name}")
+  list(APPEND VISITED_TARGETS ${TARGET})
 
-  # Get all target sources.
-  get_property(target_source_files TARGET ${_target_name} PROPERTY SOURCES)
-
-  foreach(src_file ${target_source_files})
-    if(IS_ABSOLUTE ${src_file})
-        file(RELATIVE_PATH src_file ${CMAKE_CURRENT_LIST_DIR} ${src_file})
+  set(LIB_FILES "")
+  foreach(LIB ${LIBS})
+  
+    if (TARGET ${LIB})
+      list(FIND VISITED_TARGETS ${LIB} VISITED)
+      if (${VISITED} EQUAL -1)
+        get_link_libraries(LINK_LIBS ${LIB})
+        list(APPEND LIB_FILES ${LIB} ${LINK_LIBS})
+      endif()
     endif()
-    list(APPEND relative_target_source_files ${src_file})
+  endforeach()
+  set(VISITED_TARGETS ${VISITED_TARGETS} PARENT_SCOPE)
+  set(${OUTPUT_LIST} ${LIB_FILES} PARENT_SCOPE)
+endfunction()
+
+# Copy dependent shared libraries next to executable target
+function(target_copy_shared_libraries _TARGET)
+  get_link_libraries(LINKED_TARGETS ${_TARGET})
+
+  foreach(LINKED_TARGET ${LINKED_TARGETS})
+    get_target_property(TARGET_TYPE ${LINKED_TARGET} TYPE)
+    if(TARGET_TYPE STREQUAL "SHARED_LIBRARY")
+      list(APPEND DLL_TARGETS "$<TARGET_FILE:${LINKED_TARGET}>")
+    endif()
   endforeach()
 
-  add_custom_command(
-    OUTPUT ${output_file}
-    DEPENDS ${target_source_files}
-            ${PROJECT_SOURCE_DIR}/build-utils/cmake/fuse_target_script.cmake
-    COMMAND ${CMAKE_COMMAND} -Dozz_fuse_output_file="${output_file}" -Dozz_target_source_files="${relative_target_source_files}" -Dozz_fuse_target_dir="${CMAKE_CURRENT_LIST_DIR}" -Dozz_fuse_src_dir="${PROJECT_SOURCE_DIR}" -P "${PROJECT_SOURCE_DIR}/build-utils/cmake/fuse_target_script.cmake")
+  if(DLL_TARGETS)
+    add_custom_command(
+      OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${_TARGET}_dll_copy"
+      DEPENDS ${DLL_TARGETS}
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${DLL_TARGETS} "./"
+      COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_CURRENT_BINARY_DIR}/${_TARGET}_dll_copy"
+      VERBATIM)
 
-  add_custom_target(BUILD_FUSE_${_target_name} ALL DEPENDS ${output_file})
-  set_target_properties(BUILD_FUSE_${_target_name} PROPERTIES FOLDER "ozz/fuse")
-
-  if (NOT TARGET BUILD_FUSE_ALL)
-    add_custom_target(BUILD_FUSE_ALL ALL)
+      # This allows to create a dependency with the command above, so command is executed again when target is built AND a DLL changed
+    target_sources(${_TARGET} PUBLIC "${CMAKE_CURRENT_BINARY_DIR}/${_TARGET}_dll_copy")
   endif()
-
-  add_dependencies(BUILD_FUSE_ALL BUILD_FUSE_${_target_name})
-
 endfunction()

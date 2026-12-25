@@ -27,29 +27,92 @@
 
 #include "animation/offline/fbx/fbx2ozz.h"
 
+#include "ozz/animation/offline/fbx/fbx_animation.h"
+
+#include "ozz/animation/offline/raw_animation.h"
+
 #include "ozz/base/log.h"
 
-int main(int _argc, const char** _argv) {
-  Fbx2OzzImporter converter;
-  return converter(_argc, _argv);
+Fbx2OzzImporter::AnimationNames Fbx2OzzImporter::GetAnimationNames() {
+  if (!scene_loader_) {
+    return AnimationNames();
+  }
+  return ozz::animation::offline::fbx::GetAnimationNames(*scene_loader_);
 }
 
-Fbx2OzzImporter::Fbx2OzzImporter()
-    : settings_(fbx_manager_), scene_loader_(nullptr) {}
-
-Fbx2OzzImporter::~Fbx2OzzImporter() { ozz::Delete(scene_loader_); }
-
-bool Fbx2OzzImporter::Load(const char* _filename) {
-  ozz::Delete(scene_loader_);
-  scene_loader_ = ozz::New<ozz::animation::offline::fbx::FbxSceneLoader>(
-      _filename, "", fbx_manager_, settings_);
-
-  if (!scene_loader_->scene()) {
-    ozz::log::Err() << "Failed to import file " << _filename << "."
-                    << std::endl;
-    ozz::Delete(scene_loader_);
-    scene_loader_ = nullptr;
+bool Fbx2OzzImporter::Import(
+    const char* _animation_name, const ozz::animation::Skeleton& _skeleton,
+    float _sampling_rate, ozz::animation::offline::RawAnimation* _animation) {
+  if (!_animation) {
     return false;
   }
-  return true;
+
+  *_animation = ozz::animation::offline::RawAnimation();
+
+  if (!scene_loader_) {
+    return false;
+  }
+
+  return ozz::animation::offline::fbx::ExtractAnimation(
+      _animation_name, *scene_loader_, _skeleton, _sampling_rate, _animation);
+}
+
+Fbx2OzzImporter::NodeProperties Fbx2OzzImporter::GetNodeProperties(
+    const char* _node_name) {
+  if (!scene_loader_) {
+    return NodeProperties();
+  }
+
+  return ozz::animation::offline::fbx::GetNodeProperties(*scene_loader_,
+                                                         _node_name);
+}
+
+template <typename _RawTrack>
+bool ImportImpl(ozz::animation::offline::fbx::FbxSceneLoader* _scene_loader,
+                const char* _animation_name, const char* _node_name,
+                const char* _track_name,
+                Fbx2OzzImporter::NodeProperty::Type _type, float _sampling_rate,
+                _RawTrack* _track) {
+  if (!_scene_loader) {
+    return false;
+  }
+  return ozz::animation::offline::fbx::ExtractTrack(
+      _animation_name, _node_name, _track_name, _type, *_scene_loader,
+      _sampling_rate, _track);
+}
+
+bool Fbx2OzzImporter::Import(const char* _animation_name,
+                             const char* _node_name, const char* _track_name,
+                             Fbx2OzzImporter::NodeProperty::Type _type,
+                             float _sampling_rate,
+                             ozz::animation::offline::RawFloatTrack* _track) {
+  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
+                    _type, _sampling_rate, _track);
+}
+
+bool Fbx2OzzImporter::Import(const char* _animation_name,
+                             const char* _node_name, const char* _track_name,
+                             Fbx2OzzImporter::NodeProperty::Type _type,
+                             float _sampling_rate,
+                             ozz::animation::offline::RawFloat2Track* _track) {
+  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
+                    _type, _sampling_rate, _track);
+}
+
+bool Fbx2OzzImporter::Import(const char* _animation_name,
+                             const char* _node_name, const char* _track_name,
+                             Fbx2OzzImporter::NodeProperty::Type _type,
+                             float _sampling_rate,
+                             ozz::animation::offline::RawFloat3Track* _track) {
+  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
+                    _type, _sampling_rate, _track);
+}
+
+bool Fbx2OzzImporter::Import(const char* _animation_name,
+                             const char* _node_name, const char* _track_name,
+                             Fbx2OzzImporter::NodeProperty::Type _type,
+                             float _sampling_rate,
+                             ozz::animation::offline::RawFloat4Track* _track) {
+  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
+                    _type, _sampling_rate, _track);
 }

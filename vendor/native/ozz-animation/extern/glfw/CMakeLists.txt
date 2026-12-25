@@ -1,263 +1,165 @@
-//========================================================================
-// Monitor information tool
-// Copyright (c) Camilla Löwy <elmindreda@glfw.org>
-//
-// This software is provided 'as-is', without any express or implied
-// warranty. In no event will the authors be held liable for any damages
-// arising from the use of this software.
-//
-// Permission is granted to anyone to use this software for any purpose,
-// including commercial applications, and to alter it and redistribute it
-// freely, subject to the following restrictions:
-//
-// 1. The origin of this software must not be misrepresented; you must not
-//    claim that you wrote the original software. If you use this software
-//    in a product, an acknowledgment in the product documentation would
-//    be appreciated but is not required.
-//
-// 2. Altered source versions must be plainly marked as such, and must not
-//    be misrepresented as being the original software.
-//
-// 3. This notice may not be removed or altered from any source
-//    distribution.
-//
-//========================================================================
-//
-// This test prints monitor and video mode information or verifies video
-// modes
-//
-//========================================================================
+cmake_minimum_required(VERSION 3.4...3.28 FATAL_ERROR)
 
-#define GLAD_GL_IMPLEMENTATION
-#include <glad/gl.h>
-#define GLFW_INCLUDE_NONE
-#include <GLFW/glfw3.h>
+project(GLFW VERSION 3.4.0 LANGUAGES C)
 
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
+if (POLICY CMP0069)
+    cmake_policy(SET CMP0069 NEW)
+endif()
 
-#include "getopt.h"
+if (POLICY CMP0077)
+    cmake_policy(SET CMP0077 NEW)
+endif()
 
-enum Mode
-{
-    LIST_MODE,
-    TEST_MODE
-};
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
-static void usage(void)
-{
-    printf("Usage: monitors [-t]\n");
-    printf("       monitors -h\n");
-}
+string(COMPARE EQUAL "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}" GLFW_STANDALONE)
 
-static int euclid(int a, int b)
-{
-    return b ? euclid(b, a % b) : a;
-}
+option(BUILD_SHARED_LIBS "Build shared libraries" OFF)
+option(GLFW_BUILD_EXAMPLES "Build the GLFW example programs" ${GLFW_STANDALONE})
+option(GLFW_BUILD_TESTS "Build the GLFW test programs" ${GLFW_STANDALONE})
+option(GLFW_BUILD_DOCS "Build the GLFW documentation" ON)
+option(GLFW_INSTALL "Generate installation target" ON)
 
-static const char* format_mode(const GLFWvidmode* mode)
-{
-    static char buffer[512];
-    const int gcd = euclid(mode->width, mode->height);
+include(GNUInstallDirs)
+include(CMakeDependentOption)
 
-    snprintf(buffer,
-             sizeof(buffer),
-             "%i x %i x %i (%i:%i) (%i %i %i) %i Hz",
-             mode->width, mode->height,
-             mode->redBits + mode->greenBits + mode->blueBits,
-             mode->width / gcd, mode->height / gcd,
-             mode->redBits, mode->greenBits, mode->blueBits,
-             mode->refreshRate);
+if (GLFW_USE_OSMESA)
+    message(FATAL_ERROR "GLFW_USE_OSMESA has been removed; set the GLFW_PLATFORM init hint")
+endif()
 
-    buffer[sizeof(buffer) - 1] = '\0';
-    return buffer;
-}
+if (DEFINED GLFW_USE_WAYLAND AND UNIX AND NOT APPLE)
+    message(FATAL_ERROR
+        "GLFW_USE_WAYLAND has been removed; delete the CMake cache and set GLFW_BUILD_WAYLAND and GLFW_BUILD_X11 instead")
+endif()
 
-static void error_callback(int error, const char* description)
-{
-    fprintf(stderr, "Error: %s\n", description);
-}
+cmake_dependent_option(GLFW_BUILD_WIN32 "Build support for Win32" ON "WIN32" OFF)
+cmake_dependent_option(GLFW_BUILD_COCOA "Build support for Cocoa" ON "APPLE" OFF)
+cmake_dependent_option(GLFW_BUILD_X11 "Build support for X11" ON "UNIX;NOT APPLE" OFF)
+cmake_dependent_option(GLFW_BUILD_WAYLAND "Build support for Wayland" ON "UNIX;NOT APPLE" OFF)
 
-static void framebuffer_size_callback(GLFWwindow* window, int width, int height)
-{
-    printf("Framebuffer resized to %ix%i\n", width, height);
+cmake_dependent_option(GLFW_USE_HYBRID_HPG "Force use of high-performance GPU on hybrid systems" OFF
+                       "WIN32" OFF)
+cmake_dependent_option(USE_MSVC_RUNTIME_LIBRARY_DLL "Use MSVC runtime library DLL" ON
+                       "MSVC" OFF)
 
-    glViewport(0, 0, width, height);
-}
+set(GLFW_LIBRARY_TYPE "${GLFW_LIBRARY_TYPE}" CACHE STRING
+    "Library type override for GLFW (SHARED, STATIC, OBJECT, or empty to follow BUILD_SHARED_LIBS)")
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
-{
-    if (key == GLFW_KEY_ESCAPE)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
-}
+if (GLFW_LIBRARY_TYPE)
+    if (GLFW_LIBRARY_TYPE STREQUAL "SHARED")
+        set(GLFW_BUILD_SHARED_LIBRARY TRUE)
+    else()
+        set(GLFW_BUILD_SHARED_LIBRARY FALSE)
+    endif()
+else()
+    set(GLFW_BUILD_SHARED_LIBRARY ${BUILD_SHARED_LIBS})
+endif()
 
-static void list_modes(GLFWmonitor* monitor)
-{
-    int count, x, y, width_mm, height_mm, i;
-    int workarea_x, workarea_y, workarea_width, workarea_height;
-    float xscale, yscale;
+list(APPEND CMAKE_MODULE_PATH "${GLFW_SOURCE_DIR}/CMake/modules")
 
-    const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
+find_package(Threads REQUIRED)
 
-    glfwGetMonitorPos(monitor, &x, &y);
-    glfwGetMonitorPhysicalSize(monitor, &width_mm, &height_mm);
-    glfwGetMonitorContentScale(monitor, &xscale, &yscale);
-    glfwGetMonitorWorkarea(monitor, &workarea_x, &workarea_y, &workarea_width, &workarea_height);
+#--------------------------------------------------------------------
+# Report backend selection
+#--------------------------------------------------------------------
+if (GLFW_BUILD_WIN32)
+    message(STATUS "Including Win32 support")
+endif()
+if (GLFW_BUILD_COCOA)
+    message(STATUS "Including Cocoa support")
+endif()
+if (GLFW_BUILD_WAYLAND)
+    message(STATUS "Including Wayland support")
+endif()
+if (GLFW_BUILD_X11)
+    message(STATUS "Including X11 support")
+endif()
 
-    printf("Name: %s (%s)\n",
-           glfwGetMonitorName(monitor),
-           glfwGetPrimaryMonitor() == monitor ? "primary" : "secondary");
-    printf("Current mode: %s\n", format_mode(mode));
-    printf("Virtual position: %i, %i\n", x, y);
-    printf("Content scale: %f x %f\n", xscale, yscale);
+#--------------------------------------------------------------------
+# Apply Microsoft C runtime library option
+# This is here because it also applies to tests and examples
+#--------------------------------------------------------------------
+if (MSVC AND NOT USE_MSVC_RUNTIME_LIBRARY_DLL)
+    if (CMAKE_VERSION VERSION_LESS 3.15)
+        foreach (flag CMAKE_C_FLAGS
+                      CMAKE_C_FLAGS_DEBUG
+                      CMAKE_C_FLAGS_RELEASE
+                      CMAKE_C_FLAGS_MINSIZEREL
+                      CMAKE_C_FLAGS_RELWITHDEBINFO)
 
-    printf("Physical size: %i x %i mm (%0.2f dpi at %i x %i)\n",
-           width_mm, height_mm, mode->width * 25.4f / width_mm, mode->width, mode->height);
-    printf("Monitor work area: %i x %i starting at %i, %i\n",
-            workarea_width, workarea_height, workarea_x, workarea_y);
+            if (flag MATCHES "/MD")
+                string(REGEX REPLACE "/MD" "/MT" ${flag} "${${flag}}")
+            endif()
+            if (flag MATCHES "/MDd")
+                string(REGEX REPLACE "/MDd" "/MTd" ${flag} "${${flag}}")
+            endif()
 
-    printf("Modes:\n");
+        endforeach()
+    else()
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+endif()
 
-    for (i = 0;  i < count;  i++)
-    {
-        printf("%3u: %s", (unsigned int) i, format_mode(modes + i));
+#--------------------------------------------------------------------
+# Create generated files
+#--------------------------------------------------------------------
+include(CMakePackageConfigHelpers)
 
-        if (memcmp(mode, modes + i, sizeof(GLFWvidmode)) == 0)
-            printf(" (current mode)");
+set(GLFW_CONFIG_PATH "${CMAKE_INSTALL_LIBDIR}/cmake/glfw3")
 
-        putchar('\n');
-    }
-}
+configure_package_config_file(CMake/glfw3Config.cmake.in
+                              src/glfw3Config.cmake
+                              INSTALL_DESTINATION "${GLFW_CONFIG_PATH}"
+                              NO_CHECK_REQUIRED_COMPONENTS_MACRO)
 
-static void test_modes(GLFWmonitor* monitor)
-{
-    int i, count;
-    GLFWwindow* window;
-    const GLFWvidmode* modes = glfwGetVideoModes(monitor, &count);
+write_basic_package_version_file(src/glfw3ConfigVersion.cmake
+                                 VERSION ${GLFW_VERSION}
+                                 COMPATIBILITY SameMajorVersion)
 
-    for (i = 0;  i < count;  i++)
-    {
-        const GLFWvidmode* mode = modes + i;
-        GLFWvidmode current;
+#--------------------------------------------------------------------
+# Add subdirectories
+#--------------------------------------------------------------------
+add_subdirectory(src)
 
-        glfwWindowHint(GLFW_RED_BITS, mode->redBits);
-        glfwWindowHint(GLFW_GREEN_BITS, mode->greenBits);
-        glfwWindowHint(GLFW_BLUE_BITS, mode->blueBits);
-        glfwWindowHint(GLFW_REFRESH_RATE, mode->refreshRate);
+if (GLFW_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
 
-        printf("Testing mode %u on monitor %s: %s\n",
-               (unsigned int) i,
-               glfwGetMonitorName(monitor),
-               format_mode(mode));
+if (GLFW_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()
 
-        window = glfwCreateWindow(mode->width, mode->height,
-                                  "Video Mode Test",
-                                  glfwGetPrimaryMonitor(),
-                                  NULL);
-        if (!window)
-        {
-            printf("Failed to enter mode %u: %s\n",
-                   (unsigned int) i,
-                   format_mode(mode));
-            continue;
-        }
+if (GLFW_BUILD_DOCS)
+    add_subdirectory(docs)
+endif()
 
-        glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
-        glfwSetKeyCallback(window, key_callback);
+#--------------------------------------------------------------------
+# Install files other than the library
+# The library is installed by src/CMakeLists.txt
+#--------------------------------------------------------------------
+if (GLFW_INSTALL)
+    install(DIRECTORY include/GLFW DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            FILES_MATCHING PATTERN glfw3.h PATTERN glfw3native.h)
 
-        glfwMakeContextCurrent(window);
-        gladLoadGL(glfwGetProcAddress);
-        glfwSwapInterval(1);
+    install(FILES "${GLFW_BINARY_DIR}/src/glfw3Config.cmake"
+                  "${GLFW_BINARY_DIR}/src/glfw3ConfigVersion.cmake"
+            DESTINATION "${GLFW_CONFIG_PATH}")
 
-        glfwSetTime(0.0);
+    install(EXPORT glfwTargets FILE glfw3Targets.cmake
+            EXPORT_LINK_INTERFACE_LIBRARIES
+            DESTINATION "${GLFW_CONFIG_PATH}")
+    install(FILES "${GLFW_BINARY_DIR}/src/glfw3.pc"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
 
-        while (glfwGetTime() < 5.0)
-        {
-            glClear(GL_COLOR_BUFFER_BIT);
-            glfwSwapBuffers(window);
-            glfwPollEvents();
+    # Only generate this target if no higher-level project already has
+    if (NOT TARGET uninstall)
+        configure_file(CMake/cmake_uninstall.cmake.in
+                       cmake_uninstall.cmake IMMEDIATE @ONLY)
 
-            if (glfwWindowShouldClose(window))
-            {
-                printf("User terminated program\n");
-
-                glfwTerminate();
-                exit(EXIT_SUCCESS);
-            }
-        }
-
-        glGetIntegerv(GL_RED_BITS, &current.redBits);
-        glGetIntegerv(GL_GREEN_BITS, &current.greenBits);
-        glGetIntegerv(GL_BLUE_BITS, &current.blueBits);
-
-        glfwGetWindowSize(window, &current.width, &current.height);
-
-        if (current.redBits != mode->redBits ||
-            current.greenBits != mode->greenBits ||
-            current.blueBits != mode->blueBits)
-        {
-            printf("*** Color bit mismatch: (%i %i %i) instead of (%i %i %i)\n",
-                   current.redBits, current.greenBits, current.blueBits,
-                   mode->redBits, mode->greenBits, mode->blueBits);
-        }
-
-        if (current.width != mode->width || current.height != mode->height)
-        {
-            printf("*** Size mismatch: %ix%i instead of %ix%i\n",
-                   current.width, current.height,
-                   mode->width, mode->height);
-        }
-
-        printf("Closing window\n");
-
-        glfwDestroyWindow(window);
-        window = NULL;
-
-        glfwPollEvents();
-    }
-}
-
-int main(int argc, char** argv)
-{
-    int ch, i, count, mode = LIST_MODE;
-    GLFWmonitor** monitors;
-
-    while ((ch = getopt(argc, argv, "th")) != -1)
-    {
-        switch (ch)
-        {
-            case 'h':
-                usage();
-                exit(EXIT_SUCCESS);
-            case 't':
-                mode = TEST_MODE;
-                break;
-            default:
-                usage();
-                exit(EXIT_FAILURE);
-        }
-    }
-
-    glfwSetErrorCallback(error_callback);
-
-    glfwInitHint(GLFW_COCOA_MENUBAR, GLFW_FALSE);
-
-    if (!glfwInit())
-        exit(EXIT_FAILURE);
-
-    monitors = glfwGetMonitors(&count);
-
-    for (i = 0;  i < count;  i++)
-    {
-        if (mode == LIST_MODE)
-            list_modes(monitors[i]);
-        else if (mode == TEST_MODE)
-            test_modes(monitors[i]);
-    }
-
-    glfwTerminate();
-    exit(EXIT_SUCCESS);
-}
+        add_custom_target(uninstall
+                          "${CMAKE_COMMAND}" -P
+                          "${GLFW_BINARY_DIR}/cmake_uninstall.cmake")
+        set_target_properties(uninstall PROPERTIES FOLDER "GLFW3")
+    endif()
+endif()
 

@@ -1,94 +1,168 @@
-//----------------------------------------------------------------------------//
-//                                                                            //
-// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
-// and distributed under the MIT License (MIT).                               //
-//                                                                            //
-// Copyright (c) Guillaume Blanc                                              //
-//                                                                            //
-// Permission is hereby granted, free of charge, to any person obtaining a    //
-// copy of this software and associated documentation files (the "Software"), //
-// to deal in the Software without restriction, including without limitation  //
-// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
-// and/or sell copies of the Software, and to permit persons to whom the      //
-// Software is furnished to do so, subject to the following conditions:       //
-//                                                                            //
-// The above copyright notice and this permission notice shall be included in //
-// all copies or substantial portions of the Software.                        //
-//                                                                            //
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
-// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
-// DEALINGS IN THE SOFTWARE.                                                  //
-//                                                                            //
-//----------------------------------------------------------------------------//
+if(NOT ozz_build_fbx)
+  return()
+endif()
 
-#ifndef OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
-#define OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
+add_library(ozz_animation_fbx
+  fbx.cc
+  fbx_animation.cc
+  fbx_skeleton.cc)
 
-#include "ozz/animation/offline/tools/import2ozz.h"
+target_sources(ozz_animation_fbx PUBLIC
+  FILE_SET HEADERS
+  BASE_DIRS ${PROJECT_SOURCE_DIR}/include
+  FILES
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/fbx/export.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/fbx/fbx.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/fbx/fbx_animation.h
+    ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/fbx/fbx_skeleton.h)
 
-#include "ozz/animation/offline/fbx/fbx.h"
+target_compile_definitions(ozz_animation_fbx PRIVATE  $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_ANIMATIONFBX_LIB>)
 
-// fbx2ozz is a command line tool that converts an animation imported from a
-// fbx document to ozz runtime format.
-//
-// fbx2ozz extracts animated joints from a fbx document. Only the animated
-// joints whose names match those of the ozz runtime skeleton given as argument
-// are selected. Keyframes are then optimized, based on command line settings,
-// and serialized as a runtime animation to an ozz binary archive.
-//
-// Use fbx2ozz integrated help command (fbx2ozz --help) for more details
-// about available arguments.
+target_link_libraries(ozz_animation_fbx
+  ozz_animation_offline
+  fbx::sdk)
+set_target_properties(ozz_animation_fbx PROPERTIES FOLDER "ozz/tools")
 
-class Fbx2OzzImporter : public ozz::animation::offline::OzzImporter {
- public:
-  Fbx2OzzImporter();
-  ~Fbx2OzzImporter();
+install(TARGETS ozz_animation_fbx
+  DESTINATION lib
+  FILE_SET HEADERS DESTINATION include)
 
- private:
-  virtual bool Load(const char* _filename);
+fuse_target("ozz_animation_fbx")
 
-  // Skeleton management
-  virtual bool Import(ozz::animation::offline::RawSkeleton* _skeleton,
-                      const NodeType& _types);
+add_executable(fbx2ozz
+  fbx2ozz.h
+  fbx2ozz.cc
+  fbx2ozz_anim.cc
+  fbx2ozz_skel.cc)
 
-  // Animation management
-  virtual AnimationNames GetAnimationNames();
+target_include_directories(fbx2ozz PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(fbx2ozz
+  ozz_animation_tools
+  ozz_animation_fbx)
+target_copy_shared_libraries(fbx2ozz)
+set_target_properties(fbx2ozz
+  PROPERTIES FOLDER "ozz/tools")
 
-  virtual bool Import(const char* _animation_name,
-                      const ozz::animation::Skeleton& _skeleton,
-                      float _sampling_rate,
-                      ozz::animation::offline::RawAnimation* _animation);
+install(TARGETS fbx2ozz DESTINATION bin/tools)
 
-  // Track management
-  virtual NodeProperties GetNodeProperties(const char* _node_name);
+# Gerenate binary data to a specific folder (${ozz_media_directory}/bin)
+set(build_configurations
+  # Library data
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloatTrack* _track);
+  # Pro Animation Bank
+  "/fbx/pab/skeleton.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[]}\;output:pab/skeleton.ozz"
+  "/fbx/pab/atlas.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/atlas_raw.ozz\",\"raw\":true,\"optimize\":false}]}\;output:pab/atlas_raw.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/atlas.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/atlas.ozz\"}]}\;output:pab/atlas.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/locomotions.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/*.ozz\"}]}\;output:pab/walk.ozz\;output:pab/jog.ozz\;output:pab/run.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/locomotions.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/*_raw.ozz\",\"raw\":true,\"optimize\":false}]}\;output:pab/walk_raw.ozz\;output:pab/jog_raw.ozz\;output:pab/run_raw.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/crossarms.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/crossarms.ozz\"}]}\;output:pab/crossarms.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/crackhead.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/crackhead.ozz\"},{\"filename\":\"pab/crackhead_additive.ozz\",\"additive\":true}]}\;output:pab/crackhead_additive.ozz\;output:pab/crackhead.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/hand.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"clip\":\"curl\",\"filename\":\"pab/curl_additive.ozz\",\"additive\":true,\"additive_reference\":\"skeleton\"},{\"clip\":\"splay\",\"filename\":\"pab/splay_additive.ozz\",\"additive\":true,\"additive_reference\":\"skeleton\"}]}\;output:pab/curl_additive.ozz\;output:pab/splay_additive.ozz\;depend:pab/skeleton.ozz"
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat2Track* _track);
+  # Quaternius
+  # Note that we don't list all animations here, so it might create issues if dependencies are needed
+  "/fbx/quaternius/ual.fbx\;{\"skeleton\":{\"filename\":\"quaternius/skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[{\"filename\":\"quaternius/*.ozz\"}]}\;output:quaternius/skeleton.ozz\;output:quaternius/Rig_A_TPose.ozz"
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat3Track* _track);
+  # Library data with root motion
+  "/fbx/pab/atlas.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/atlas_no_motion.ozz\",\"tracks\":{\"motion\":{\"enable\":true,\"rotation\":{\"loop\":true},\"filename\":\"pab/atlas_motion_track.ozz\"}}}]}\;output:pab/atlas_no_motion.ozz\;output:pab/atlas_motion_track.ozz\;depend:pab/skeleton.ozz"
+  "/fbx/pab/locomotions.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"pab/*_no_motion.ozz\",\"tracks\":{\"motion\":{\"enable\":true,\"rotation\":{\"loop\":true},\"filename\":\"pab/*_motion_track.ozz\"}}}]}\;output:pab/walk_no_motion.ozz\;output:pab/jog_no_motion.ozz\;output:pab/run_no_motion.ozz\;output:pab/walk_motion_track.ozz\;output:pab/jog_motion_track.ozz\;output:pab/run_motion_track.ozz\;depend:pab/skeleton.ozz"
 
-  virtual bool Import(const char* _animation_name, const char* _node_name,
-                      const char* _track_name,
-                      NodeProperty::Type _expected_type, float _sampling_rate,
-                      ozz::animation::offline::RawFloat4Track* _track);
+  # Robot user channels
+  "/fbx/robot.fbx\;\;config_file:${PROJECT_SOURCE_DIR}/samples/user_channel/config.json\;output:robot_skeleton.ozz\;output:robot_animation.ozz\;output:robot_track_grasp.ozz"
 
-  // Fbx internal helpers
-  ozz::animation::offline::fbx::FbxManagerInstance fbx_manager_;
-  ozz::animation::offline::fbx::FbxAnimationIOSettings settings_;
-  ozz::animation::offline::fbx::FbxSceneLoader* scene_loader_;
-};
-#endif  // OZZ_ANIMATION_OFFLINE_FBX_FBX2OZZ_H_
+  # Baked animation
+  "/fbx/baked.fbx\;\;config_file:${PROJECT_SOURCE_DIR}/samples/baked/config.json\;output:baked_skeleton.ozz\;output:baked_animation.ozz"
+
+  # Ruby
+  "/fbx/sketchfab/ruby.fbx\;{\"skeleton\":{\"filename\":\"ruby_skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[{\"filename\":\"ruby_animation.ozz\"}]}\;output:ruby_skeleton.ozz\;output:ruby_animation.ozz"
+
+  # Versioning
+  "/fbx/pab/skeleton.fbx\;{\"skeleton\":{\"filename\":\"versioning/raw_skeleton_v1_le.ozz\",\"import\":{\"enable\":true,\"raw\":true}},\"animations\":[]}\;output:versioning/raw_skeleton_v1_le.ozz\;option:--endian=little"
+  "/fbx/pab/skeleton.fbx\;{\"skeleton\":{\"filename\":\"versioning/raw_skeleton_v1_be.ozz\",\"import\":{\"enable\":true,\"raw\":true}},\"animations\":[]}\;output:versioning/raw_skeleton_v1_be.ozz\;option:--endian=big"
+  "/fbx/pab/skeleton.fbx\;{\"skeleton\":{\"filename\":\"versioning/skeleton_v2_le.ozz\",\"import\":{\"enable\":true}},\"animations\":[]}\;output:versioning/skeleton_v2_le.ozz\;option:--endian=little"
+  "/fbx/pab/skeleton.fbx\;{\"skeleton\":{\"filename\":\"versioning/skeleton_v2_be.ozz\",\"import\":{\"enable\":true}},\"animations\":[]}\;output:versioning/skeleton_v2_be.ozz\;option:--endian=big"
+  "/fbx/pab/run.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"versioning/raw_animation_v3_le.ozz\",\"raw\":true}]}\;output:versioning/raw_animation_v3_le.ozz\;option:--endian=little\;depend:pab/skeleton.ozz"
+  "/fbx/pab/run.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"versioning/raw_animation_v3_be.ozz\",\"raw\":true}]}\;output:versioning/raw_animation_v3_be.ozz\;option:--endian=big\;depend:pab/skeleton.ozz"
+  "/fbx/pab/run.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"versioning/animation_v7_le.ozz\"}]}\;output:versioning/animation_v7_le.ozz\;option:--endian=little\;depend:pab/skeleton.ozz"
+  "/fbx/pab/run.fbx\;{\"skeleton\":{\"filename\":\"pab/skeleton.ozz\",\"import\":{\"enable\":false}},\"animations\":[{\"filename\":\"versioning/animation_v7_be.ozz\"}]}\;output:versioning/animation_v7_be.ozz\;option:--endian=big\;depend:pab/skeleton.ozz"
+
+  # Collada
+  "/collada/astro_max.dae\;{\"skeleton\":{\"filename\":\"astro_max_skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[{\"filename\":\"astro_max_animation.ozz\"}]}\;output:astro_max_animation.ozz\;output:astro_max_skeleton.ozz"
+  "/collada/astro_maya.dae\;{\"skeleton\":{\"filename\":\"astro_maya_skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[{\"filename\":\"astro_maya_animation.ozz\"}]}\;output:astro_maya_animation.ozz\;output:astro_maya_skeleton.ozz"
+  "/collada/seymour.dae\;{\"skeleton\":{\"filename\":\"seymour_skeleton.ozz\",\"import\":{\"enable\":true}},\"animations\":[{\"filename\":\"seymour_animation.ozz\"}]}\;output:seymour_animation.ozz\;output:seymour_skeleton.ozz"
+)
+
+# Generate a command for each line of the configuration
+foreach(line ${build_configurations})
+
+  # First 3 elements are mandatory
+  list(GET line 0 src)
+  list(GET line 1 config)
+
+  # Optional elements
+  list(LENGTH line line_length)
+
+  # Loops over all remaining arguments to find outputs.
+  set(outputs "")
+  set(options "")
+  set(depends "")
+  set(config_file "")
+
+  # Loops over all elements to find parameters.
+  foreach(element ${line})
+    if (${element} MATCHES "output:(.*)")
+      string(SUBSTRING ${element} 7 -1 output)
+      list(APPEND outputs "${ozz_media_directory}/bin/${output}")
+    endif()
+    if (${element} MATCHES "depend:(.*)")
+      string(SUBSTRING ${element} 7 -1 depend)
+      list(APPEND depends "${ozz_media_directory}/bin/${depend}")
+    endif()
+    if (${element} MATCHES "option:(.*)")
+      string(SUBSTRING ${element} 7 -1 option)
+      list(APPEND options ${option})
+    endif()
+    if (${element} MATCHES "config_file:(.*)")
+      string(SUBSTRING ${element} 12 -1 config_file)
+    endif()
+  endforeach()
+
+  list(APPEND all_outputs ${outputs})
+  # output is required
+  if (NOT outputs)
+    message("Missing output file(s) list.")
+  endif()
+
+  # Make sure output directory exists
+  foreach(output ${outputs})
+    cmake_path(GET output PARENT_PATH output_dir)
+    file(MAKE_DIRECTORY "${output_dir}")
+  endforeach()
+
+  # Dump config file
+  if(NOT config_file)
+    string(MD5 hash "${line}")
+    set(config_file "${ozz_temp_directory}/config_${hash}.json")
+    file(WRITE "${config_file}" "${config}")
+  else()
+    list(APPEND depends "${config_file}")
+  endif()
+
+  # Create build command
+  add_custom_command(
+    DEPENDS "${ozz_media_directory}${src}"
+            ${depends}
+            $<$<AND:$<BOOL:${ozz_build_data}>,$<BOOL:${ozz_build_fbx}>>:fbx2ozz>
+    OUTPUT  ${outputs}
+    COMMAND fbx2ozz
+            "--file=${ozz_media_directory}${src}"
+            "--config_file=${config_file}"
+            ${options}
+    WORKING_DIRECTORY "${ozz_media_directory}/bin/"
+    VERBATIM)
+endforeach()
+
+# Creates a target to build data
+add_custom_target(BUILD_DATA ALL
+  DEPENDS ${all_outputs}
+  VERBATIM)

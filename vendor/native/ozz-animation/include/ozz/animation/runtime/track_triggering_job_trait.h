@@ -25,76 +25,29 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_UTILS_H_
-#define OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_UTILS_H_
-
-#include <cassert>
+#ifndef OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_TRAIT_H_
+#define OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_TRAIT_H_
 
 #include "ozz/animation/runtime/export.h"
-#include "ozz/animation/runtime/skeleton.h"
-#include "ozz/base/containers/vector.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/transform.h"
 
-namespace ozz {
-namespace animation {
+// Defines iterator traits required to use TrackTriggeringJob::Iterator
+// with stl algorithms.
+// This is a separate file from "track_triggering_job.h" to prevent everyone
+// from including stl file <iterator>.
 
-// Get local-space rest-pose of a skeleton joint.
-OZZ_ANIMATION_DLL ozz::math::Transform GetJointRestPoseLocalSpace(
-    const Skeleton& _skeleton, int _joint);
+#include "ozz/animation/runtime/track_triggering_job.h"
 
-// Get model-space rest-pose of a skeleton joint.
-OZZ_ANIMATION_DLL ozz::vector<ozz::math::Float4x4> GetRestPoseModelSpace(
-    const Skeleton& _skeleton);
+#include <iterator>
 
-// Test if a joint is a leaf. _joint number must be in range [0, num joints].
-// "_joint" is a leaf if it's the last joint, or next joint's parent isn't
-// "_joint".
-inline bool IsLeaf(const Skeleton& _skeleton, int _joint) {
-  const int num_joints = _skeleton.num_joints();
-  assert(_joint >= 0 && _joint < num_joints && "_joint index out of range");
-  const auto& parents = _skeleton.joint_parents();
-  const int next = _joint + 1;
-  return next == num_joints || parents[next] != _joint;
-}
-
-// Finds joint index by name. Uses a case sensitive comparison.
-OZZ_ANIMATION_DLL int FindJoint(const Skeleton& _skeleton, const char* _name);
-
-// Applies a specified functor to each joint in a depth-first order.
-// _Fct is of type void(int _current, int _parent) where the first argument
-// is the child of the second argument. _parent is kNoParent if the _current
-// joint is a root. _from indicates the joint from which the joint hierarchy
-// traversal begins. Use Skeleton::kNoParent to traverse the whole
-// hierarchy, in case there are multiple roots.
-template <typename _Fct>
-inline _Fct IterateJointsDF(const Skeleton& _skeleton, _Fct _fct,
-                            int _from = Skeleton::kNoParent) {
-  const span<const int16_t>& parents = _skeleton.joint_parents();
-  const int num_joints = _skeleton.num_joints();
-  //
-  // parents[i] >= _from is true as long as "i" is a child of "_from".
-  static_assert(Skeleton::kNoParent < 0,
-                "Algorithm relies on kNoParent being negative");
-  for (int i = _from < 0 ? 0 : _from, process = i < num_joints; process;
-       ++i, process = i < num_joints && parents[i] >= _from) {
-    _fct(i, parents[i]);
-  }
-  return _fct;
-}
-
-// Applies a specified functor to each joint in a reverse (from leaves to root)
-// depth-first order. _Fct is of type void(int _current, int _parent) where the
-// first argument is the child of the second argument. _parent is kNoParent if
-// the _current joint is a root.
-template <typename _Fct>
-inline _Fct IterateJointsDFReverse(const Skeleton& _skeleton, _Fct _fct) {
-  const span<const int16_t>& parents = _skeleton.joint_parents();
-  for (int i = _skeleton.num_joints() - 1; i >= 0; --i) {
-    _fct(i, parents[i]);
-  }
-  return _fct;
-}
-}  // namespace animation
-}  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_UTILS_H_
+// Specializes std::iterator_traits.
+namespace std {
+template <>
+struct iterator_traits<ozz::animation::TrackTriggeringJob::Iterator> {
+  typedef ptrdiff_t difference_type;
+  typedef ozz::animation::TrackTriggeringJob::Edge value_type;
+  typedef const ozz::animation::TrackTriggeringJob::Edge* pointer;
+  typedef const ozz::animation::TrackTriggeringJob::Edge& reference;
+  typedef forward_iterator_tag iterator_category;
+};
+}  // namespace std
+#endif  // OZZ_OZZ_ANIMATION_RUNTIME_TRACK_TRIGGERING_JOB_TRAIT_H_

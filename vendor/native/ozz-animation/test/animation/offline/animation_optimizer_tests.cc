@@ -26,443 +26,649 @@
 //----------------------------------------------------------------------------//
 
 #include "gtest/gtest.h"
-#include "ozz/animation/offline/raw_track.h"
-#include "ozz/animation/offline/track_builder.h"
-#include "ozz/animation/offline/track_optimizer.h"
-#include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/animation/offline/animation_optimizer.h"
+#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/offline/skeleton_builder.h"
+#include "ozz/animation/runtime/skeleton.h"
+#include "ozz/base/maths/math_constant.h"
 
-using ozz::animation::offline::RawFloat2Track;
-using ozz::animation::offline::RawFloat3Track;
-using ozz::animation::offline::RawFloat4Track;
-using ozz::animation::offline::RawFloatTrack;
-using ozz::animation::offline::RawQuaternionTrack;
-using ozz::animation::offline::RawTrackInterpolation;
-using ozz::animation::offline::TrackOptimizer;
+using ozz::animation::Skeleton;
+using ozz::animation::offline::AnimationOptimizer;
+using ozz::animation::offline::RawAnimation;
+using ozz::animation::offline::RawSkeleton;
+using ozz::animation::offline::SkeletonBuilder;
 
-TEST(Error, TrackOptimizer) {
-  TrackOptimizer optimizer;
+TEST(Error, AnimationOptimizer) {
+  AnimationOptimizer optimizer;
 
   {  // nullptr output.
-    RawFloatTrack input;
+    RawAnimation input;
+    Skeleton skeleton;
     EXPECT_TRUE(input.Validate());
 
     // Builds animation
-    EXPECT_FALSE(optimizer(input, nullptr));
+    EXPECT_FALSE(optimizer(input, skeleton, nullptr));
   }
 
   {  // same input and output.
-    RawFloatTrack input;
+    RawAnimation input;
+    Skeleton skeleton;
     EXPECT_TRUE(input.Validate());
 
     // Builds animation
-    EXPECT_FALSE(optimizer(input, &input));
+    EXPECT_FALSE(optimizer(input, skeleton, &input));
   }
 
   {  // Invalid input animation.
-    RawFloatTrack input;
-    input.keyframes.resize(1);
-    input.keyframes[0].ratio = 99.f;
+    RawSkeleton raw_skeleton;
+    raw_skeleton.roots.resize(1);
+    SkeletonBuilder skeleton_builder;
+    ozz::unique_ptr<Skeleton> skeleton(skeleton_builder(raw_skeleton));
+    ASSERT_TRUE(skeleton);
+
+    RawAnimation input;
+    input.duration = -1.f;
     EXPECT_FALSE(input.Validate());
 
     // Builds animation
-    RawFloatTrack output;
-    output.keyframes.resize(1);
-    EXPECT_FALSE(optimizer(input, &output));
-    EXPECT_EQ(output.keyframes.size(), 0u);
+    RawAnimation output;
+    output.duration = -1.f;
+    output.tracks.resize(1);
+    EXPECT_FALSE(optimizer(input, *skeleton, &output));
+    EXPECT_FLOAT_EQ(output.duration, RawAnimation().duration);
+    EXPECT_EQ(output.num_tracks(), 0);
+  }
+
+  {  // Invalid skeleton.
+    Skeleton skeleton;
+
+    RawAnimation input;
+    input.tracks.resize(1);
+    EXPECT_TRUE(input.Validate());
+
+    // Builds animation
+    RawAnimation output;
+    EXPECT_FALSE(optimizer(input, skeleton, &output));
+    EXPECT_FLOAT_EQ(output.duration, RawAnimation().duration);
+    EXPECT_EQ(output.num_tracks(), 0);
   }
 }
 
-TEST(Name, FloatTrackOptimizer) {
-  // Step keys aren't optimized.
-  TrackOptimizer optimizer;
+TEST(Name, AnimationOptimizer) {
+  // Prepares a skeleton.
+  RawSkeleton raw_skeleton;
+  SkeletonBuilder skeleton_builder;
+  ozz::unique_ptr<Skeleton> skeleton(skeleton_builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
 
-  RawFloatTrack raw_float_track;
-  raw_float_track.name = "FloatTrackOptimizer test";
+  AnimationOptimizer optimizer;
 
-  RawFloatTrack output;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
+  RawAnimation input;
+  input.name = "Test_Animation";
+  input.duration = 1.f;
 
-  EXPECT_STREQ(raw_float_track.name.c_str(), output.name.c_str());
+  ASSERT_TRUE(input.Validate());
+
+  RawAnimation output;
+  ASSERT_TRUE(optimizer(input, *skeleton, &output));
+  EXPECT_EQ(output.num_tracks(), 0);
+  EXPECT_STRCASEEQ(output.name.c_str(), "Test_Animation");
 }
 
-TEST(Identity, TrackOptimizer) {
-  TrackOptimizer optimizer;
+TEST(Optimize, AnimationOptimizer) {
+  // Prepares a skeleton.
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(1);
+  raw_skeleton.roots[0].children.resize(1);
+  raw_skeleton.roots[0].children[0].children.resize(1);
+  raw_skeleton.roots[0].children[0].children[0].children.resize(2);
+  SkeletonBuilder skeleton_builder;
+  ozz::unique_ptr<Skeleton> skeleton(skeleton_builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
 
-  RawFloatTrack raw_float_track;
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, .5f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .7f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .8f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key2);
+  // Disable non hierarchical optimizations
+  AnimationOptimizer optimizer;
 
-  RawFloatTrack output;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
-  EXPECT_TRUE(output.keyframes.empty());
+  // Disables vertex distance.
+  optimizer.setting.distance = 0.f;
 
-  // Step keys aren't optimized.
-  raw_float_track.keyframes[1].interpolation = RawTrackInterpolation::kStep;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
-  EXPECT_EQ(output.keyframes.size(), 2u);
-}
+  RawAnimation input;
+  input.duration = 1.f;
+  input.tracks.resize(5);
 
-TEST(Constant, TrackOptimizer) {
-  TrackOptimizer optimizer;
-
-  RawFloatTrack raw_float_track;
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, .5f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .7f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .8f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key2);
-
-  RawFloatTrack output;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
-  EXPECT_EQ(output.keyframes.size(), 1u);
-
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
-
-  // Step keys aren't optimized.
-  raw_float_track.keyframes[2].interpolation = RawTrackInterpolation::kStep;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
-  EXPECT_EQ(output.keyframes.size(), 2u);
-
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
-
-  EXPECT_EQ(output.keyframes[1].interpolation, RawTrackInterpolation::kStep);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[1].value, key2.value);
-}
-
-TEST(OptimizeSteps, TrackOptimizer) {
-  // Step keys aren't optimized.
-  TrackOptimizer optimizer;
-
-  RawFloatTrack raw_float_track;
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kStep, .5f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kStep, .7f, 0.f};
-  raw_float_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kStep, .8f,
-                                        1e-9f};
-  raw_float_track.keyframes.push_back(key2);
-
-  RawFloatTrack output;
-  ASSERT_TRUE(optimizer(raw_float_track, &output));
-
-  EXPECT_EQ(output.keyframes.size(), 3u);
-
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
-
-  EXPECT_EQ(output.keyframes[1].interpolation, key1.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key1.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[1].value, key1.value);
-
-  EXPECT_EQ(output.keyframes[2].interpolation, key2.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[2].ratio, key2.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[2].value, key2.value);
-}
-
-TEST(OptimizeInterpolate, TrackOptimizer) {
-  // Step keys aren't optimized.
-  TrackOptimizer optimizer;
-
-  RawFloatTrack raw_float_track;
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                        69.f};
-  raw_float_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
-                                        46.f};
-  raw_float_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
-                                        23.f};
-  raw_float_track.keyframes.push_back(key2);
-  const RawFloatTrack::Keyframe key3 = {RawTrackInterpolation::kLinear,
-                                        .500001f, 23.000001f};
-  raw_float_track.keyframes.push_back(key3);
-  const RawFloatTrack::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
-                                        0.f};
-  raw_float_track.keyframes.push_back(key4);
-  const RawFloatTrack::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
-                                        1e-12f};
-  raw_float_track.keyframes.push_back(key5);
-  const RawFloatTrack::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
-                                        -1e-12f};
-  raw_float_track.keyframes.push_back(key6);
-
+  // Translations on track 0.
   {
-    RawFloatTrack output;
-
-    optimizer.tolerance = 1e-3f;
-    ASSERT_TRUE(optimizer(raw_float_track, &output));
-
-    EXPECT_EQ(output.keyframes.size(), 2u);
-
-    EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
-
-    EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[1].value, key4.value);
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(4.f, 0.f, 0.f)};
+    input.tracks[0].translations.push_back(key);
   }
 
+  // Translations on track 1.
   {
-    RawFloatTrack output;
-    optimizer.tolerance = 1e-9f;
-    ASSERT_TRUE(optimizer(raw_float_track, &output));
-
-    EXPECT_EQ(output.keyframes.size(), 4u);
-
-    EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
-
-    EXPECT_EQ(output.keyframes[1].interpolation, key2.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[1].value, key2.value);
-
-    EXPECT_EQ(output.keyframes[2].interpolation, key3.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[2].ratio, key3.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[2].value, key3.value);
-
-    EXPECT_EQ(output.keyframes[3].interpolation, key4.interpolation);
-    EXPECT_FLOAT_EQ(output.keyframes[3].ratio, key4.ratio);
-    EXPECT_FLOAT_EQ(output.keyframes[3].value, key4.value);
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(0.f, 0.f, 0.f)};
+    input.tracks[1].translations.push_back(key);
   }
+
+  // Translations on track 2.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(5.f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {
+    RawAnimation::TranslationKey key = {.1f, ozz::math::Float3(6.f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {  // Creates an variation.
+    RawAnimation::TranslationKey key = {.2f, ozz::math::Float3(7.1f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {
+    RawAnimation::TranslationKey key = {.3f, ozz::math::Float3(8.f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+
+  // Translations on track 3.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(16.f, 0.f, 0.f)};
+    input.tracks[3].translations.push_back(key);
+  }
+  // Translations on track 4.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(32.f, 0.f, 0.f)};
+    input.tracks[4].translations.push_back(key);
+  }
+
+  ASSERT_TRUE(input.Validate());
+
+  // Small translation tolerance -> all key maintained
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .01f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .1f);
+    EXPECT_FLOAT_EQ(translations[2].time, .2f);
+    EXPECT_FLOAT_EQ(translations[3].time, .3f);
+  }
+
+  // High translation tolerance -> all key interpolated
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .1f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .3f);
+  }
+
+  // Introduces a 10x scaling upstream that amplifies error
+  // Scaling on track 0
+  {
+    RawAnimation::ScaleKey key = {0.f, ozz::math::Float3(10.f, 0.f, 0.f)};
+    input.tracks[0].scales.push_back(key);
+  }
+
+  // High translation tolerance -> keys aren't interpolated because of scale
+  // effect.
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .1f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+  }
+
+  // Very high tolerance
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = 1.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+  }
+
+  // Introduces a -10x scaling upstream that amplifies error
+  // Scaling on track 0
+  { input.tracks[0].scales[0].value = ozz::math::Float3(0.f, -10.f, 0.f); }
+
+  // High translation tolerance -> keys aren't interpolated because of scale
+  // effect.
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .1f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .1f);
+    EXPECT_FLOAT_EQ(translations[2].time, .2f);
+    EXPECT_FLOAT_EQ(translations[3].time, .3f);
+  }
+
+  // Very high tolerance
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = 1.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .3f);
+  }
+
+  // Compenstate scale on next joint
+  {
+    RawAnimation::ScaleKey key = {0.f, ozz::math::Float3(.1f, 0.f, 0.f)};
+    input.tracks[1].scales.push_back(key);
+  }
+
+  // High translation tolerance -> keys ar interpolated because of scale
+  // compensation.
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = 1.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+  }
+
+  // Remove scaling compensation
+  { input.tracks[1].scales.clear(); }
+
+  // Introduces a .1x scaling upstream that amplifies error
+  // Scaling on track 0
+  { input.tracks[0].scales[0].value = ozz::math::Float3(0.f, 0.f, .1f); }
+
+  // High translation tolerance -> keys aren't interpolated because of scale
+  // effect.
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .001f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .1f);
+    EXPECT_FLOAT_EQ(translations[2].time, .2f);
+    EXPECT_FLOAT_EQ(translations[3].time, .3f);
+  }
+
+  // Very high translation tolerance
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .01f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .3f);
+  }
+
+  // Remove scaling
+  { input.tracks[0].scales.clear(); }
+
+  // Rotations on track 0.
+  {
+    RawAnimation::RotationKey key = {
+        0.f, ozz::math::Quaternion::FromEuler({0.f, 0.f, 0.f})};
+    input.tracks[0].rotations.push_back(key);
+  }
+  {                                     // Include error
+    const float angle_error = 2.5e-3f;  // creates an arc of .1m at 40m.
+    RawAnimation::RotationKey key = {
+        .1f, ozz::math::Quaternion::FromEuler(
+                 {ozz::math::kPi_4 + angle_error, 0.f, 0.f})};
+    input.tracks[0].rotations.push_back(key);
+  }
+  {
+    RawAnimation::RotationKey key = {
+        .2f, ozz::math::Quaternion::FromEuler({ozz::math::kPi_2, 0.f, 0.f})};
+    input.tracks[0].rotations.push_back(key);
+  }
+
+  // Big enough tolerance -> keys rejected
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .3f;
+    optimizer.setting.distance = 40.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[0].rotations;
+    ASSERT_EQ(rotations.size(), 2u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+  }
+
+  // Small enough tolerance -> keys rejected
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .05f;
+    optimizer.setting.distance = 40.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[0].rotations;
+    ASSERT_EQ(rotations.size(), 3u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+  }
+
+  // Back to default
+  optimizer.setting = AnimationOptimizer::Setting();
+
+  // Small translation tolerance -> all key maintained
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .01f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[0].rotations;
+    ASSERT_EQ(rotations.size(), 3u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 4u);
+  }
+
+  // Introduces a .1x scaling upstream that lowers error
+  // Scaling on track 0
+  {
+    RawAnimation::ScaleKey key = {0.f, ozz::math::Float3(0.f, .1f, 0.f)};
+    input.tracks[1].scales.push_back(key);
+  }
+
+  // Small translation tolerance, but scaled down -> keys rejected
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .011f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[0].rotations;
+    ASSERT_EQ(rotations.size(), 2u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+  }
+
+  // More vertex distance -> keys are maintained (translation unaffected)
+  {
+    RawAnimation output;
+    optimizer.setting.tolerance = .01f;
+    optimizer.setting.distance = 2.f;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[0].rotations;
+    ASSERT_EQ(rotations.size(), 3u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+  }
+
+  // Remove scaling
+  { input.tracks[2].scales.clear(); }
 }
 
-TEST(float, TrackOptimizer) {
-  TrackOptimizer optimizer;
+TEST(OptimizeOverride, AnimationOptimizer) {
+  // Prepares a skeleton.
+  RawSkeleton raw_skeleton;
+  raw_skeleton.roots.resize(1);
+  raw_skeleton.roots[0].children.resize(1);
+  raw_skeleton.roots[0].children[0].children.resize(1);
+  raw_skeleton.roots[0].children[0].children[0].children.resize(2);
+  SkeletonBuilder skeleton_builder;
+  ozz::unique_ptr<Skeleton> skeleton(skeleton_builder(raw_skeleton));
+  ASSERT_TRUE(skeleton);
 
-  RawFloatTrack raw_track;
-  const RawFloatTrack::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                        6.9f};
-  raw_track.keyframes.push_back(key0);
-  const RawFloatTrack::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
-                                        4.6f};
-  raw_track.keyframes.push_back(key1);
-  const RawFloatTrack::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
-                                        2.3f};
-  raw_track.keyframes.push_back(key2);
-  const RawFloatTrack::Keyframe key3 = {RawTrackInterpolation::kLinear,
-                                        .500001f, 2.300001f};
-  raw_track.keyframes.push_back(key3);
-  const RawFloatTrack::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
-                                        0.f};
-  raw_track.keyframes.push_back(key4);
-  const RawFloatTrack::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
-                                        1e-12f};
-  raw_track.keyframes.push_back(key5);
-  const RawFloatTrack::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
-                                        -1e-12f};
-  raw_track.keyframes.push_back(key6);
+  // Disable non hierarchical optimizations
+  AnimationOptimizer optimizer;
+  const AnimationOptimizer::Setting loose_setting(1e-2f,   // 1cm
+                                                  1e-3f);  // 1mm
+  // Disables vertex distance.
+  optimizer.setting.distance = 0.f;
 
-  RawFloatTrack output;
-  ASSERT_TRUE(optimizer(raw_track, &output));
+  RawAnimation input;
+  input.duration = 1.f;
+  input.tracks.resize(5);
 
-  EXPECT_EQ(output.keyframes.size(), 2u);
+  // Translations on track 0.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(.4f, 0.f, 0.f)};
+    input.tracks[0].translations.push_back(key);
+  }
 
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[0].value, key0.value);
+  // Rotations on track 0.
+  {
+    RawAnimation::RotationKey key = {
+        0.f, ozz::math::Quaternion::FromEuler({0.f, 0.f, 0.f})};
+    input.tracks[1].rotations.push_back(key);
+  }
+  {                                   // Includes an error that
+    const float angle_error = 1e-3f;  // creates an arc of 1mm at 1m.
+    RawAnimation::RotationKey key = {
+        .1f, ozz::math::Quaternion::FromEuler(
+                 {ozz::math::kPi_4 + angle_error, 0.f, 0.f})};
+    input.tracks[1].rotations.push_back(key);
+  }
+  {
+    RawAnimation::RotationKey key = {
+        .2f, ozz::math::Quaternion::FromEuler({ozz::math::kPi_2, 0.f, 0.f})};
+    input.tracks[1].rotations.push_back(key);
+  }
 
-  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
-  EXPECT_FLOAT_EQ(output.keyframes[1].value, key4.value);
-}
+  // Translations on track 1.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(0.f, 0.f, 0.f)};
+    input.tracks[1].translations.push_back(key);
+  }
 
-TEST(Float2, TrackOptimizer) {
-  TrackOptimizer optimizer;
+  // Translations on track 2.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(.05f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {
+    RawAnimation::TranslationKey key = {.1f, ozz::math::Float3(.06f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {  // Creates a variation.
+    const float trans_err = 5e-4f;
+    RawAnimation::TranslationKey key = {
+        .2f, ozz::math::Float3(.07f + trans_err, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
+  {
+    RawAnimation::TranslationKey key = {.3f, ozz::math::Float3(.08f, 0.f, 0.f)};
+    input.tracks[2].translations.push_back(key);
+  }
 
-  RawFloat2Track raw_track;
-  const RawFloat2Track::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                         ozz::math::Float2(6.9f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const RawFloat2Track::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
-                                         ozz::math::Float2(4.6f, 0.f)};
-  raw_track.keyframes.push_back(key1);
-  const RawFloat2Track::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
-                                         ozz::math::Float2(2.3f, 0.f)};
-  raw_track.keyframes.push_back(key2);
-  const RawFloat2Track::Keyframe key3 = {RawTrackInterpolation::kLinear,
-                                         .500001f,
-                                         ozz::math::Float2(2.3000001f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-  const RawFloat2Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
-                                         ozz::math::Float2(0.f, 0.f)};
-  raw_track.keyframes.push_back(key4);
-  const RawFloat2Track::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
-                                         ozz::math::Float2(0.f, 1e-12f)};
-  raw_track.keyframes.push_back(key5);
-  const RawFloat2Track::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
-                                         ozz::math::Float2(-1e-12f, 0.f)};
-  raw_track.keyframes.push_back(key6);
+  // Translations on track 3.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(.16f, 0.f, 0.f)};
+    input.tracks[3].translations.push_back(key);
+  }
+  // Translations on track 4.
+  {
+    RawAnimation::TranslationKey key = {0.f, ozz::math::Float3(.32f, 0.f, 0.f)};
+    input.tracks[4].translations.push_back(key);
+  }
 
-  RawFloat2Track output;
-  ASSERT_TRUE(optimizer(raw_track, &output));
+  ASSERT_TRUE(input.Validate());
 
-  EXPECT_EQ(output.keyframes.size(), 2u);
+  // Default global tolerances
+  {
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    ASSERT_EQ(output.num_tracks(), 5);
 
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT2_EQ(output.keyframes[0].value, key0.value.x, key0.value.y);
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    ASSERT_EQ(rotations.size(), 2u);
+    EXPECT_FLOAT_EQ(rotations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(rotations[1].time, .2f);
 
-  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
-  EXPECT_FLOAT2_EQ(output.keyframes[1].value, key4.value.x, key4.value.y);
-}
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
+    EXPECT_FLOAT_EQ(translations[0].time, 0.f);
+    EXPECT_FLOAT_EQ(translations[1].time, .3f);
+  }
 
-TEST(Float3, TrackOptimizer) {
-  TrackOptimizer optimizer;
+  // Overriding root has no effect on its child, even with small tolerance.
+  {
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    const AnimationOptimizer::Setting joint_override(1e-6f, 1e6f);
+    optimizer.joints_setting_override[0] = joint_override;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    ASSERT_EQ(output.num_tracks(), 5);
 
-  RawFloat3Track raw_track;
-  const RawFloat3Track::Keyframe key0 = {RawTrackInterpolation::kLinear, 0.f,
-                                         ozz::math::Float3(6.9f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const RawFloat3Track::Keyframe key1 = {RawTrackInterpolation::kLinear, .25f,
-                                         ozz::math::Float3(4.6f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key1);
-  const RawFloat3Track::Keyframe key2 = {RawTrackInterpolation::kLinear, .5f,
-                                         ozz::math::Float3(2.3f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key2);
-  const RawFloat3Track::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .500001f,
-      ozz::math::Float3(2.3000001f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-  const RawFloat3Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
-                                         ozz::math::Float3(0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key4);
-  const RawFloat3Track::Keyframe key5 = {RawTrackInterpolation::kLinear, .8f,
-                                         ozz::math::Float3(0.f, 0.f, 1e-12f)};
-  raw_track.keyframes.push_back(key5);
-  const RawFloat3Track::Keyframe key6 = {RawTrackInterpolation::kLinear, 1.f,
-                                         ozz::math::Float3(0.f, -1e-12f, 0.f)};
-  raw_track.keyframes.push_back(key6);
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    EXPECT_EQ(rotations.size(), 2u);
 
-  RawFloat3Track output;
-  ASSERT_TRUE(optimizer(raw_track, &output));
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    EXPECT_EQ(translations.size(), 2u);
 
-  EXPECT_EQ(output.keyframes.size(), 2u);
+    optimizer.joints_setting_override.clear();
+  }
 
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT3_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
-                   key0.value.z);
+  // Overriding a joint has effect on itself.
+  {
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    const AnimationOptimizer::Setting joint_override(1e-3f,   // 1mm
+                                                     1e-2f);  // 1cm
+    optimizer.joints_setting_override[1] = joint_override;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
 
-  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
-  EXPECT_FLOAT3_EQ(output.keyframes[1].value, key4.value.x, key4.value.y,
-                   key4.value.z);
-}
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    EXPECT_EQ(rotations.size(), 2u);
 
-TEST(Float4, TrackOptimizer) {
-  TrackOptimizer optimizer;
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    EXPECT_EQ(translations.size(), 2u);
 
-  RawFloat4Track raw_track;
-  const RawFloat4Track::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f,
-      ozz::math::Float4(6.9f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key0);
-  const RawFloat4Track::Keyframe key1 = {
-      RawTrackInterpolation::kLinear, .25f,
-      ozz::math::Float4(4.6f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key1);
-  const RawFloat4Track::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .5f,
-      ozz::math::Float4(2.3f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key2);
-  const RawFloat4Track::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .500001f,
-      ozz::math::Float4(2.3000001f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key3);
-  const RawFloat4Track::Keyframe key4 = {RawTrackInterpolation::kLinear, .75f,
-                                         ozz::math::Float4(0.f, 0.f, 0.f, 0.f)};
-  raw_track.keyframes.push_back(key4);
-  const RawFloat4Track::Keyframe key5 = {
-      RawTrackInterpolation::kLinear, .8f,
-      ozz::math::Float4(0.f, 0.f, 0.f, 1e-12f)};
-  raw_track.keyframes.push_back(key5);
-  const RawFloat4Track::Keyframe key6 = {
-      RawTrackInterpolation::kLinear, 1.f,
-      ozz::math::Float4(0.f, 0.f, 0.f, -1e-12f)};
-  raw_track.keyframes.push_back(key6);
+    optimizer.joints_setting_override.clear();
+  }
 
-  RawFloat4Track output;
-  ASSERT_TRUE(optimizer(raw_track, &output));
+  // Overriding leaf has effect up to the root though.
+  {
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    const AnimationOptimizer::Setting joint_override(1e-3f,  // 1mm
+                                                     10.f);  // 10m
+    optimizer.joints_setting_override[2] = joint_override;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
 
-  EXPECT_EQ(output.keyframes.size(), 2u);
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    ASSERT_EQ(rotations.size(), 3u);
 
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_FLOAT4_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
-                   key0.value.z, key0.value.w);
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    ASSERT_EQ(translations.size(), 2u);
 
-  EXPECT_EQ(output.keyframes[1].interpolation, key4.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key4.ratio);
-  EXPECT_FLOAT4_EQ(output.keyframes[1].value, key4.value.x, key4.value.y,
-                   key4.value.z, key0.value.w);
-}
+    optimizer.joints_setting_override.clear();
+  }
 
-TEST(Quaternion, TrackOptimizer) {
-  TrackOptimizer optimizer;
+  // Scale at root affects rotation and translation.
+  {
+    RawAnimation::ScaleKey key = {0.f, ozz::math::Float3(.1f, 2.f, .1f)};
+    input.tracks[0].scales.push_back(key);
 
-  RawQuaternionTrack raw_track;
-  const RawQuaternionTrack::Keyframe key0 = {
-      RawTrackInterpolation::kLinear, 0.f,
-      ozz::math::Quaternion(.70710677f, 0.f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key0);
-  const RawQuaternionTrack::Keyframe key1 = {
-      RawTrackInterpolation::kLinear, .1f,
-      ozz::math::Quaternion(.6172133f, .1543033f, 0.f, .7715167f)};  // NLerp
-  raw_track.keyframes.push_back(key1);
-  const RawQuaternionTrack::Keyframe key2 = {
-      RawTrackInterpolation::kLinear, .5f,
-      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key2);
-  const RawQuaternionTrack::Keyframe key3 = {
-      RawTrackInterpolation::kLinear, .500001f,
-      ozz::math::Quaternion(0.f, .70710676f, 0.f, .70710678f)};
-  raw_track.keyframes.push_back(key3);
-  const RawQuaternionTrack::Keyframe key4 = {
-      RawTrackInterpolation::kLinear, .75f,
-      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key4);
-  const RawQuaternionTrack::Keyframe key5 = {
-      RawTrackInterpolation::kLinear, .8f,
-      ozz::math::Quaternion(-0.f, -0.70710677f, -0.f, -.70710677f)};
-  raw_track.keyframes.push_back(key5);
-  const RawQuaternionTrack::Keyframe key6 = {
-      RawTrackInterpolation::kLinear, 1.f,
-      ozz::math::Quaternion(0.f, .70710677f, 0.f, .70710677f)};
-  raw_track.keyframes.push_back(key6);
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    const AnimationOptimizer::Setting joint_override(1.e-3f,  // > 1mm
+                                                     1.f);    // 1m
+    optimizer.joints_setting_override[1] = joint_override;
+    optimizer.joints_setting_override[2] = joint_override;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
 
-  RawQuaternionTrack output;
-  ASSERT_TRUE(optimizer(raw_track, &output));
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    EXPECT_EQ(rotations.size(), 3u);
 
-  EXPECT_EQ(output.keyframes.size(), 2u);
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    EXPECT_EQ(translations.size(), 3u);
 
-  EXPECT_EQ(output.keyframes[0].interpolation, key0.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[0].ratio, key0.ratio);
-  EXPECT_QUATERNION_EQ(output.keyframes[0].value, key0.value.x, key0.value.y,
-                       key0.value.z, key0.value.w);
+    optimizer.joints_setting_override.clear();
+    input.tracks[0].scales.clear();
+  }
 
-  EXPECT_EQ(output.keyframes[1].interpolation, key2.interpolation);
-  EXPECT_FLOAT_EQ(output.keyframes[1].ratio, key2.ratio);
-  EXPECT_QUATERNION_EQ(output.keyframes[1].value, key2.value.x, key2.value.y,
-                       key2.value.z, key2.value.w);
+  // Scale at leaf doesn't affect anything but the leaf.
+  {
+    RawAnimation::ScaleKey key = {0.f, ozz::math::Float3(.1f, 2.f, .1f)};
+    input.tracks[4].scales.push_back(key);
+
+    RawAnimation output;
+    optimizer.setting = loose_setting;
+    const AnimationOptimizer::Setting joint_override(1e-3f,  // < 1mm
+                                                     .5f);   // .5m
+    optimizer.joints_setting_override[1] = joint_override;
+    ASSERT_TRUE(optimizer(input, *skeleton, &output));
+    EXPECT_EQ(output.num_tracks(), 5);
+
+    const RawAnimation::JointTrack::Rotations& rotations =
+        output.tracks[1].rotations;
+    EXPECT_EQ(rotations.size(), 2u);
+
+    const RawAnimation::JointTrack::Translations& translations =
+        output.tracks[2].translations;
+    EXPECT_EQ(translations.size(), 2u);
+
+    optimizer.joints_setting_override.clear();
+    input.tracks[4].scales.clear();
+  }
 }

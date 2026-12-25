@@ -25,199 +25,249 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#define OZZ_INCLUDE_PRIVATE_HEADER  // Allows to include private headers.
+#ifndef OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHADER_H_
+#define OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHADER_H_
 
-#include "shooter.h"
-
-#include <cassert>
-#include <cstdio>
-
+#include "ozz/base/memory/unique_ptr.h"
 #include "renderer_impl.h"
 
 namespace ozz {
+namespace math {
+struct Float4x4;
+}
 namespace sample {
 namespace internal {
 
-Shooter::Shooter()
-    : gl_shot_format_(GL_RGBA),  // Default fail safe format and types.
-      image_format_(image::Format::kRGBA),
-      shot_number_(0) {
-  // Test required extension (optional for the framework).
-  // If GL_VERSION_1_5 is defined (aka OZZ_GL_VERSION_1_5_EXT not defined), then
-  // these functions are part of the library (don't need extensions).
-  supported_ = true;
-#ifdef OZZ_GL_VERSION_1_5_EXT
-  supported_ &= glMapBuffer != nullptr && glUnmapBuffer != nullptr;
-#endif  // OZZ_GL_VERSION_1_5_EXT
+// Declares a shader program.
+class Shader {
+ public:
+  // Construct a fixed function pipeline shader. Use Shader::Build to specify
+  // shader sources.
+  Shader();
 
-  // Initializes shots
-  GLuint pbos[kNumShots];
-  GL(GenBuffers(kNumShots, pbos));
-  for (int i = 0; i < kNumShots; ++i) {
-    Shot& shot = shots_[i];
-    shot.pbo = pbos[i];
-  }
+  // Destruct a shader.
+  virtual ~Shader();
 
-  // OpenGL ES2 compatibility extension allows to query for implementation best
-  // format and type.
-#ifndef __EMSCRIPTEN__
-  if (glfwExtensionSupported("GL_ARB_ES2_compatibility") != 0) {
-    GLint format;
-    GL(GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_FORMAT_OES, &format));
-    GLint type;
-    GL(GetIntegerv(GL_IMPLEMENTATION_COLOR_READ_TYPE_OES, &type));
+  // Returns the shader program that can be bound to the OpenGL context.
+  GLuint program() const { return program_; }
 
-    // Only support GL_UNSIGNED_BYTE.
-    if (type == GL_UNSIGNED_BYTE) {
-      switch (format) {
-        case GL_RGBA:
-          gl_shot_format_ = format;
-          image_format_ = image::Format::kRGBA;
-          break;
-        case GL_BGRA:
-          gl_shot_format_ = format;
-          image_format_ = image::Format::kBGRA;
-          break;
-        case GL_RGB:
-          gl_shot_format_ = format;
-          image_format_ = image::Format::kRGB;
-          break;
-        case GL_BGR:
-          gl_shot_format_ = format;
-          image_format_ = image::Format::kBGR;
-          break;
-      }
-    }
-  } else
-#endif  // __EMSCRIPTEN__
-  {
-    // Default fail safe format and types.
-    gl_shot_format_ = GL_RGBA;
-    image_format_ = image::Format::kRGBA;
-  }
-}
+  // Request an uniform location and pushes it to the uniform stack.
+  // The uniform location is then accessible thought uniform().
+  bool BindUniform(const char* _semantic);
 
-Shooter::~Shooter() {
-  // Process all remaining shots.
-  ProcessAll();
+  // Get an uniform location from the stack at index _index.
+  GLint uniform(int _index) const { return uniforms_[_index]; }
 
-  // Clean shot pbos.
-  for (int i = 0; i < kNumShots; ++i) {
-    Shot& shot = shots_[i];
-    GL(DeleteBuffers(1, &shot.pbo));
+  // Request an attribute location and pushes it to the uniform stack.
+  // The varying location is then accessible thought attrib().
+  bool FindAttrib(const char* _semantic);
 
-    assert(shot.cooldown == 0);  // Must have been processed.
-  }
-}
+  // Get an varying location from the stack at index _index.
+  GLint attrib(int _index) const { return attribs_[_index]; }
 
-void Shooter::Resize(int _width, int _height) {
-  // Early out if not supported.
-  if (!supported_) {
-    return;
-  }
+  // Unblind shader.
+  virtual void Unbind();
 
-  // Process all remaining shots.
-  ProcessAll();
+ protected:
+  // Constructs a shader from _vertex and _fragment glsl sources.
+  // Mutliple source files can be specified using the *count argument.
+  bool BuildFromSource(int _vertex_count, const char** _vertex,
+                       int _fragment_count, const char** _fragment);
 
-  // Resizes all pbos.
-#ifndef __EMSCRIPTEN__
-  for (int i = 0; i < kNumShots; ++i) {
-    Shot& shot = shots_[i];
-    shot.width = _width;
-    shot.height = _height;
-    GL(BindBuffer(GL_PIXEL_PACK_BUFFER, shot.pbo));
-    GL(BufferData(GL_PIXEL_PACK_BUFFER, shot.width * shot.height * 4, 0,
-                  GL_STREAM_READ));
-    assert(shot.cooldown == 0);  // Must have been processed.
-  }
-  GL(BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
-#endif  // __EMSCRIPTEN__
-}
+ private:
+  // Unbind all attribs from GL.
+  void UnbindAttribs();
 
-bool Shooter::Update() { return Process(); }
+  // Shader program
+  GLuint program_;
 
-bool Shooter::Process() {
-  // Early out if not supported.
-  if (!supported_) {
-    return true;
-  }
+  // Vertex and fragment shaders
+  GLuint vertex_;
+  GLuint fragment_;
 
-  // Early out if process stack is empty.
-  for (int i = 0; i < kNumShots; ++i) {
-    Shot& shot = shots_[i];
+  // Uniform locations, in the order they were requested.
+  ozz::vector<GLint> uniforms_;
 
-    // Early out for already processed, or empty shots.
-    if (shot.cooldown == 0) {
-      continue;
-    }
+  // Varying locations, in the order they were requested.
+  ozz::vector<GLint> attribs_;
+};
 
-    // Skip shots that didn't reached the cooldown.
-    if (--shot.cooldown != 0) {
-      continue;
-    }
+class ImmediatePCShader : public Shader {
+ public:
+  ImmediatePCShader() {}
+  virtual ~ImmediatePCShader() {}
 
-    // Processes this shot.
-#ifdef __EMSCRIPTEN__
-    (void)shot_number_;
-#else   // __EMSCRIPTEN__
-    GL(BindBuffer(GL_PIXEL_PACK_BUFFER, shot.pbo));
-    const void* pixels = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
-    if (pixels) {
-      char filename[16];
-      std::snprintf(filename, sizeof(filename), "%06d.tga", shot_number_++);
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<ImmediatePCShader> Build();
 
-      ozz::sample::image::WriteTGA(
-          filename, shot.width, shot.height, image_format_,
-          reinterpret_cast<const uint8_t*>(pixels), false);
-      GL(UnmapBuffer(GL_PIXEL_PACK_BUFFER));
-    }
-    GL(BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
-#endif  // __EMSCRIPTEN__
-  }
-  return true;
-}
+  // Binds the shader.
+  void Bind(const math::Float4x4& _model, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _color_stride,
+            GLsizei _color_offset);
+};
 
-bool Shooter::ProcessAll() {
-  // Reset cooldown to 1 for all "unprocessed" shots, so they will be
-  // "processed".
-  for (int i = 0; i < kNumShots; ++i) {
-    Shot& shot = shots_[i];
-    shot.cooldown = shot.cooldown > 0 ? 1 : 0;
-  }
+class ImmediatePTCShader : public Shader {
+ public:
+  ImmediatePTCShader() {}
+  virtual ~ImmediatePTCShader() {}
 
-  return Process();
-}
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<ImmediatePTCShader> Build();
 
-bool Shooter::Capture(int _buffer) {
-  assert(_buffer == GL_FRONT || _buffer == GL_BACK);
+  // Binds the shader.
+  void Bind(const math::Float4x4& _model, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _tex_stride,
+            GLsizei _tex_offset, GLsizei _color_stride, GLsizei _color_offset);
+};
 
-  // Early out if not supported.
-  if (!supported_) {
-    return true;
-  }
+class PointsShader : public Shader {
+ public:
+  PointsShader() {}
+  virtual ~PointsShader() {}
 
-  // Finds the shot to use for this capture.
-  Shot* shot;
-  for (shot = shots_; shot < shots_ + kNumShots && shot->cooldown != 0;
-       ++shot) {
-  }
-  assert(shot != shots_ + kNumShots);
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<PointsShader> Build();
 
-  // Initializes cooldown.
-  shot->cooldown = kInitialCountDown;
+  // Binds the shader.
+  struct GenericAttrib {
+    GLint color;
+    GLint size;
+  };
+  GenericAttrib Bind(const math::Float4x4& _model,
+                     const math::Float4x4& _view_proj, GLsizei _pos_stride,
+                     GLsizei _pos_offset, GLsizei _color_stride,
+                     GLsizei _color_offset, GLsizei _size_stride,
+                     GLsizei _size_offset, bool _screen_space);
+};
 
-#ifndef __EMSCRIPTEN__
-  // Copy pixels to shot's pbo.
-  GL(ReadBuffer(_buffer));
-  GL(BindBuffer(GL_PIXEL_PACK_BUFFER, shot->pbo));
-  GL(PixelStorei(GL_PACK_ALIGNMENT, 4));
-  GL(ReadPixels(0, 0, shot->width, shot->height, gl_shot_format_,
-                GL_UNSIGNED_BYTE, 0));
-  GL(BindBuffer(GL_PIXEL_PACK_BUFFER, 0));
-#endif  // __EMSCRIPTEN__
+class SkeletonShader : public Shader {
+ public:
+  SkeletonShader() {}
+  virtual ~SkeletonShader() {}
 
-  return true;
-}
+  // Binds the shader.
+  void Bind(const math::Float4x4& _model, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _normal_stride,
+            GLsizei _normal_offset, GLsizei _color_stride,
+            GLsizei _color_offset);
+
+  // Get an attribute location for the join, in cased of instanced rendering.
+  GLint joint_instanced_attrib() const { return attrib(3); }
+
+  // Get an uniform location for the join, in cased of non-instanced rendering.
+  GLint joint_uniform() const { return uniform(2); }
+};
+
+class JointShader : public SkeletonShader {
+ public:
+  JointShader() {}
+  virtual ~JointShader() {}
+
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<JointShader> Build();
+};
+
+class BoneShader : public SkeletonShader {
+ public:
+  BoneShader() {}
+  virtual ~BoneShader() {}
+
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<BoneShader> Build();
+};
+
+class AmbientShader : public Shader {
+ public:
+  AmbientShader() {}
+  virtual ~AmbientShader() {}
+
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<AmbientShader> Build();
+
+  // Binds the shader.
+  void Bind(const math::Float4x4& _model, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _normal_stride,
+            GLsizei _normal_offset, GLsizei _color_stride,
+            GLsizei _color_offset, bool _color_float);
+
+ protected:
+  bool InternalBuild(int _vertex_count, const char** _vertex,
+                     int _fragment_count, const char** _fragment);
+};
+
+class AmbientShaderInstanced : public Shader {
+ public:
+  AmbientShaderInstanced() {}
+  virtual ~AmbientShaderInstanced() {}
+
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<AmbientShaderInstanced> Build();
+
+  // Binds the shader.
+  void Bind(GLsizei _models_offset, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _normal_stride,
+            GLsizei _normal_offset, GLsizei _color_stride,
+            GLsizei _color_offset, bool _color_float);
+
+  virtual void Unbind();
+};
+
+class AmbientTexturedShader : public AmbientShader {
+ public:
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static ozz::unique_ptr<AmbientTexturedShader> Build();
+
+  // Binds the shader.
+  void Bind(const math::Float4x4& _model, const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset, GLsizei _normal_stride,
+            GLsizei _normal_offset, GLsizei _color_stride,
+            GLsizei _color_offset, bool _color_float, GLsizei _uv_stride,
+            GLsizei _uv_offset);
+};
+/*
+class AmbientTexturedShaderInstanced : public AmbientShaderInstanced {
+public:
+
+  // Constructs the shader.
+  // Returns nullptr if shader compilation failed or a valid Shader pointer on
+  // success. The shader must then be deleted using default allocator Delete
+  // function.
+  static AmbientTexturedShaderInstanced* Build();
+
+  // Binds the shader.
+  void Bind(GLsizei _models_offset,
+            const math::Float4x4& _view_proj,
+            GLsizei _pos_stride, GLsizei _pos_offset,
+            GLsizei _normal_stride, GLsizei _normal_offset,
+            GLsizei _color_stride, GLsizei _color_offset,
+            GLsizei _uv_stride, GLsizei _uv_offset);
+};
+*/
 }  // namespace internal
 }  // namespace sample
 }  // namespace ozz
+#endif  // OZZ_SAMPLES_FRAMEWORK_INTERNAL_SHADER_H_

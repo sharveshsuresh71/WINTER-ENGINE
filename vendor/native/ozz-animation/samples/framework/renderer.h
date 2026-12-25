@@ -25,564 +25,189 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "framework/utils.h"
+#ifndef OZZ_SAMPLES_FRAMEWORK_RENDERER_H_
+#define OZZ_SAMPLES_FRAMEWORK_RENDERER_H_
 
-#include <cassert>
-#include <limits>
-
-#include "framework/imgui.h"
-#include "framework/mesh.h"
-#include "ozz/animation/offline/raw_animation.h"
-#include "ozz/animation/offline/raw_skeleton.h"
-#include "ozz/animation/runtime/animation.h"
-#include "ozz/animation/runtime/local_to_model_job.h"
-#include "ozz/animation/runtime/skeleton.h"
-#include "ozz/animation/runtime/skeleton_utils.h"
-#include "ozz/animation/runtime/track.h"
-#include "ozz/base/io/archive.h"
-#include "ozz/base/io/stream.h"
-#include "ozz/base/log.h"
-#include "ozz/base/maths/box.h"
-#include "ozz/base/maths/simd_math.h"
-#include "ozz/base/maths/simd_quaternion.h"
-#include "ozz/base/maths/soa_transform.h"
-#include "ozz/base/memory/allocator.h"
-#include "ozz/geometry/runtime/skinning_job.h"
+#include "ozz/base/platform.h"
+#include "ozz/base/span.h"
 
 namespace ozz {
+namespace animation {
+class Skeleton;
+}
+namespace math {
+struct Float4x4;
+struct Float3;
+struct Box;
+}  // namespace math
 namespace sample {
 
-PlaybackController::PlaybackController()
-    : time_ratio_(0.f),
-      previous_time_ratio_(0.f),
-      playback_speed_(1.f),
-      play_(true),
-      loop_(true) {}
-
-int PlaybackController::Update(const animation::Animation& _animation,
-                               float _dt) {
-  float new_ratio = time_ratio_;
-
-  if (play_) {
-    new_ratio = time_ratio_ + _dt * playback_speed_ / _animation.duration();
-  }
-
-  // Must be called even if time doesn't change, in order to update previous
-  // frame time ratio. Uses set_time_ratio function in order to update
-  // previous_time_ and wrap time value in the unit interval (depending on loop
-  // mode).
-  return set_time_ratio(new_ratio);
-}
-
-int PlaybackController::set_time_ratio(float _ratio) {
-  //  Number of loops completed within _ratio, possibly negative if going
-  //  backward.
-  previous_time_ratio_ = time_ratio_;
-  if (loop_) {
-    // Split into integral and fractional parts.
-    // frac in (-1,1), loopsf is integral part as float
-    float loopsf = 0.0f;
-    float frac = std::modf(_ratio, &loopsf);
-
-    constexpr float eps = 1e-6f;
-    if (std::fabs(frac) < eps) {
-      // Exact integer case: handle 0 separately.
-      if (std::fabs(_ratio) < eps) {
-        // _ratio == 0 -> start of the first loop
-        frac = 0.0f;
-        // loopsf stays 0
-      } else {  // Exact non-zero integer -> end of the previous loop
-        frac = 1.0f;
-        loopsf -= 1.0f;
-      }
-    } else if (frac < 0.0f) {
-      // Normalize negatives into [0,1] by shifting one loop back.
-      frac += 1.0f;
-      loopsf -= 1.0f;
-    }
-
-    time_ratio_ = frac;
-    return static_cast<int>(loopsf);
-  } else {
-    // Clamps in the unit interval [0:1].
-    time_ratio_ = math::Clamp(0.f, _ratio, 1.f);
-    return 0;
-  }
-}
-
-// Gets animation current time.
-float PlaybackController::time_ratio() const { return time_ratio_; }
-
-// Gets animation time of last update.
-float PlaybackController::previous_time_ratio() const {
-  return previous_time_ratio_;
-}
-
-void PlaybackController::Reset() {
-  previous_time_ratio_ = time_ratio_ = 0.f;
-  playback_speed_ = 1.f;
-  play_ = true;
-}
-
-bool PlaybackController::OnGui(const animation::Animation& _animation,
-                               ImGui* _im_gui, bool _enabled,
-                               bool _allow_set_time) {
-  bool time_changed = false;
-
-  if (_im_gui->DoButton(play_ ? "Pause" : "Play", _enabled)) {
-    play_ = !play_;
-  }
-
-  _im_gui->DoCheckBox("Loop", &loop_, _enabled);
-
-  char label[64];
-
-  // Uses a local copy of time_ so that set_time is used to actually apply
-  // changes. Otherwise previous time would be incorrect.
-  float ratio = time_ratio();
-  std::snprintf(label, sizeof(label), "Animation time: %.2f",
-                ratio * _animation.duration());
-  if (_im_gui->DoSlider(label, 0.f, 1.f, &ratio, 1.f,
-                        _enabled && _allow_set_time)) {
-    set_time_ratio(ratio);
-    // Pause the time if slider as moved.
-    play_ = false;
-    time_changed = true;
-  }
-  std::snprintf(label, sizeof(label), "Playback speed: %.2f", playback_speed_);
-  _im_gui->DoSlider(label, -3.f, 3.f, &playback_speed_, 1.f, _enabled);
-
-  // Allow to reset speed if it is not the default value.
-  if (_im_gui->DoButton("Reset playback speed",
-                        playback_speed_ != 1.f && _enabled)) {
-    playback_speed_ = 1.f;
-  }
-  return time_changed;
-}
-
-namespace {
-bool OnRawSkeletonJointGui(
-    ozz::sample::ImGui* _im_gui,
-    ozz::animation::offline::RawSkeleton::Joint::Children* _children,
-    ozz::vector<bool>::iterator* _oc_state) {
-  char label[255];
-
-  bool modified = false;
-  for (size_t i = 0; i < _children->size(); ++i) {
-    ozz::animation::offline::RawSkeleton::Joint& joint = _children->at(i);
-
-    bool opened = *(*_oc_state);
-    ozz::sample::ImGui::OpenClose oc(_im_gui, joint.name.c_str(), &opened);
-    *(*_oc_state)++ = opened;  // Updates state and increment for next joint.
-    if (opened) {
-      // Translation
-      ozz::math::Float3& translation = joint.transform.translation;
-      _im_gui->DoLabel("Translation");
-      snprintf(label, sizeof(label), "x %.2g", translation.x);
-      modified |= _im_gui->DoSlider(label, -1.f, 1.f, &translation.x);
-      snprintf(label, sizeof(label), "y %.2g", translation.y);
-      modified |= _im_gui->DoSlider(label, -1.f, 1.f, &translation.y);
-      snprintf(label, sizeof(label), "z %.2g", translation.z);
-      modified |= _im_gui->DoSlider(label, -1.f, 1.f, &translation.z);
-
-      // Rotation (in euler form)
-      ozz::math::Quaternion& rotation = joint.transform.rotation;
-      _im_gui->DoLabel("Rotation");
-      ozz::math::Float3 euler = ToEuler(rotation) * ozz::math::kRadianToDegree;
-      snprintf(label, sizeof(label), "x %.3g", euler.x);
-      bool euler_modified = _im_gui->DoSlider(label, -180.f, 180.f, &euler.x);
-      snprintf(label, sizeof(label), "y %.3g", euler.y);
-      euler_modified |= _im_gui->DoSlider(label, -180.f, 180.f, &euler.y);
-      snprintf(label, sizeof(label), "z %.3g", euler.z);
-      euler_modified |= _im_gui->DoSlider(label, -180.f, 180.f, &euler.z);
-      if (euler_modified) {
-        modified = true;
-        ozz::math::Float3 euler_rad = euler * ozz::math::kDegreeToRadian;
-        rotation = ozz::math::Quaternion::FromEuler(euler_rad);
-      }
-
-      // Scale (must be uniform and not 0)
-      _im_gui->DoLabel("Scale");
-      ozz::math::Float3& scale = joint.transform.scale;
-      snprintf(label, sizeof(label), "%.2g", scale.x);
-      if (_im_gui->DoSlider(label, -1.f, 1.f, &scale.x)) {
-        modified = true;
-        scale.y = scale.z = scale.x = scale.x != 0.f ? scale.x : .01f;
-      }
-      // Recurse children
-      modified |= OnRawSkeletonJointGui(_im_gui, &joint.children, _oc_state);
-    }
-  }
-  return modified;
-}
-}  // namespace
-
-bool RawSkeletonEditor::OnGui(animation::offline::RawSkeleton* _skeleton,
-                              ImGui* _im_gui) {
-  open_close_states.resize(_skeleton->num_joints(), false);
-
-  ozz::vector<bool>::iterator begin = open_close_states.begin();
-  return OnRawSkeletonJointGui(_im_gui, &_skeleton->roots, &begin);
-}
-
-// Uses LocalToModelJob to compute skeleton model space posture, then forwards
-// to ComputePostureBounds
-math::Box ComputeSkeletonBounds(const animation::Skeleton& _skeleton,
-                                const ozz::math::Float4x4& _transform) {
-  const auto models = ozz::animation::GetRestPoseModelSpace(_skeleton);
-  return ComputePostureBounds(make_span(models), _transform);
-}
-
-// Loop through matrices and collect min and max bounds.
-math::Box ComputePostureBounds(ozz::span<const ozz::math::Float4x4> _models,
-                               const ozz::math::Float4x4& _transform) {
-  // Set a default box.
-  auto bound = ozz::math::Box();
-
-  if (_models.empty()) {
-    return bound;
-  }
-
-  // Loops through matrices and stores min/max.
-  math::SimdFloat4 min =
-      math::simd_float4::Load1(std::numeric_limits<float>::max());
-  math::SimdFloat4 max = -min;
-
-  for (const auto& current : _models) {
-    const auto transform = _transform * current;
-    min = math::Min(min, transform.cols[3]);
-    max = math::Max(max, transform.cols[3]);
-  }
-
-  // Stores in math::Box structure.
-  math::Store3PtrU(min, &bound.min.x);
-  math::Store3PtrU(max, &bound.max.x);
-
-  return bound;
-}
-
-void MultiplySoATransformQuaternion(
-    int _index, const ozz::math::SimdQuaternion& _quat,
-    const ozz::span<ozz::math::SoaTransform>& _transforms) {
-  assert(_index >= 0 && static_cast<size_t>(_index) < _transforms.size() * 4 &&
-         "joint index out of bound.");
-
-  // Convert soa to aos in order to perform quaternion multiplication, and gets
-  // back to soa.
-  ozz::math::SoaTransform& soa_transform_ref = _transforms[_index / 4];
-  ozz::math::SimdQuaternion aos_quats[4];
-  ozz::math::Transpose4x4(&soa_transform_ref.rotation.x, &aos_quats->xyzw);
-
-  ozz::math::SimdQuaternion& aos_quat_ref = aos_quats[_index & 3];
-  aos_quat_ref = aos_quat_ref * _quat;
-
-  ozz::math::Transpose4x4(&aos_quats->xyzw, &soa_transform_ref.rotation.x);
-}
-
-bool LoadSkeleton(const char* _filename, ozz::animation::Skeleton* _skeleton) {
-  assert(_filename && _skeleton);
-  ozz::log::Out() << "Loading skeleton archive " << _filename << "."
-                  << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open skeleton file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-  if (!archive.TestTag<ozz::animation::Skeleton>()) {
-    ozz::log::Err() << "Failed to load skeleton instance from file "
-                    << _filename << "." << std::endl;
-    return false;
-  }
-
-  // Once the tag is validated, reading cannot fail.
-  {
-    ProfileFctLog profile{"Skeleton loading time"};
-    archive >> *_skeleton;
-  }
-  return true;
-}
-
-bool LoadAnimation(const char* _filename,
-                   ozz::animation::Animation* _animation) {
-  assert(_filename && _animation);
-  ozz::log::Out() << "Loading animation archive: " << _filename << "."
-                  << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open animation file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-  if (!archive.TestTag<ozz::animation::Animation>()) {
-    ozz::log::Err() << "Failed to load animation instance from file "
-                    << _filename << "." << std::endl;
-    return false;
-  }
-
-  // Once the tag is validated, reading cannot fail.
-  {
-    ProfileFctLog profile{"Animation loading time"};
-    archive >> *_animation;
-  }
-
-  return true;
-}
-
-bool LoadRawAnimation(const char* _filename,
-                      ozz::animation::offline::RawAnimation* _animation) {
-  assert(_filename && _animation);
-  ozz::log::Out() << "Loading raw animation archive: " << _filename << "."
-                  << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open raw animation file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-  if (!archive.TestTag<ozz::animation::offline::RawAnimation>()) {
-    ozz::log::Err() << "Failed to load raw animation instance from file "
-                    << _filename << "." << std::endl;
-    return false;
-  }
-
-  // Once the tag is validated, reading cannot fail.
-  {
-    ProfileFctLog profile{"RawAnimation loading time"};
-    archive >> *_animation;
-  }
-
-  return true;
-}
-
-namespace {
-template <typename _Track>
-bool LoadTrackImpl(const char* _filename, _Track* _track) {
-  assert(_filename && _track);
-  ozz::log::Out() << "Loading track archive: " << _filename << "." << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open track file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-  if (!archive.TestTag<_Track>()) {
-    ozz::log::Err() << "Failed to load float track instance from file "
-                    << _filename << "." << std::endl;
-    return false;
-  }
-
-  // Once the tag is validated, reading cannot fail.
-  {
-    ProfileFctLog profile{"Track loading time"};
-    archive >> *_track;
-  }
-
-  return true;
-}
-}  // namespace
-
-bool LoadTrack(const char* _filename, ozz::animation::FloatTrack* _track) {
-  return LoadTrackImpl(_filename, _track);
-}
-bool LoadTrack(const char* _filename, ozz::animation::Float2Track* _track) {
-  return LoadTrackImpl(_filename, _track);
-}
-bool LoadTrack(const char* _filename, ozz::animation::Float3Track* _track) {
-  return LoadTrackImpl(_filename, _track);
-}
-bool LoadTrack(const char* _filename, ozz::animation::Float4Track* _track) {
-  return LoadTrackImpl(_filename, _track);
-}
-bool LoadTrack(const char* _filename, ozz::animation::QuaternionTrack* _track) {
-  return LoadTrackImpl(_filename, _track);
-}
-
-bool LoadMesh(const char* _filename, ozz::sample::Mesh* _mesh) {
-  assert(_filename && _mesh);
-  ozz::log::Out() << "Loading mesh archive: " << _filename << "." << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open mesh file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-  if (!archive.TestTag<ozz::sample::Mesh>()) {
-    ozz::log::Err() << "Failed to load mesh instance from file " << _filename
-                    << "." << std::endl;
-    return false;
-  }
-
-  // Once the tag is validated, reading cannot fail.
-  {
-    ProfileFctLog profile{"Mesh loading time"};
-    archive >> *_mesh;
-  }
-
-  return true;
-}
-
-bool LoadMeshes(const char* _filename,
-                ozz::vector<ozz::sample::Mesh>* _meshes) {
-  assert(_filename && _meshes);
-  ozz::log::Out() << "Loading meshes archive: " << _filename << "."
-                  << std::endl;
-  ozz::io::File file(_filename, "rb");
-  if (!file.opened()) {
-    ozz::log::Err() << "Failed to open mesh file " << _filename << "."
-                    << std::endl;
-    return false;
-  }
-  ozz::io::IArchive archive(&file);
-
-  {
-    ProfileFctLog profile{"Meshes loading time"};
-    while (archive.TestTag<ozz::sample::Mesh>()) {
-      _meshes->resize(_meshes->size() + 1);
-      archive >> _meshes->back();
-    }
-  }
-
-  return true;
-}
-
-namespace {
-// Moller-Trumbore intersection algorithm
-// https://en.wikipedia.org/wiki/M%C3%B6ller%E2%80%93Trumbore_intersection_algorithm
-bool RayIntersectsTriangle(const ozz::math::Float3& _ray_origin,
-                           const ozz::math::Float3& _ray_direction,
-                           const ozz::math::Float3& _p0,
-                           const ozz::math::Float3& _p1,
-                           const ozz::math::Float3& _p2,
-                           ozz::math::Float3* _intersect,
-                           ozz::math::Float3* _normal) {
-  const float kEpsilon = 0.0000001f;
-
-  const ozz::math::Float3 edge1 = _p1 - _p0;
-  const ozz::math::Float3 edge2 = _p2 - _p0;
-  const ozz::math::Float3 h = Cross(_ray_direction, edge2);
-
-  const float a = Dot(edge1, h);
-  if (a > -kEpsilon && a < kEpsilon) {
-    return false;  // This ray is parallel to this triangle.
-  }
-
-  const float inv_a = 1.f / a;
-  const ozz::math::Float3 s = _ray_origin - _p0;
-  const float u = Dot(s, h) * inv_a;
-  if (u < 0.f || u > 1.f) {
-    return false;
-  }
-
-  const ozz::math::Float3 q = Cross(s, edge1);
-  const float v = ozz::math::Dot(_ray_direction, q) * inv_a;
-  if (v < 0.f || u + v > 1.f) {
-    return false;
-  }
-
-  // At this stage we can compute t to find out where the intersection point is
-  // on the line.
-  const float t = Dot(edge2, q) * inv_a;
-
-  if (t > kEpsilon) {  // Ray intersection
-    *_intersect = _ray_origin + _ray_direction * t;
-    *_normal = Normalize(Cross(edge1, edge2));
-    return true;
-  } else {  // This means that there is a line intersection but not a ray
-            // intersection.
-    return false;
-  }
-}
-}  // namespace
-
-bool RayIntersectsMesh(const ozz::math::Float3& _ray_origin,
-                       const ozz::math::Float3& _ray_direction,
-                       const ozz::sample::Mesh& _mesh,
-                       ozz::math::Float3* _intersect,
-                       ozz::math::Float3* _normal) {
-  assert(_mesh.parts.size() == 1 && !_mesh.skinned());
-
-  bool intersected = false;
-  ozz::math::Float3 intersect, normal;
-  const float* vertices = array_begin(_mesh.parts[0].positions);
-  const uint16_t* indices = array_begin(_mesh.triangle_indices);
-  for (int i = 0; i < _mesh.triangle_index_count(); i += 3) {
-    const float* pf0 = vertices + indices[i + 0] * 3;
-    const float* pf1 = vertices + indices[i + 1] * 3;
-    const float* pf2 = vertices + indices[i + 2] * 3;
-    ozz::math::Float3 lcl_intersect, lcl_normal;
-    if (RayIntersectsTriangle(_ray_origin, _ray_direction,
-                              ozz::math::Float3(pf0[0], pf0[1], pf0[2]),
-                              ozz::math::Float3(pf1[0], pf1[1], pf1[2]),
-                              ozz::math::Float3(pf2[0], pf2[1], pf2[2]),
-                              &lcl_intersect, &lcl_normal)) {
-      // Is it closer to start point than the previous intersection.
-      if (!intersected || LengthSqr(lcl_intersect - _ray_origin) <
-                              LengthSqr(intersect - _ray_origin)) {
-        intersect = lcl_intersect;
-        normal = lcl_normal;
-      }
-      intersected = true;
-    }
-  }
-
-  // Copy output
-  if (intersected) {
-    if (_intersect) {
-      *_intersect = intersect;
-    }
-    if (_normal) {
-      *_normal = normal;
-    }
-  }
-  return intersected;
-}
-
-bool RayIntersectsMeshes(const ozz::math::Float3& _ray_origin,
-                         const ozz::math::Float3& _ray_direction,
-                         const ozz::span<const ozz::sample::Mesh>& _meshes,
-                         ozz::math::Float3* _intersect,
-                         ozz::math::Float3* _normal) {
-  bool intersected = false;
-  ozz::math::Float3 intersect, normal;
-  for (size_t i = 0; i < _meshes.size(); ++i) {
-    ozz::math::Float3 lcl_intersect, lcl_normal;
-    if (RayIntersectsMesh(_ray_origin, _ray_direction, _meshes[i],
-                          &lcl_intersect, &lcl_normal)) {
-      // Is it closer to start point than the previous intersection.
-      if (!intersected || LengthSqr(lcl_intersect - _ray_origin) <
-                              LengthSqr(intersect - _ray_origin)) {
-        intersect = lcl_intersect;
-        normal = lcl_normal;
-      }
-      intersected = true;
-    }
-  }
-
-  // Copy output
-  if (intersected) {
-    if (_intersect) {
-      *_intersect = intersect;
-    }
-    if (_normal) {
-      *_normal = normal;
-    }
-  }
-  return intersected;
-}
-
-ProfileFctLog::ProfileFctLog(const char* _name)
-    : name_{_name}, begin_{clock::now()} {}
-
-ProfileFctLog::~ProfileFctLog() {
-  std::chrono::duration<float, std::milli> duration = clock::now() - begin_;
-  ozz::log::Out() << name_ << ": " << duration.count() << "ms" << std::endl;
-}
-
+// Sample framework mesh type.
+struct Mesh;
+
+// Defines render Color structure.
+struct Color {
+  float r, g, b, a;
+};
+
+// Color constants.
+static const Color kRed = {1, 0, 0, 1};
+static const Color kGreen = {0, 1, 0, 1};
+static const Color kBlue = {0, 0, 1, 1};
+static const Color kWhite = {1, 1, 1, 1};
+static const Color kYellow = {1, 1, 0, 1};
+static const Color kMagenta = {1, 0, 1, 1};
+static const Color kCyan = {0, 1, 1, 1};
+static const Color kGrey = {.5f, .5f, .5f, 1};
+static const Color kBlack = {.5f, .5f, .5f, 1};
+
+// Defines renderer abstract interface.
+class Renderer {
+ public:
+  // Declares a virtual destructor to allow proper destruction.
+  virtual ~Renderer() {}
+
+  // Initializes he renderer.
+  // Return true on success.
+  virtual bool Initialize() = 0;
+
+  // Renders coordinate system axes: X in red, Y in green and W in blue.
+  // Axes size is given by _scale argument.
+  virtual bool DrawAxes(const ozz::math::Float4x4& _transform) = 0;
+
+  // Renders a square grid of _cell_count cells width, where each square cell
+  // has a size of _cell_size.
+  virtual bool DrawGrid(int _cell_count, float _cell_size) = 0;
+
+  // Renders a skeleton in its rest pose posture.
+  virtual bool DrawSkeleton(const animation::Skeleton& _skeleton,
+                            const ozz::math::Float4x4& _transform,
+                            bool _draw_joints = true) = 0;
+
+  // Renders a skeleton at the specified _position in the posture given by model
+  // space _matrices.
+  // Returns true on success, or false if _matrices range does not match with
+  // the _skeleton.
+  virtual bool DrawPosture(const animation::Skeleton& _skeleton,
+                           ozz::span<const ozz::math::Float4x4> _matrices,
+                           const ozz::math::Float4x4& _transform,
+                           bool _draw_joints = true) = 0;
+
+  // Renders points.
+  // _sizes and _colors must be either of ize 1 or equal to _positions' size.
+  // If _screen_space is true, then points size is fixed in screen-space,
+  // otherwise it changes with screen depth.
+  virtual bool DrawPoints(const ozz::span<const float>& _positions,
+                          const ozz::span<const float>& _sizes,
+                          const ozz::span<const Color>& _colors,
+                          const ozz::math::Float4x4& _transform,
+                          bool _screen_space = false) = 0;
+
+  // Renders a wired box at a specified location.
+  virtual bool DrawBoxIm(const ozz::math::Box& _box,
+                         const ozz::math::Float4x4& _transform,
+                         const Color& _color) = 0;
+
+  // Renders a box at a specified location.
+  // The 2 slots of _colors array respectively defines color of the filled
+  // faces and color of the box outlines.
+  virtual bool DrawBoxIm(const ozz::math::Box& _box,
+                         const ozz::math::Float4x4& _transform,
+                         const Color _colors[2]) = 0;
+
+  // Renders shaded boxes at specified locations.
+  virtual bool DrawBoxShaded(const ozz::math::Box& _box,
+                             ozz::span<const ozz::math::Float4x4> _transforms,
+                             const Color& _color) = 0;
+
+  // Renders a sphere at a specified location.
+  virtual bool DrawSphereIm(float _radius,
+                            const ozz::math::Float4x4& _transform,
+                            const Color& _color) = 0;
+
+  // Renders shaded spheres at specified locations.
+  virtual bool DrawSphereShaded(
+      float _radius, ozz::span<const ozz::math::Float4x4> _transforms,
+      const Color& _color) = 0;
+
+  struct Options {
+    bool triangles;  // Show triangles mesh.
+    bool texture;    // Show texture (default checkered texture).
+    bool vertices;   // Show vertices as points.
+    bool normals;    // Show normals.
+    bool tangents;   // Show tangents.
+    bool binormals;  // Show binormals, computed from the normal and tangent.
+    bool colors;     // Show vertex colors.
+    bool wireframe;  // Show vertex colors.
+    bool skip_skinning;  // Show texture (default checkered texture).
+
+    Options()
+        : triangles(true),
+          texture(false),
+          vertices(false),
+          normals(false),
+          tangents(false),
+          binormals(false),
+          colors(false),
+          wireframe(false),
+          skip_skinning(false) {}
+
+    Options(bool _triangles, bool _texture, bool _vertices, bool _normals,
+            bool _tangents, bool _binormals, bool _colors, bool _wireframe,
+            bool _skip_skinning)
+        : triangles(_triangles),
+          texture(_texture),
+          vertices(_vertices),
+          normals(_normals),
+          tangents(_tangents),
+          binormals(_binormals),
+          colors(_colors),
+          wireframe(_wireframe),
+          skip_skinning(_skip_skinning) {}
+  };
+
+  // Renders a skinned mesh at a specified location.
+  virtual bool DrawSkinnedMesh(const Mesh& _mesh,
+                               const span<math::Float4x4> _skinning_matrices,
+                               const ozz::math::Float4x4& _transform,
+                               const Options& _options = Options()) = 0;
+
+  // Renders a mesh at a specified location.
+  virtual bool DrawMesh(const Mesh& _mesh,
+                        const ozz::math::Float4x4& _transform,
+                        const Options& _options = Options()) = 0;
+
+  // Renders a lines. Vertices 0 and 1 are considered a line. Vertices 2 and 3
+  // are considered a line. And so on. If the user specifies a non-even number
+  // of vertices, then the extra vertex is ignored.
+  virtual bool DrawLines(ozz::span<const math::Float3> _vertices,
+                         const Color& _color,
+                         const ozz::math::Float4x4& _transform) = 0;
+
+  // Renders a line strip. Adjacent vertices are considered lines. Thus, if you
+  // pass n vertices, you will get n-1 lines. If the user only specifies 1
+  // vertex, the drawing command is ignored (still valid).
+  virtual bool DrawLineStrip(ozz::span<const math::Float3> _vertices,
+                             const Color& _color,
+                             const ozz::math::Float4x4& _transform) = 0;
+
+  // Renders vectors, defined by their starting point and a direction.
+  virtual bool DrawVectors(ozz::span<const float> _positions,
+                           size_t _positions_stride,
+                           ozz::span<const float> _directions,
+                           size_t _directions_stride, int _num_vectors,
+                           float _vector_length, const Color& _color,
+                           const ozz::math::Float4x4& _transform) = 0;
+
+  // Compute binormals from normals and tangents, before displaying them.
+  virtual bool DrawBinormals(
+      ozz::span<const float> _positions, size_t _positions_stride,
+      ozz::span<const float> _normals, size_t _normals_stride,
+      ozz::span<const float> _tangents, size_t _tangents_stride,
+      ozz::span<const float> _handenesses, size_t _handenesses_stride,
+      int _num_vectors, float _vector_length, const Color& _color,
+      const ozz::math::Float4x4& _transform) = 0;
+};
 }  // namespace sample
 }  // namespace ozz
+#endif  // OZZ_SAMPLES_FRAMEWORK_RENDERER_H_

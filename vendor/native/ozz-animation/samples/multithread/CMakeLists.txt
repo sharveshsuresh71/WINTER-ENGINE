@@ -1,24 +1,64 @@
-# Ozz-animation sample: Parallelized animation update using c++11 `std::async`
+if(EMSCRIPTEN)
+  return()
+endif()
 
-## Description
+# Sample requires thread libraries
+find_package(Threads)
+if (NOT Threads_FOUND)
+  message("Multithread sample discarded because threading libraries aren't available.")
+  return()
+endif()
 
-The sample takes advantage of ozz jobs thread-safety to distribute sampling and local-to-model jobs across multiple threads. It uses c++11 std::async API to implement a parallel-for loop over all computation tasks. 
-User can tweak the number of characters and the maximum number of characters per task. Animation control is automatically handled by the sample for all characters.
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/pab/skeleton.ozz"
+          "${ozz_media_directory}/bin/pab/walk.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/skeleton.ozz" "./media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/pab/walk.ozz" "./media/animation.ozz"
+  VERBATIM)
 
-## Concept
+add_executable(sample_multithread
+  sample_multithread.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/animation.ozz")
+target_link_libraries(sample_multithread
+  sample_framework
+  ${CMAKE_THREAD_LIBS_INIT})
+target_copy_shared_libraries(sample_multithread)
 
-All ozz jobs are thread-safe: `ozz::animation::SamplingJob`, `ozz::animation::BlendingJob`, `ozz::animation::LocalToModelJob`... This is an effect of the data-driven architecture, which makes a clear distinction between data and processes (aka jobs). Jobs' execution can thus be distributed to multiple threads safely, as long as the data provided as inputs and outputs do not create any race conditions.
-As a proof of concept, this sample uses a naive strategy: All characters' update (execution of their sampling and local-to-model stages, as demonstrated in playback sample) are distributed using a parallel-for loop, every frame. During initialization, every character is allocated all the data required for their own update, eliminating any dependency and race condition risk.
+set_target_properties(sample_multithread
+  PROPERTIES FOLDER "samples")
 
-The parallel-for recursively splits the range of characters to process into subranges, to the point such that subrange is small enough (less than a predefined number of characters). The sample also implement a small trick in order to get the number of threads (from crt thread pool) that were used during the parallel-for execution.
+if(EMSCRIPTEN)
+  target_compile_options(sample_multithread PRIVATE "-s USE_PTHREADS=1")
 
-## Sample usage
+  # Resource files are embedded to the output file with emscripten
+  target_link_options(sample_multithread PRIVATE
+    "-s TOTAL_MEMORY=100663296" "-s USE_PTHREADS=1" "--embed-file media" "--embed-file README.md")
 
-The sample allows to switch multi-threading on/off and set the maximum number of characters that can be updated per task.
-The number of characters can also be set from the GUI.
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_multithread.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_multithread.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_multithread.wasm
+    DESTINATION bin/samples/multithread)
+else()
+  install(TARGETS sample_multithread DESTINATION bin/samples/multithread)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/multithread)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/multithread)
+endif(EMSCRIPTEN)
 
-## Implementation
-
-1. This sample extends "playback" sample, and uses the same procedure to load skeleton and animation objects.
-2. For each character, allocates runtime buffers (local-space transforms of type `ozz::math::SoaTransform`, model-space matrices of type `ozz::math::Float4x4`) with the number of elements required for the skeleton, and a sampling context (`ozz::animation::SamplingJob::Context`). Only the skeleton and the animation are shared amongst all characters, as they are read only objects, not modified during jobs execution.
-3. Update function uses a parallel-for loop to split up characters' update loop amongst `std::async` tasks (sampling and local-to-model jobs execution), allowing all characters' update to be executed in concurrent batches.
+add_test(NAME sample_multithread COMMAND sample_multithread "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_multithread_path COMMAND sample_multithread "--skeleton=media/skeleton.ozz" "--animation=media/animation.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_multithread_invalid_skeleton_path COMMAND sample_multithread "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_multithread_invalid_skeleton_path PROPERTIES WILL_FAIL true)
+add_test(NAME sample_multithread_invalid_animation_path1 COMMAND sample_multithread "--animation1=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_multithread_invalid_animation_path1 PROPERTIES WILL_FAIL true)
+add_test(NAME sample_multithread_invalid_animation_path2 COMMAND sample_multithread "--animation2=media/bad_animation.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_multithread_invalid_animation_path2 PROPERTIES WILL_FAIL true)

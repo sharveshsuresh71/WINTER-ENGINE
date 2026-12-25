@@ -25,51 +25,151 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/runtime/skeleton.h"
-
 #include "gtest/gtest.h"
+#include "ozz/animation/runtime/motion_blending_job.h"
+#include "ozz/base/maths/gtest_math_helper.h"
+#include "ozz/base/maths/transform.h"
 
-#include "ozz/base/io/archive.h"
-#include "ozz/base/io/stream.h"
+using ozz::animation::MotionBlendingJob;
 
-#include "ozz/base/log.h"
-#include "ozz/options/options.h"
+TEST(Validate, MotionBlendingJob) {
+  MotionBlendingJob job;
+  EXPECT_FALSE(job.Validate());
+  EXPECT_FALSE(job.Run());
 
-OZZ_OPTIONS_DECLARE_STRING(file, "Specifies input file", "", true)
-OZZ_OPTIONS_DECLARE_INT(joints, "Number of joints", 0, true)
-OZZ_OPTIONS_DECLARE_STRING(root_name, "Name of the root joint", "", true)
+  ozz::math::Transform output;
+  job.output = &output;
+  EXPECT_TRUE(job.Validate());
 
-int main(int _argc, char** _argv) {
-  // Parses arguments.
-  testing::InitGoogleTest(&_argc, _argv);
-  ozz::options::ParseResult parse_result = ozz::options::ParseCommandLine(
-      _argc, _argv, "1.0",
-      "Test Skeleton archive versioning retrocompatibility");
-  if (parse_result != ozz::options::kSuccess) {
-    return parse_result == ozz::options::kExitSuccess ? EXIT_SUCCESS
-                                                      : EXIT_FAILURE;
-  }
+  MotionBlendingJob::Layer layers[2];
+  job.layers = layers;
+  EXPECT_FALSE(job.Validate());
 
-  return RUN_ALL_TESTS();
+  ozz::math::Transform transforms[2];
+  layers[0].delta = &transforms[0];
+  EXPECT_FALSE(job.Validate());
+
+  layers[1].delta = &transforms[1];
+  EXPECT_TRUE(job.Validate());
 }
 
-TEST(Versioning, SkeletonSerialize) {
-  // Open the file.
-  const char* filename = OPTIONS_file;
-  ozz::io::File file(filename, "rb");
-  ASSERT_TRUE(file.opened());
+TEST(Empty, MotionBlendingJob) {
+  MotionBlendingJob job;
+  ozz::math::Transform output;
+  job.output = &output;
 
-  // Open archive and test object tag.
-  ozz::io::IArchive archive(&file);
-  ASSERT_TRUE(archive.TestTag<ozz::animation::Skeleton>());
+  EXPECT_TRUE(job.Run());
 
-  // Read the object.
-  ozz::animation::Skeleton skeleton;
-  archive >> skeleton;
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+}
 
-  // More testing
-  EXPECT_EQ(skeleton.num_joints(), OPTIONS_joints);
-  if (skeleton.num_joints()) {
-    EXPECT_STREQ(skeleton.joint_names()[0], OPTIONS_root_name);
-  }
+TEST(Run, MotionBlendingJob) {
+  MotionBlendingJob job;
+  ozz::math::Transform output;
+  job.output = &output;
+
+  // No layer
+  EXPECT_TRUE(job.Run());
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // With layers
+  ozz::math::Transform transforms[2];
+
+  transforms[0].translation = {2.f, 0.f, 0.f};
+  transforms[0].rotation = {.70710677f, 0.f, 0.f, .70710677f};
+
+  transforms[1].translation = {0.f, 0.f, 3.f};
+  transforms[1].rotation = {-0.f, -.70710677f, -0.f, -.70710677f};
+
+  MotionBlendingJob::Layer layers[2];
+  layers[0].delta = &transforms[0];
+  layers[1].delta = &transforms[1];
+  job.layers = layers;
+
+  // 0 weights
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, 0.f, 0.f, 0.f, 1.f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // One non 0 weights
+  layers[0].weight = .8f;
+  layers[1].weight = 0.f;
+
+  EXPECT_TRUE(job.Run());
+
+  // Renormalization means that the output will not be the same as the input
+  EXPECT_FLOAT3_EQ(output.translation, 2.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // one negative weights
+  layers[0].weight = .8f;
+  layers[1].weight = -1.f;
+
+  EXPECT_TRUE(job.Run());
+
+  // Renormalization means that the output will not be the same as the input
+  EXPECT_FLOAT3_EQ(output.translation, 2.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .70710677f, 0.f, 0.f, .70710677f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Two non 0 weights
+  layers[0].weight = .8f;
+  layers[1].weight = .2f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Non normalized weights
+  layers[0].weight = 8.f;
+  layers[1].weight = 2.f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Non normalized weights
+  layers[0].weight = .08f;
+  layers[1].weight = .02f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 2.134313f, 0.f, .533578f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // 0 length translation
+  transforms[0].translation = {0.f, 0.f, 0.f};
+  transforms[1].translation = {0.f, 0.f, 2.f};
+  layers[0].weight = .8f;
+  layers[1].weight = .2f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, .4f);
+  EXPECT_QUATERNION_EQ(output.rotation, .6172133f, .1543033f, 0.f, .7715167f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
+
+  // Opposed translations
+  transforms[0].translation = {0.f, 0.f, -2.f};
+  transforms[1].translation = {0.f, 0.f, 2.f};
+  layers[0].weight = 1.f;
+  layers[1].weight = 1.f;
+
+  EXPECT_TRUE(job.Run());
+
+  EXPECT_FLOAT3_EQ(output.translation, 0.f, 0.f, 0.f);
+  EXPECT_QUATERNION_EQ(output.rotation, .408248f, .408248f, 0.f, .816496f);
+  EXPECT_FLOAT3_EQ(output.scale, 1.f, 1.f, 1.f);
 }

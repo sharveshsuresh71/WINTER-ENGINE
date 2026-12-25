@@ -25,168 +25,215 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "ozz/animation/offline/track_builder.h"
+#include "ozz/animation/offline/raw_animation_utils.h"
 
-#include <cassert>
-#include <cmath>
-#include <cstring>
+#include <algorithm>
 #include <limits>
+#include <numeric>
 
-#include "ozz/animation/offline/raw_track.h"
-#include "ozz/animation/runtime/track.h"
-#include "ozz/base/memory/allocator.h"
+#include "ozz/animation/runtime/skeleton.h"
 
 namespace ozz {
 namespace animation {
 namespace offline {
 
+// Translation interpolation method.
+// This must be the same Lerp as the one used by the sampling job.
+math::Float3 LerpTranslation(const math::Float3& _a, const math::Float3& _b,
+                             float _alpha) {
+  return math::Lerp(_a, _b, _alpha);
+}
+
+// Rotation interpolation method.
+// This must be the same Lerp as the one used by the sampling job.
+// The goal is to take the shortest path between _a and _b. This code replicates
+// this behavior that is actually not done at runtime, but when building the
+// animation.
+math::Quaternion LerpRotation(const math::Quaternion& _a,
+                              const math::Quaternion& _b, float _alpha) {
+  // Finds the shortest path. This is done by the AnimationBuilder for runtime
+  // animations.
+  const float dot = _a.x * _b.x + _a.y * _b.y + _a.z * _b.z + _a.w * _b.w;
+  return math::NLerp(_a, dot < 0.f ? -_b : _b, _alpha);  // _b an -_b are the
+                                                         // same rotation.
+}
+
+// Scale interpolation method.
+// This must be the same Lerp as the one used by the sampling job.
+math::Float3 LerpScale(const math::Float3& _a, const math::Float3& _b,
+                       float _alpha) {
+  return math::Lerp(_a, _b, _alpha);
+}
+
 namespace {
 
-template <typename _RawTrack>
-void PatchBeginEndKeys(const _RawTrack& _input,
-                       typename _RawTrack::Keyframes* keyframes) {
-  if (_input.keyframes.empty()) {
-    // Empty (identity) is supported during sampling.
-  } else if (_input.keyframes.size() < 2) {  // Constant
-    const typename _RawTrack::Keyframe& src_key = _input.keyframes.front();
-    const typename _RawTrack::Keyframe begin = {RawTrackInterpolation::kLinear,
-                                                0.f, src_key.value};
-    keyframes->push_back(begin);
+// The next functions are used to sample a RawAnimation. This feature is not
+// part of ozz sdk, as RawAnimation is a intermediate format used to build the
+// runtime animation.
+
+// Less comparator, used by search algorithm to walk through track sorted
+// keyframes
+template <typename _Key>
+bool Less(const _Key& _left, const _Key& _right) {
+  return _left.time < _right.time;
+}
+
+// Samples a component (translation, rotation or scale) of a track.
+template <typename _Track, typename _Lerp>
+typename _Track::value_type::Value SampleComponent(const _Track& _track,
+                                                   const _Lerp& _lerp,
+                                                   float _time) {
+  if (_track.size() == 0) {
+    // Return identity if there's no key for this track.
+    return _Track::value_type::identity();
+  } else if (_time <= _track.front().time) {
+    // Returns the first keyframe if _time is before the first keyframe.
+    return _track.front().value;
+  } else if (_time >= _track.back().time) {
+    // Returns the last keyframe if _time is before the last keyframe.
+    return _track.back().value;
   } else {
-    // Copy all source data.
-    // Push an initial and last keys if they don't exist.
-    if (_input.keyframes.front().ratio != 0.f) {
-      const typename _RawTrack::Keyframe& src_key = _input.keyframes.front();
-      const typename _RawTrack::Keyframe begin = {
-          RawTrackInterpolation::kLinear, 0.f, src_key.value};
-      keyframes->push_back(begin);
-    }
-    for (size_t i = 0; i < _input.keyframes.size(); ++i) {
-      keyframes->push_back(_input.keyframes[i]);
-    }
-    if (_input.keyframes.back().ratio != 1.f) {
-      const typename _RawTrack::Keyframe& src_key = _input.keyframes.back();
-      const typename _RawTrack::Keyframe end = {RawTrackInterpolation::kLinear,
-                                                1.f, src_key.value};
-      keyframes->push_back(end);
-    }
+    // Needs to interpolate the 2 keyframes before and after _time.
+    assert(_track.size() >= 2);
+    // First find the 2 keys.
+    const typename _Track::value_type cmp = {_time,
+                                             _Track::value_type::identity()};
+    typename _Track::const_pointer it =
+        std::lower_bound(array_begin(_track), array_end(_track), cmp,
+                         Less<typename _Track::value_type>);
+    assert(it > array_begin(_track) && it < array_end(_track));
+
+    // Then interpolate them at t = _time.
+    const typename _Track::const_reference right = it[0];
+    const typename _Track::const_reference left = it[-1];
+    const float alpha = (_time - left.time) / (right.time - left.time);
+    return _lerp(left.value, right.value, alpha);
   }
 }
 
-template <typename _Keyframes>
-void Fixup(_Keyframes* _keyframes) {
-  // Nothing to do by default.
-  (void)_keyframes;
+void SampleTrack_NoValidate(const RawAnimation::JointTrack& _track, float _time,
+                            ozz::math::Transform* _transform) {
+  _transform->translation =
+      SampleComponent(_track.translations, LerpTranslation, _time);
+  _transform->rotation = SampleComponent(_track.rotations, LerpRotation, _time);
+  _transform->scale = SampleComponent(_track.scales, LerpScale, _time);
 }
 }  // namespace
 
-// Ensures _input's validity and allocates _animation.
-// An animation needs to have at least two key frames per joint, the first at
-// t = 0 and the last at t = 1. If at least one of those keys are not
-// in the RawAnimation then the builder creates it.
-template <typename _RawTrack, typename _Track>
-unique_ptr<_Track> TrackBuilder::Build(const _RawTrack& _input) const {
-  // Tests _raw_animation validity.
-  if (!_input.Validate()) {
-    return unique_ptr<_Track>();
+bool SampleTrack(const RawAnimation::JointTrack& _track, float _time,
+                 ozz::math::Transform* _transform) {
+  if (!_track.Validate(std::numeric_limits<float>::infinity())) {
+    return false;
   }
 
-  // Everything is fine, allocates and fills the animation.
-  // Nothing can fail now.
-  unique_ptr<_Track> track = make_unique<_Track>();
+  SampleTrack_NoValidate(_track, _time, _transform);
+  return true;
+}
 
-  // Copy data to temporary prepared data structure
-  typename _RawTrack::Keyframes keyframes;
-  // Guessing a worst size to avoid realloc.
-  const size_t worst_size =
-      _input.keyframes.size() * 2 +  // * 2 in case all keys are kStep
-      2;                             // + 2 for first and last keys
-  keyframes.reserve(worst_size);
-
-  // Ensure there's a key frame at the start and end of the track (required for
-  // sampling).
-  PatchBeginEndKeys(_input, &keyframes);
-
-  // Fixup values, ex: successive opposite quaternions that would fail to take
-  // the shortest path during the normalized-lerp.
-  Fixup(&keyframes);
-
-  // Allocates output track.
-  const size_t name_len = _input.name.size();
-  track->Allocate(keyframes.size(), _input.name.size());
-
-  // Copy all keys to output.
-  assert(keyframes.size() == track->ratios_.size() &&
-         keyframes.size() == track->values_.size() &&
-         keyframes.size() <= track->steps_.size() * 8);
-  memset(track->steps_.data(), 0, track->steps_.size_bytes());
-  for (size_t i = 0; i < keyframes.size(); ++i) {
-    const typename _RawTrack::Keyframe& src_key = keyframes[i];
-    track->ratios_[i] = src_key.ratio;
-    track->values_[i] = src_key.value;
-    track->steps_[i / 8] |=
-        (src_key.interpolation == RawTrackInterpolation::kStep) << (i & 7);
+bool SampleAnimation(const RawAnimation& _animation, float _time,
+                     const span<ozz::math::Transform>& _transforms) {
+  if (!_animation.Validate()) {
+    return false;
+  }
+  if (_animation.tracks.size() > _transforms.size()) {
+    return false;
   }
 
-  // Copy track's name.
-  if (name_len) {
-    strcpy(track->name_, _input.name.c_str());
+  // Samples each track.
+  for (size_t i = 0; i < _animation.tracks.size(); ++i) {
+    SampleTrack_NoValidate(_animation.tracks[i], _time,
+                           _transforms.begin() + i);
   }
 
-  return track;  // Success.
+  // Fills remaining transforms with identity.
+  for (size_t i = _animation.tracks.size(); i < _transforms.size(); ++i) {
+    _transforms[i] = ozz::math::Transform::identity();
+  }
+  return true;
 }
 
-unique_ptr<FloatTrack> TrackBuilder::operator()(
-    const RawFloatTrack& _input) const {
-  return Build<RawFloatTrack, FloatTrack>(_input);
-}
-unique_ptr<Float2Track> TrackBuilder::operator()(
-    const RawFloat2Track& _input) const {
-  return Build<RawFloat2Track, Float2Track>(_input);
-}
-unique_ptr<Float3Track> TrackBuilder::operator()(
-    const RawFloat3Track& _input) const {
-  return Build<RawFloat3Track, Float3Track>(_input);
-}
-unique_ptr<Float4Track> TrackBuilder::operator()(
-    const RawFloat4Track& _input) const {
-  return Build<RawFloat4Track, Float4Track>(_input);
-}
+std::pair<bool, ozz::vector<std::pair<float, math::Float4x4>>>
+SampleTrackModelSpace(const RawAnimation& _animation,
+                      const ozz::animation::Skeleton& _skeleton, int _joint) {
+  if (!_animation.Validate() ||
+      _animation.num_tracks() != _skeleton.num_joints() || _joint < 0 ||
+      _joint >= _skeleton.num_joints()) {
+    return {false, {}};
+  }
 
-namespace {
-// Fixes-up successive opposite quaternions that would fail to take the shortest
-// path during the lerp.
-template <>
-void Fixup<RawQuaternionTrack::Keyframes>(
-    RawQuaternionTrack::Keyframes* _keyframes) {
-  const math::Quaternion identity = math::Quaternion::identity();
-  for (size_t i = 0; i < _keyframes->size(); ++i) {
-    RawQuaternionTrack::ValueType& src_key = _keyframes->at(i).value;
+  // Builds joint's hierarchy from root to _joint.
+  ozz::vector<int16_t> hierarchy;
+  for (int16_t parent = static_cast<int16_t>(_joint);
+       parent != Skeleton::kNoParent;
+       parent = _skeleton.joint_parents()[parent]) {
+    hierarchy.push_back(parent);
+  }
+  std::reverse(hierarchy.begin(), hierarchy.end());
 
-    // Normalizes input quaternion.
-    src_key = NormalizeSafe(src_key, identity);
+  // Track needs to be sampled allong all time points of the animation, not only
+  // its own keyframes as it can be influenced by parent joints.
+  const auto [valid, time_points] =
+      ExtractTimePoints(_animation, make_span(hierarchy));
+  if (!valid) {
+    return {false, {}};
+  }
 
-    // Ensures quaternions are all on the same hemisphere.
-    if (i == 0) {
-      if (src_key.w < 0.f) {
-        src_key = -src_key;  // Q and -Q are the same rotation.
-      }
-    } else {
-      RawQuaternionTrack::ValueType& prev_key = _keyframes->at(i - 1).value;
-      const float dot = src_key.x * prev_key.x + src_key.y * prev_key.y +
-                        src_key.z * prev_key.z + src_key.w * prev_key.w;
-      if (dot < 0.f) {
-        src_key = -src_key;  // Q an -Q are the same rotation.
-      }
+  // For each time point, samples the whole skeleton in local space, then
+  // converts the requested joint to model space.
+  ozz::vector<std::pair<float, math::Float4x4>> models;
+  for (const float time : time_points) {
+    // Samples starting from the root joint, accumulate to model space.
+    auto model = ozz::math::Float4x4::identity();
+    for (size_t h = 0; h < hierarchy.size(); ++h) {
+      ozz::math::Transform local;
+      SampleTrack_NoValidate(_animation.tracks[hierarchy[h]], time, &local);
+
+      // Computes model space.
+      model = model * math::Float4x4::FromAffine(local);
     }
+    models.push_back({time, model});
   }
-}
-}  // namespace
 
-unique_ptr<QuaternionTrack> TrackBuilder::operator()(
-    const RawQuaternionTrack& _input) const {
-  return Build<RawQuaternionTrack, QuaternionTrack>(_input);
+  return {true, models};
 }
+
+std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation) {
+  ozz::vector<int16_t> joints(_animation.num_tracks());
+  std::iota(joints.begin(), joints.end(), int16_t{0});
+  return ExtractTimePoints(_animation, make_span(joints));
+}
+
+std::pair<bool, ozz::vector<float>> ExtractTimePoints(
+    const RawAnimation& _animation, const ozz::span<const int16_t>& _joints) {
+  if (!_animation.Validate()) {
+    return {false, {}};
+  }
+
+  // Gets union of all possible keyframe times.
+  ozz::vector<float> times;
+  for (const auto i : _joints) {
+    if (i < 0 || i >= _animation.num_tracks()) {
+      return {false, {}};
+    }
+    const RawAnimation::JointTrack& track = _animation.tracks[i];
+    auto copyfn = [&times](const auto& k) { times.push_back(k.time); };
+    std::for_each(track.translations.begin(), track.translations.end(), copyfn);
+    std::for_each(track.rotations.begin(), track.rotations.end(), copyfn);
+    std::for_each(track.scales.begin(), track.scales.end(), copyfn);
+
+    std::sort(times.begin(), times.end());
+    times.erase(std::unique(times.begin(), times.end()), times.end());
+  }
+
+  return {true, times};
+}
+
+FixedRateSamplingTime::FixedRateSamplingTime(float _duration, float _frequency)
+    : duration_(_duration),
+      period_(1.f / _frequency),
+      num_keys_(static_cast<size_t>(std::ceil(1.f + _duration * _frequency))) {}
+
 }  // namespace offline
 }  // namespace animation
 }  // namespace ozz

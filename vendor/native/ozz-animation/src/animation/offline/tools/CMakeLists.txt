@@ -1,78 +1,52 @@
-//----------------------------------------------------------------------------//
-//                                                                            //
-// ozz-animation is hosted at http://github.com/guillaumeblanc/ozz-animation  //
-// and distributed under the MIT License (MIT).                               //
-//                                                                            //
-// Copyright (c) Guillaume Blanc                                              //
-//                                                                            //
-// Permission is hereby granted, free of charge, to any person obtaining a    //
-// copy of this software and associated documentation files (the "Software"), //
-// to deal in the Software without restriction, including without limitation  //
-// the rights to use, copy, modify, merge, publish, distribute, sublicense,   //
-// and/or sell copies of the Software, and to permit persons to whom the      //
-// Software is furnished to do so, subject to the following conditions:       //
-//                                                                            //
-// The above copyright notice and this permission notice shall be included in //
-// all copies or substantial portions of the Software.                        //
-//                                                                            //
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR //
-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,   //
-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL    //
-// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER //
-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING    //
-// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER        //
-// DEALINGS IN THE SOFTWARE.                                                  //
-//                                                                            //
-//----------------------------------------------------------------------------//
+if(NOT ozz_build_tools)
+  return()
+endif()
 
-#include "ozz/animation/offline/tools/import2ozz.h"
+add_subdirectory(${PROJECT_SOURCE_DIR}/extern/jsoncpp json)
+target_link_libraries(json PRIVATE ozz_suppress_warnings)
 
-// Mocks OzzImporter so it can be used to dump default and reference
-// configurations.
-class DumpConverter : public ozz::animation::offline::OzzImporter {
- public:
-  DumpConverter() {}
-  ~DumpConverter() {}
+add_library(ozz_animation_tools
+  ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/tools/export.h
+  ${PROJECT_SOURCE_DIR}/include/ozz/animation/offline/tools/import2ozz.h
+  import2ozz.cc
+  import2ozz_anim.h
+  import2ozz_anim.cc
+  import2ozz_config.h
+  import2ozz_config.cc
+  import2ozz_skel.h
+  import2ozz_skel.cc
+  import2ozz_track.h
+  import2ozz_track.cc)
 
- private:
-  virtual bool Load(const char*) { return true; }
+target_compile_definitions(ozz_animation_tools PRIVATE $<$<BOOL:${BUILD_SHARED_LIBS}>:OZZ_BUILD_ANIMATIONTOOLS_LIB>)
 
-  virtual bool Import(ozz::animation::offline::RawSkeleton*, const NodeType&) {
-    return true;
-  }
+target_include_directories(ozz_animation_tools PRIVATE ${PROJECT_SOURCE_DIR}/src)
 
-  virtual AnimationNames GetAnimationNames() { return AnimationNames(); }
+target_link_libraries(ozz_animation_tools
+  ozz_animation_offline
+  ozz_options
+  json)
 
-  virtual bool Import(const char*, const ozz::animation::Skeleton&, float,
-                      ozz::animation::offline::RawAnimation*) {
-    return true;
-  }
+set_target_properties(ozz_animation_tools
+  PROPERTIES FOLDER "ozz/tools")
 
-  virtual NodeProperties GetNodeProperties(const char*) {
-    return NodeProperties();
-  }
+install(TARGETS ozz_animation_tools DESTINATION lib)
 
-  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
-                      float, ozz::animation::offline::RawFloatTrack*) {
-    return true;
-  }
+fuse_target("ozz_animation_tools")
 
-  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
-                      float, ozz::animation::offline::RawFloat2Track*) {
-    return true;
-  }
+if(NOT EMSCRIPTEN)
+  add_executable(dump2ozz
+    dump2ozz.cc)
+  target_link_libraries(dump2ozz
+    ozz_animation_tools
+    ozz_options)
+  target_copy_shared_libraries(dump2ozz)
 
-  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
-                      float, ozz::animation::offline::RawFloat3Track*) {
-    return true;
-  }
-  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
-                      float, ozz::animation::offline::RawFloat4Track*) {
-    return true;
-  }
-};
+  # Uses a fake import file to dump reference and default configurations.
+  add_custom_command(TARGET dump2ozz POST_BUILD
+    COMMAND dump2ozz "--file=${CMAKE_CURRENT_SOURCE_DIR}/dump2ozz.cc" "--config={\"skeleton\": {\"import\":{\"enable\":false}},\"animations\":[]}" "--config_dump_reference=${CMAKE_CURRENT_SOURCE_DIR}/reference.json" VERBATIM)
 
-int main(int _argc, const char** _argv) {
-  DumpConverter converter;
-  return converter(_argc, _argv);
-}
+  set_target_properties(dump2ozz
+    PROPERTIES FOLDER "ozz/tools")
+    
+endif()

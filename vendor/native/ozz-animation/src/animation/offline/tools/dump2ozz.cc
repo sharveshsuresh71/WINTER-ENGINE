@@ -25,38 +25,54 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_ANIM_H_
-#define OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_ANIM_H_
-
-#include "ozz/animation/offline/tools/export.h"
-#include "ozz/base/endianness.h"
-#include "ozz/base/platform.h"
-
-#include "animation/offline/tools/import2ozz_config.h"
 #include "ozz/animation/offline/tools/import2ozz.h"
 
-namespace Json {
-class Value;
+// Mocks OzzImporter so it can be used to dump default and reference
+// configurations.
+class DumpConverter : public ozz::animation::offline::OzzImporter {
+ public:
+  DumpConverter() {}
+  ~DumpConverter() {}
+
+ private:
+  virtual bool Load(const char*) { return true; }
+
+  virtual bool Import(ozz::animation::offline::RawSkeleton*, const NodeType&) {
+    return true;
+  }
+
+  virtual AnimationNames GetAnimationNames() { return AnimationNames(); }
+
+  virtual bool Import(const char*, const ozz::animation::Skeleton&, float,
+                      ozz::animation::offline::RawAnimation*) {
+    return true;
+  }
+
+  virtual NodeProperties GetNodeProperties(const char*) {
+    return NodeProperties();
+  }
+
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloatTrack*) {
+    return true;
+  }
+
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat2Track*) {
+    return true;
+  }
+
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat3Track*) {
+    return true;
+  }
+  virtual bool Import(const char*, const char*, const char*, NodeProperty::Type,
+                      float, ozz::animation::offline::RawFloat4Track*) {
+    return true;
+  }
+};
+
+int main(int _argc, const char** _argv) {
+  DumpConverter converter;
+  return converter(_argc, _argv);
 }
-
-namespace ozz {
-namespace animation {
-namespace offline {
-
-class OzzImporter;
-OZZ_ANIMTOOLS_DLL bool ImportAnimations(const Json::Value& _config,
-                                        OzzImporter* _importer,
-                      const ozz::Endianness _endianness);
-
-// Additive reference enum to config string conversions.
-struct AdditiveReferenceEnum {
-  enum Value { kAnimation, kSkeleton };
-};
-struct OZZ_ANIMTOOLS_DLL AdditiveReference
-    : JsonEnum<AdditiveReference, AdditiveReferenceEnum::Value> {
-  static EnumNames GetNames();
-};
-}  // namespace offline
-}  // namespace animation
-}  // namespace ozz
-#endif  // OZZ_ANIMATION_OFFLINE_TOOLS_IMPORT2OZZ_ANIM_H_

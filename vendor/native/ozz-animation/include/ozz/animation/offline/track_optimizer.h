@@ -25,23 +25,47 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_UTILS_H_
-#define OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_UTILS_H_
+#ifndef OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_
+#define OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_
 
 #include "ozz/animation/offline/export.h"
-#include "ozz/animation/offline/raw_track.h"
+#include "ozz/base/platform.h"
 
 namespace ozz {
 namespace animation {
 namespace offline {
 
-// Samples a RawTrack. This function shall be used for offline purpose.
-// Returns false if track is invalid.
-template <typename _RawTrack>
-OZZ_ANIMOFFLINE_DLL bool SampleTrack(const _RawTrack& _track, float _ratio,
-                                     typename _RawTrack::ValueType* _value);
+// Forward declare offline track types.
+struct RawFloatTrack;
+struct RawFloat2Track;
+struct RawFloat3Track;
+struct RawFloat4Track;
+struct RawQuaternionTrack;
 
+// TrackOptimizer is responsible for optimizing an offline raw track instance.
+// Optimization is a keyframe reduction process. Redundant and interpolable
+// keyframes (within a tolerance value) are removed from the track. Default
+// optimization tolerances are set in order to favor quality over runtime
+// performances and memory footprint.
+class OZZ_ANIMOFFLINE_DLL TrackOptimizer {
+ public:
+  // Optimizes _input using *this parameters.
+  // Returns true on success and fills _output track with the optimized
+  // version of _input track.
+  // *_output must be a valid Raw*Track instance.
+  // Returns false on failure and resets _output to an empty track.
+  // See Raw*Track::Validate() for more details about failure reasons.
+  bool operator()(const RawFloatTrack& _input, RawFloatTrack* _output) const;
+  bool operator()(const RawFloat2Track& _input, RawFloat2Track* _output) const;
+  bool operator()(const RawFloat3Track& _input, RawFloat3Track* _output) const;
+  bool operator()(const RawFloat4Track& _input, RawFloat4Track* _output) const;
+  bool operator()(const RawQuaternionTrack& _input,
+                  RawQuaternionTrack* _output) const;
+
+  // Optimization tolerance. Default tolerance favors quality.
+  float tolerance = 1e-3f;  // 1mm
+};
 }  // namespace offline
 }  // namespace animation
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_OFFLINE_RAW_TRACK_UTILS_H_
+#endif  // OZZ_OZZ_ANIMATION_OFFLINE_TRACK_OPTIMIZER_H_

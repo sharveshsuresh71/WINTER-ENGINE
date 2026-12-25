@@ -25,94 +25,132 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include "animation/offline/fbx/fbx2ozz.h"
+#include "ozz/animation/offline/skeleton_builder.h"
 
-#include "ozz/animation/offline/fbx/fbx_animation.h"
+#include <cstring>
 
-#include "ozz/animation/offline/raw_animation.h"
+#include "ozz/animation/offline/raw_skeleton.h"
+#include "ozz/animation/runtime/skeleton.h"
+#include "ozz/base/containers/vector.h"
+#include "ozz/base/maths/soa_transform.h"
+#include "ozz/base/memory/allocator.h"
 
-#include "ozz/base/log.h"
+namespace ozz {
+namespace animation {
+namespace offline {
 
-Fbx2OzzImporter::AnimationNames Fbx2OzzImporter::GetAnimationNames() {
-  if (!scene_loader_) {
-    return AnimationNames();
+namespace {
+// Stores each traversed joint in a vector.
+struct JointLister {
+  explicit JointLister(int _num_joints) { linear_joints.reserve(_num_joints); }
+  void operator()(const RawSkeleton::Joint& _current,
+                  const RawSkeleton::Joint* _parent) {
+    // Looks for the "lister" parent.
+    int16_t parent = Skeleton::kNoParent;
+    if (_parent) {
+      // Start searching from the last joint.
+      int16_t j = static_cast<int16_t>(linear_joints.size()) - 1;
+      for (; j >= 0; --j) {
+        if (linear_joints[j].joint == _parent) {
+          parent = j;
+          break;
+        }
+      }
+      assert(parent >= 0);
+    }
+    const Joint listed = {&_current, parent};
+    linear_joints.push_back(listed);
   }
-  return ozz::animation::offline::fbx::GetAnimationNames(*scene_loader_);
-}
+  struct Joint {
+    const RawSkeleton::Joint* joint;
+    int16_t parent;
+  };
+  // Array of joints in the traversed DAG order.
+  ozz::vector<Joint> linear_joints;
+};
+}  // namespace
 
-bool Fbx2OzzImporter::Import(
-    const char* _animation_name, const ozz::animation::Skeleton& _skeleton,
-    float _sampling_rate, ozz::animation::offline::RawAnimation* _animation) {
-  if (!_animation) {
-    return false;
+// Validates the RawSkeleton and fills a Skeleton.
+// Uses RawSkeleton::IterateJointsDF to traverse in DAG depth-first order.
+// Building skeleton hierarchy in depth first order make it easier to iterate a
+// skeleton sub-hierarchy.
+unique_ptr<ozz::animation::Skeleton> SkeletonBuilder::operator()(
+    const RawSkeleton& _raw_skeleton) const {
+  // Tests _raw_skeleton validity.
+  if (!_raw_skeleton.Validate()) {
+    return nullptr;
   }
 
-  *_animation = ozz::animation::offline::RawAnimation();
+  // Everything is fine, allocates and fills the skeleton.
+  // Will not fail.
+  unique_ptr<ozz::animation::Skeleton> skeleton = make_unique<Skeleton>();
+  const int num_joints = _raw_skeleton.num_joints();
 
-  if (!scene_loader_) {
-    return false;
+  // Iterates through all the joint of the raw skeleton and fills a sorted joint
+  // list.
+  // Iteration order defines runtime skeleton joint ordering.
+  JointLister lister(num_joints);
+  IterateJointsDF<JointLister&>(_raw_skeleton, lister);
+  assert(static_cast<int>(lister.linear_joints.size()) == num_joints);
+
+  // Computes name's buffer size.
+  size_t chars_size = 0;
+  for (int i = 0; i < num_joints; ++i) {
+    const RawSkeleton::Joint& current = *lister.linear_joints[i].joint;
+    chars_size += (current.name.size() + 1) * sizeof(char);
   }
 
-  return ozz::animation::offline::fbx::ExtractAnimation(
-      _animation_name, *scene_loader_, _skeleton, _sampling_rate, _animation);
-}
+  // Allocates all skeleton members.
+  char* cursor = skeleton->Allocate(chars_size, num_joints);
 
-Fbx2OzzImporter::NodeProperties Fbx2OzzImporter::GetNodeProperties(
-    const char* _node_name) {
-  if (!scene_loader_) {
-    return NodeProperties();
+  // Copy names. All names are allocated in a single buffer. Only the first name
+  // is set, all other names array entries must be initialized.
+  for (int i = 0; i < num_joints; ++i) {
+    const RawSkeleton::Joint& current = *lister.linear_joints[i].joint;
+    skeleton->joint_names_[i] = cursor;
+    strcpy(cursor, current.name.c_str());
+    cursor += (current.name.size() + 1) * sizeof(char);
   }
 
-  return ozz::animation::offline::fbx::GetNodeProperties(*scene_loader_,
-                                                         _node_name);
-}
-
-template <typename _RawTrack>
-bool ImportImpl(ozz::animation::offline::fbx::FbxSceneLoader* _scene_loader,
-                const char* _animation_name, const char* _node_name,
-                const char* _track_name,
-                Fbx2OzzImporter::NodeProperty::Type _type, float _sampling_rate,
-                _RawTrack* _track) {
-  if (!_scene_loader) {
-    return false;
+  // Transfers sorted joints hierarchy to the new skeleton.
+  for (int i = 0; i < num_joints; ++i) {
+    skeleton->joint_parents_[i] = lister.linear_joints[i].parent;
   }
-  return ozz::animation::offline::fbx::ExtractTrack(
-      _animation_name, _node_name, _track_name, _type, *_scene_loader,
-      _sampling_rate, _track);
-}
 
-bool Fbx2OzzImporter::Import(const char* _animation_name,
-                             const char* _node_name, const char* _track_name,
-                             Fbx2OzzImporter::NodeProperty::Type _type,
-                             float _sampling_rate,
-                             ozz::animation::offline::RawFloatTrack* _track) {
-  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
-                    _type, _sampling_rate, _track);
-}
+  // Transfers t-poses.
+  const math::SimdFloat4 w_axis = math::simd_float4::w_axis();
+  const math::SimdFloat4 zero = math::simd_float4::zero();
+  const math::SimdFloat4 one = math::simd_float4::one();
 
-bool Fbx2OzzImporter::Import(const char* _animation_name,
-                             const char* _node_name, const char* _track_name,
-                             Fbx2OzzImporter::NodeProperty::Type _type,
-                             float _sampling_rate,
-                             ozz::animation::offline::RawFloat2Track* _track) {
-  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
-                    _type, _sampling_rate, _track);
-}
+  for (int i = 0; i < skeleton->num_soa_joints(); ++i) {
+    math::SimdFloat4 translations[4];
+    math::SimdFloat4 scales[4];
+    math::SimdFloat4 rotations[4];
+    for (int j = 0; j < 4; ++j) {
+      if (i * 4 + j < num_joints) {
+        const RawSkeleton::Joint& src_joint =
+            *lister.linear_joints[i * 4 + j].joint;
+        translations[j] =
+            math::simd_float4::Load3PtrU(&src_joint.transform.translation.x);
+        rotations[j] = math::NormalizeSafe4(
+            math::simd_float4::LoadPtrU(&src_joint.transform.rotation.x),
+            w_axis);
+        scales[j] = math::simd_float4::Load3PtrU(&src_joint.transform.scale.x);
+      } else {
+        translations[j] = zero;
+        rotations[j] = w_axis;
+        scales[j] = one;
+      }
+    }
+    // Fills the SoaTransform structure.
+    math::Transpose4x3(translations,
+                       &skeleton->joint_rest_poses_[i].translation.x);
+    math::Transpose4x4(rotations, &skeleton->joint_rest_poses_[i].rotation.x);
+    math::Transpose4x3(scales, &skeleton->joint_rest_poses_[i].scale.x);
+  }
 
-bool Fbx2OzzImporter::Import(const char* _animation_name,
-                             const char* _node_name, const char* _track_name,
-                             Fbx2OzzImporter::NodeProperty::Type _type,
-                             float _sampling_rate,
-                             ozz::animation::offline::RawFloat3Track* _track) {
-  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
-                    _type, _sampling_rate, _track);
+  return skeleton;  // Success.
 }
-
-bool Fbx2OzzImporter::Import(const char* _animation_name,
-                             const char* _node_name, const char* _track_name,
-                             Fbx2OzzImporter::NodeProperty::Type _type,
-                             float _sampling_rate,
-                             ozz::animation::offline::RawFloat4Track* _track) {
-  return ImportImpl(scene_loader_, _animation_name, _node_name, _track_name,
-                    _type, _sampling_rate, _track);
-}
+}  // namespace offline
+}  // namespace animation
+}  // namespace ozz

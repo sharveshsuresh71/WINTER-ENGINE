@@ -25,28 +25,38 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_CONTAINERS_UNORDERED_SET_H_
-#define OZZ_OZZ_BASE_CONTAINERS_UNORDERED_SET_H_
+#ifndef OZZ_OZZ_BASE_CONTAINERS_UNORDERED_MAP_H_
+#define OZZ_OZZ_BASE_CONTAINERS_UNORDERED_MAP_H_
 
-#include <unordered_set>
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4702)  // warning C4702: unreachable code
+#endif                           // _MSC_VER
+
+#include <unordered_map>
+
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif  // _MSC_VER
 
 #include "ozz/base/containers/std_allocator.h"
 
 namespace ozz {
-// Redirects std::unordered_set to ozz::UnorderedSet in order to replace std
-// default allocator by ozz::StdAllocator.
-template <class _Key, class _Hash = std::hash<_Key>,
-          class _KeyEqual = std::equal_to<_Key>,
-          class _Allocator = ozz::StdAllocator<_Key> >
-using unordered_set =
-    std::unordered_set<_Key, _Hash, _KeyEqual, _Allocator>;
 
-// Redirects std::unordered_multiset to ozz::UnorderedMultiSet in order to
-// replace std default allocator by ozz::StdAllocator.
-template <class _Key, class _Hash = std::hash<_Key>,
+// Redirects std::unordered_map to ozz::unordered_map in order to replace std
+// default allocator by ozz::StdAllocator.
+template <class _Key, class _Ty, class _Hash = std::hash<_Key>,
           class _KeyEqual = std::equal_to<_Key>,
-          class _Allocator = ozz::StdAllocator<_Key> >
-using unordered_multiset =
-    std::unordered_multiset<_Key, _Hash, _KeyEqual, _Allocator>;
+          class _Allocator = ozz::StdAllocator<std::pair<const _Key, _Ty>>>
+using unordered_map =
+    std::unordered_map<_Key, _Ty, _Hash, _KeyEqual, _Allocator>;
+
+// Redirects std::unordered_multimap to ozz::UnorderedMultiMap in order to
+// replace std default allocator by ozz::StdAllocator.
+template <class _Key, class _Ty, class _Hash = std::hash<_Key>,
+          class _KeyEqual = std::equal_to<_Key>,
+          class _Allocator = ozz::StdAllocator<std::pair<const _Key, _Ty>>>
+using unordered_multimap =
+    std::unordered_multimap<_Key, _Ty, _Hash, _KeyEqual, _Allocator>;
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_CONTAINERS_UNORDERED_SET_H_
+#endif  // OZZ_OZZ_BASE_CONTAINERS_UNORDERED_MAP_H_

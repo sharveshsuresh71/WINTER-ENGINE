@@ -1,5 +1,5 @@
 //========================================================================
-// Gamma correction test program
+// Custom heap allocator test
 // Copyright (c) Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
@@ -22,166 +22,121 @@
 //    distribution.
 //
 //========================================================================
-//
-// This program is used to test the gamma correction functionality for
-// both full screen and windowed mode windows
-//
-//========================================================================
 
 #define GLAD_GL_IMPLEMENTATION
 #include <glad/gl.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 
-#define NK_IMPLEMENTATION
-#define NK_INCLUDE_FIXED_TYPES
-#define NK_INCLUDE_FONT_BAKING
-#define NK_INCLUDE_DEFAULT_FONT
-#define NK_INCLUDE_DEFAULT_ALLOCATOR
-#define NK_INCLUDE_VERTEX_BUFFER_OUTPUT
-#define NK_INCLUDE_STANDARD_VARARGS
-#define NK_BUTTON_TRIGGER_ON_RELEASE
-#include <nuklear.h>
-
-#define NK_GLFW_GL2_IMPLEMENTATION
-#include <nuklear_glfw_gl2.h>
-
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+#include <assert.h>
+
+#define CALL(x) (function_name = #x, x)
+static const char* function_name = NULL;
+
+struct allocator_stats
+{
+    size_t total;
+    size_t current;
+    size_t maximum;
+};
 
 static void error_callback(int error, const char* description)
 {
     fprintf(stderr, "Error: %s\n", description);
 }
 
-static void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods)
+static void* allocate(size_t size, void* user)
 {
-    if (action == GLFW_PRESS && key == GLFW_KEY_ESCAPE)
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
+    struct allocator_stats* stats = user;
+    assert(size > 0);
+
+    stats->total += size;
+    stats->current += size;
+    if (stats->current > stats->maximum)
+        stats->maximum = stats->current;
+
+    printf("%s: allocate %zu bytes (current %zu maximum %zu total %zu)\n",
+           function_name, size, stats->current, stats->maximum, stats->total);
+
+    size_t* real_block = malloc(size + sizeof(size_t));
+    assert(real_block != NULL);
+    *real_block = size;
+    return real_block + 1;
 }
 
-static void chart_ramp_array(struct nk_context* nk,
-                             struct nk_color color,
-                             int count, unsigned short int* values)
+static void deallocate(void* block, void* user)
 {
-    if (nk_chart_begin_colored(nk, NK_CHART_LINES,
-                               color, nk_rgb(255, 255, 255),
-                               count, 0, 65535))
+    struct allocator_stats* stats = user;
+    assert(block != NULL);
+
+    size_t* real_block = (size_t*) block - 1;
+    stats->current -= *real_block;
+
+    printf("%s: deallocate %zu bytes (current %zu maximum %zu total %zu)\n",
+           function_name, *real_block, stats->current, stats->maximum, stats->total);
+
+    free(real_block);
+}
+
+static void* reallocate(void* block, size_t size, void* user)
+{
+    struct allocator_stats* stats = user;
+    assert(block != NULL);
+    assert(size > 0);
+
+    size_t* real_block = (size_t*) block - 1;
+    stats->total += size;
+    stats->current += size - *real_block;
+    if (stats->current > stats->maximum)
+        stats->maximum = stats->current;
+
+    printf("%s: reallocate %zu bytes to %zu bytes (current %zu maximum %zu total %zu)\n",
+           function_name, *real_block, size, stats->current, stats->maximum, stats->total);
+
+    real_block = realloc(real_block, size + sizeof(size_t));
+    assert(real_block != NULL);
+    *real_block = size;
+    return real_block + 1;
+}
+
+int main(void)
+{
+    struct allocator_stats stats = {0};
+    const GLFWallocator allocator =
     {
-        int i;
-        for (i = 0;  i < count;  i++)
-        {
-            char buffer[1024];
-            if (nk_chart_push(nk, values[i]))
-            {
-                snprintf(buffer, sizeof(buffer), "#%u: %u (%0.5f) ",
-                         i, values[i], values[i] / 65535.f);
-                nk_tooltip(nk, buffer);
-            }
-        }
-
-        nk_chart_end(nk);
-    }
-}
-
-int main(int argc, char** argv)
-{
-    GLFWmonitor* monitor = NULL;
-    GLFWwindow* window;
-    GLFWgammaramp orig_ramp;
-    struct nk_context* nk;
-    struct nk_font_atlas* atlas;
-    float gamma_value = 1.f;
+        .allocate = allocate,
+        .deallocate = deallocate,
+        .reallocate = reallocate,
+        .user = &stats
+    };
 
     glfwSetErrorCallback(error_callback);
+    glfwInitAllocator(&allocator);
 
-    if (!glfwInit())
+    if (!CALL(glfwInit)())
         exit(EXIT_FAILURE);
 
-    monitor = glfwGetPrimaryMonitor();
-
-    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
-    glfwWindowHint(GLFW_WIN32_KEYBOARD_MENU, GLFW_TRUE);
-
-    window = glfwCreateWindow(800, 400, "Gamma Test", NULL, NULL);
+    GLFWwindow* window = CALL(glfwCreateWindow)(400, 400, "Custom allocator test", NULL, NULL);
     if (!window)
     {
         glfwTerminate();
         exit(EXIT_FAILURE);
     }
 
-    {
-        const GLFWgammaramp* ramp = glfwGetGammaRamp(monitor);
-        if (!ramp)
-        {
-            glfwTerminate();
-            exit(EXIT_FAILURE);
-        }
-
-        const size_t array_size = ramp->size * sizeof(short);
-        orig_ramp.size = ramp->size;
-        orig_ramp.red = malloc(array_size);
-        orig_ramp.green = malloc(array_size);
-        orig_ramp.blue = malloc(array_size);
-        memcpy(orig_ramp.red, ramp->red, array_size);
-        memcpy(orig_ramp.green, ramp->green, array_size);
-        memcpy(orig_ramp.blue, ramp->blue, array_size);
-    }
-
-    glfwMakeContextCurrent(window);
+    CALL(glfwMakeContextCurrent)(window);
     gladLoadGL(glfwGetProcAddress);
-    glfwSwapInterval(1);
+    CALL(glfwSwapInterval)(1);
 
-    nk = nk_glfw3_init(window, NK_GLFW3_INSTALL_CALLBACKS);
-    nk_glfw3_font_stash_begin(&atlas);
-    nk_glfw3_font_stash_end();
-
-    glfwSetKeyCallback(window, key_callback);
-
-    while (!glfwWindowShouldClose(window))
+    while (!CALL(glfwWindowShouldClose)(window))
     {
-        int width, height;
-        struct nk_rect area;
-
-        glfwGetWindowSize(window, &width, &height);
-        area = nk_rect(0.f, 0.f, (float) width, (float) height);
-        nk_window_set_bounds(nk, "", area);
-
         glClear(GL_COLOR_BUFFER_BIT);
-        nk_glfw3_new_frame();
-        if (nk_begin(nk, "", area, 0))
-        {
-            const GLFWgammaramp* ramp;
-
-            nk_layout_row_dynamic(nk, 30, 3);
-            if (nk_slider_float(nk, 0.1f, &gamma_value, 5.f, 0.1f))
-                glfwSetGamma(monitor, gamma_value);
-            nk_labelf(nk, NK_TEXT_LEFT, "%0.1f", gamma_value);
-            if (nk_button_label(nk, "Revert"))
-                glfwSetGammaRamp(monitor, &orig_ramp);
-
-            ramp = glfwGetGammaRamp(monitor);
-
-            nk_layout_row_dynamic(nk, height - 60.f, 3);
-            chart_ramp_array(nk, nk_rgb(255, 0, 0), ramp->size, ramp->red);
-            chart_ramp_array(nk, nk_rgb(0, 255, 0), ramp->size, ramp->green);
-            chart_ramp_array(nk, nk_rgb(0, 0, 255), ramp->size, ramp->blue);
-        }
-
-        nk_end(nk);
-        nk_glfw3_render(NK_ANTI_ALIASING_ON);
-
-        glfwSwapBuffers(window);
-        glfwWaitEventsTimeout(1.0);
+        CALL(glfwSwapBuffers)(window);
+        CALL(glfwWaitEvents)();
     }
 
-    free(orig_ramp.red);
-    free(orig_ramp.green);
-    free(orig_ramp.blue);
-
-    nk_glfw3_shutdown();
-    glfwTerminate();
+    CALL(glfwTerminate)();
     exit(EXIT_SUCCESS);
 }
 

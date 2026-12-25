@@ -25,40 +25,37 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_MATHS_TRANSFORM_H_
-#define OZZ_OZZ_BASE_MATHS_TRANSFORM_H_
+#ifndef OZZ_OZZ_BASE_MATHS_MATH_CONSTANT_H_
+#define OZZ_OZZ_BASE_MATHS_MATH_CONSTANT_H_
 
-#include "ozz/base/maths/quaternion.h"
-#include "ozz/base/maths/vec_float.h"
-#include "ozz/base/platform.h"
+#ifndef INCLUDE_OZZ_MATH_CONSTANT_H_
+#define INCLUDE_OZZ_MATH_CONSTANT_H_
 
 namespace ozz {
 namespace math {
 
-// Stores an affine transformation with separate translation, rotation and scale
-// attributes.
-struct OZZ_BASE_DLL Transform {
-  // Translation affine transformation component.
-  Float3 translation = Float3::zero();
+// Defines math trigonometric constants.
+static const float k2Pi = 6.283185307179586476925286766559f;
+static const float kPi = 3.1415926535897932384626433832795f;
+static const float kPi_2 = 1.5707963267948966192313216916398f;
+static const float kPi_4 = .78539816339744830961566084581988f;
+static const float kSqrt3 = 1.7320508075688772935274463415059f;
+static const float kSqrt3_2 = 0.86602540378443864676372317075294f;
+static const float kSqrt2 = 1.4142135623730950488016887242097f;
+static const float kSqrt2_2 = 0.70710678118654752440084436210485f;
 
-  // Rotation affine transformation component.
-  Quaternion rotation = Quaternion::identity();
+// Angle unit conversion constants.
+static const float kDegreeToRadian = kPi / 180.f;
+static const float kRadianToDegree = 180.f / kPi;
 
-  // Scale affine transformation component.
-  Float3 scale = Float3::one();
+// Defines the square normalization tolerance value.
+static const float kNormalizationToleranceSq = 1e-6f;
+static const float kNormalizationToleranceEstSq = 2e-3f;
 
-  // Builds an identity transform.
-  static OZZ_INLINE Transform identity() { return {}; }
-};
-
-// Composes the transforms _lhs and _rhs.
-// Note that this function does not handle non uniform scale properly.
-OZZ_INLINE Transform operator*(const Transform& _lhs, const Transform& _rhs) {
-  return Transform{
-      _lhs.translation +
-          TransformVector(_lhs.rotation, _rhs.translation * _lhs.scale),
-      _lhs.rotation * _rhs.rotation, _lhs.scale * _rhs.scale};
-}
+// Defines the square orthogonalisation tolerance value.
+static const float kOrthogonalisationToleranceSq = 1e-16f;
 }  // namespace math
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_MATHS_TRANSFORM_H_
+
+#endif  // INCLUDE_OZZ_MATH_CONSTANT_H_
+#endif  // OZZ_OZZ_BASE_MATHS_MATH_CONSTANT_H_

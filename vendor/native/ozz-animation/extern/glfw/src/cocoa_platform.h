@@ -1,8 +1,7 @@
 //========================================================================
-// GLFW 3.4 - www.glfw.org
+// GLFW 3.4 macOS - www.glfw.org
 //------------------------------------------------------------------------
-// Copyright (c) 2016 Google Inc.
-// Copyright (c) 2016-2017 Camilla Löwy <elmindreda@glfw.org>
+// Copyright (c) 2009-2019 Camilla Löwy <elmindreda@glfw.org>
 //
 // This software is provided 'as-is', without any express or implied
 // warranty. In no event will the authors be held liable for any damages
@@ -25,247 +24,279 @@
 //
 //========================================================================
 
-#define GLFW_NULL_WINDOW_STATE          _GLFWwindowNull null;
-#define GLFW_NULL_LIBRARY_WINDOW_STATE  _GLFWlibraryNull null;
-#define GLFW_NULL_MONITOR_STATE         _GLFWmonitorNull null;
+#include <stdint.h>
 
-#define GLFW_NULL_CONTEXT_STATE
-#define GLFW_NULL_CURSOR_STATE
-#define GLFW_NULL_LIBRARY_CONTEXT_STATE
+#include <Carbon/Carbon.h>
+#include <IOKit/hid/IOHIDLib.h>
 
-#define GLFW_NULL_SC_FIRST          GLFW_NULL_SC_SPACE
-#define GLFW_NULL_SC_SPACE          1
-#define GLFW_NULL_SC_APOSTROPHE     2
-#define GLFW_NULL_SC_COMMA          3
-#define GLFW_NULL_SC_MINUS          4
-#define GLFW_NULL_SC_PERIOD         5
-#define GLFW_NULL_SC_SLASH          6
-#define GLFW_NULL_SC_0              7
-#define GLFW_NULL_SC_1              8
-#define GLFW_NULL_SC_2              9
-#define GLFW_NULL_SC_3              10
-#define GLFW_NULL_SC_4              11
-#define GLFW_NULL_SC_5              12
-#define GLFW_NULL_SC_6              13
-#define GLFW_NULL_SC_7              14
-#define GLFW_NULL_SC_8              15
-#define GLFW_NULL_SC_9              16
-#define GLFW_NULL_SC_SEMICOLON      17
-#define GLFW_NULL_SC_EQUAL          18
-#define GLFW_NULL_SC_LEFT_BRACKET   19
-#define GLFW_NULL_SC_BACKSLASH      20
-#define GLFW_NULL_SC_RIGHT_BRACKET  21
-#define GLFW_NULL_SC_GRAVE_ACCENT   22
-#define GLFW_NULL_SC_WORLD_1        23
-#define GLFW_NULL_SC_WORLD_2        24
-#define GLFW_NULL_SC_ESCAPE         25
-#define GLFW_NULL_SC_ENTER          26
-#define GLFW_NULL_SC_TAB            27
-#define GLFW_NULL_SC_BACKSPACE      28
-#define GLFW_NULL_SC_INSERT         29
-#define GLFW_NULL_SC_DELETE         30
-#define GLFW_NULL_SC_RIGHT          31
-#define GLFW_NULL_SC_LEFT           32
-#define GLFW_NULL_SC_DOWN           33
-#define GLFW_NULL_SC_UP             34
-#define GLFW_NULL_SC_PAGE_UP        35
-#define GLFW_NULL_SC_PAGE_DOWN      36
-#define GLFW_NULL_SC_HOME           37
-#define GLFW_NULL_SC_END            38
-#define GLFW_NULL_SC_CAPS_LOCK      39
-#define GLFW_NULL_SC_SCROLL_LOCK    40
-#define GLFW_NULL_SC_NUM_LOCK       41
-#define GLFW_NULL_SC_PRINT_SCREEN   42
-#define GLFW_NULL_SC_PAUSE          43
-#define GLFW_NULL_SC_A              44
-#define GLFW_NULL_SC_B              45
-#define GLFW_NULL_SC_C              46
-#define GLFW_NULL_SC_D              47
-#define GLFW_NULL_SC_E              48
-#define GLFW_NULL_SC_F              49
-#define GLFW_NULL_SC_G              50
-#define GLFW_NULL_SC_H              51
-#define GLFW_NULL_SC_I              52
-#define GLFW_NULL_SC_J              53
-#define GLFW_NULL_SC_K              54
-#define GLFW_NULL_SC_L              55
-#define GLFW_NULL_SC_M              56
-#define GLFW_NULL_SC_N              57
-#define GLFW_NULL_SC_O              58
-#define GLFW_NULL_SC_P              59
-#define GLFW_NULL_SC_Q              60
-#define GLFW_NULL_SC_R              61
-#define GLFW_NULL_SC_S              62
-#define GLFW_NULL_SC_T              63
-#define GLFW_NULL_SC_U              64
-#define GLFW_NULL_SC_V              65
-#define GLFW_NULL_SC_W              66
-#define GLFW_NULL_SC_X              67
-#define GLFW_NULL_SC_Y              68
-#define GLFW_NULL_SC_Z              69
-#define GLFW_NULL_SC_F1             70
-#define GLFW_NULL_SC_F2             71
-#define GLFW_NULL_SC_F3             72
-#define GLFW_NULL_SC_F4             73
-#define GLFW_NULL_SC_F5             74
-#define GLFW_NULL_SC_F6             75
-#define GLFW_NULL_SC_F7             76
-#define GLFW_NULL_SC_F8             77
-#define GLFW_NULL_SC_F9             78
-#define GLFW_NULL_SC_F10            79
-#define GLFW_NULL_SC_F11            80
-#define GLFW_NULL_SC_F12            81
-#define GLFW_NULL_SC_F13            82
-#define GLFW_NULL_SC_F14            83
-#define GLFW_NULL_SC_F15            84
-#define GLFW_NULL_SC_F16            85
-#define GLFW_NULL_SC_F17            86
-#define GLFW_NULL_SC_F18            87
-#define GLFW_NULL_SC_F19            88
-#define GLFW_NULL_SC_F20            89
-#define GLFW_NULL_SC_F21            90
-#define GLFW_NULL_SC_F22            91
-#define GLFW_NULL_SC_F23            92
-#define GLFW_NULL_SC_F24            93
-#define GLFW_NULL_SC_F25            94
-#define GLFW_NULL_SC_KP_0           95
-#define GLFW_NULL_SC_KP_1           96
-#define GLFW_NULL_SC_KP_2           97
-#define GLFW_NULL_SC_KP_3           98
-#define GLFW_NULL_SC_KP_4           99
-#define GLFW_NULL_SC_KP_5           100
-#define GLFW_NULL_SC_KP_6           101
-#define GLFW_NULL_SC_KP_7           102
-#define GLFW_NULL_SC_KP_8           103
-#define GLFW_NULL_SC_KP_9           104
-#define GLFW_NULL_SC_KP_DECIMAL     105
-#define GLFW_NULL_SC_KP_DIVIDE      106
-#define GLFW_NULL_SC_KP_MULTIPLY    107
-#define GLFW_NULL_SC_KP_SUBTRACT    108
-#define GLFW_NULL_SC_KP_ADD         109
-#define GLFW_NULL_SC_KP_ENTER       110
-#define GLFW_NULL_SC_KP_EQUAL       111
-#define GLFW_NULL_SC_LEFT_SHIFT     112
-#define GLFW_NULL_SC_LEFT_CONTROL   113
-#define GLFW_NULL_SC_LEFT_ALT       114
-#define GLFW_NULL_SC_LEFT_SUPER     115
-#define GLFW_NULL_SC_RIGHT_SHIFT    116
-#define GLFW_NULL_SC_RIGHT_CONTROL  117
-#define GLFW_NULL_SC_RIGHT_ALT      118
-#define GLFW_NULL_SC_RIGHT_SUPER    119
-#define GLFW_NULL_SC_MENU           120
-#define GLFW_NULL_SC_LAST           GLFW_NULL_SC_MENU
+// NOTE: All of NSGL was deprecated in the 10.14 SDK
+//       This disables the pointless warnings for every symbol we use
+#ifndef GL_SILENCE_DEPRECATION
+#define GL_SILENCE_DEPRECATION
+#endif
 
-// Null-specific per-window data
-//
-typedef struct _GLFWwindowNull
+#if defined(__OBJC__)
+#import <Cocoa/Cocoa.h>
+#else
+typedef void* id;
+#endif
+
+// NOTE: Many Cocoa enum values have been renamed and we need to build across
+//       SDK versions where one is unavailable or deprecated.
+//       We use the newer names in code and replace them with the older names if
+//       the base SDK does not provide the newer names.
+
+#if MAC_OS_X_VERSION_MAX_ALLOWED < 101400
+ #define NSOpenGLContextParameterSwapInterval NSOpenGLCPSwapInterval
+ #define NSOpenGLContextParameterSurfaceOpacity NSOpenGLCPSurfaceOpacity
+#endif
+
+#if MAC_OS_X_VERSION_MAX_ALLOWED < 101200
+ #define NSBitmapFormatAlphaNonpremultiplied NSAlphaNonpremultipliedBitmapFormat
+ #define NSEventMaskAny NSAnyEventMask
+ #define NSEventMaskKeyUp NSKeyUpMask
+ #define NSEventModifierFlagCapsLock NSAlphaShiftKeyMask
+ #define NSEventModifierFlagCommand NSCommandKeyMask
+ #define NSEventModifierFlagControl NSControlKeyMask
+ #define NSEventModifierFlagDeviceIndependentFlagsMask NSDeviceIndependentModifierFlagsMask
+ #define NSEventModifierFlagOption NSAlternateKeyMask
+ #define NSEventModifierFlagShift NSShiftKeyMask
+ #define NSEventTypeApplicationDefined NSApplicationDefined
+ #define NSWindowStyleMaskBorderless NSBorderlessWindowMask
+ #define NSWindowStyleMaskClosable NSClosableWindowMask
+ #define NSWindowStyleMaskMiniaturizable NSMiniaturizableWindowMask
+ #define NSWindowStyleMaskResizable NSResizableWindowMask
+ #define NSWindowStyleMaskTitled NSTitledWindowMask
+#endif
+
+// NOTE: Many Cocoa dynamically linked constants have been renamed and we need
+//       to build across SDK versions where one is unavailable or deprecated.
+//       We use the newer names in code and replace them with the older names if
+//       the deployment target is older than the newer names.
+
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 101300
+ #define NSPasteboardTypeURL NSURLPboardType
+#endif
+
+typedef VkFlags VkMacOSSurfaceCreateFlagsMVK;
+typedef VkFlags VkMetalSurfaceCreateFlagsEXT;
+
+typedef struct VkMacOSSurfaceCreateInfoMVK
 {
-    int             xpos;
-    int             ypos;
-    int             width;
-    int             height;
-    GLFWbool        visible;
-    GLFWbool        iconified;
+    VkStructureType                 sType;
+    const void*                     pNext;
+    VkMacOSSurfaceCreateFlagsMVK    flags;
+    const void*                     pView;
+} VkMacOSSurfaceCreateInfoMVK;
+
+typedef struct VkMetalSurfaceCreateInfoEXT
+{
+    VkStructureType                 sType;
+    const void*                     pNext;
+    VkMetalSurfaceCreateFlagsEXT    flags;
+    const void*                     pLayer;
+} VkMetalSurfaceCreateInfoEXT;
+
+typedef VkResult (APIENTRY *PFN_vkCreateMacOSSurfaceMVK)(VkInstance,const VkMacOSSurfaceCreateInfoMVK*,const VkAllocationCallbacks*,VkSurfaceKHR*);
+typedef VkResult (APIENTRY *PFN_vkCreateMetalSurfaceEXT)(VkInstance,const VkMetalSurfaceCreateInfoEXT*,const VkAllocationCallbacks*,VkSurfaceKHR*);
+
+#define GLFW_COCOA_WINDOW_STATE         _GLFWwindowNS  ns;
+#define GLFW_COCOA_LIBRARY_WINDOW_STATE _GLFWlibraryNS ns;
+#define GLFW_COCOA_MONITOR_STATE        _GLFWmonitorNS ns;
+#define GLFW_COCOA_CURSOR_STATE         _GLFWcursorNS  ns;
+
+#define GLFW_NSGL_CONTEXT_STATE         _GLFWcontextNSGL nsgl;
+#define GLFW_NSGL_LIBRARY_CONTEXT_STATE _GLFWlibraryNSGL nsgl;
+
+// HIToolbox.framework pointer typedefs
+#define kTISPropertyUnicodeKeyLayoutData _glfw.ns.tis.kPropertyUnicodeKeyLayoutData
+typedef TISInputSourceRef (*PFN_TISCopyCurrentKeyboardLayoutInputSource)(void);
+#define TISCopyCurrentKeyboardLayoutInputSource _glfw.ns.tis.CopyCurrentKeyboardLayoutInputSource
+typedef void* (*PFN_TISGetInputSourceProperty)(TISInputSourceRef,CFStringRef);
+#define TISGetInputSourceProperty _glfw.ns.tis.GetInputSourceProperty
+typedef UInt8 (*PFN_LMGetKbdType)(void);
+#define LMGetKbdType _glfw.ns.tis.GetKbdType
+
+
+// NSGL-specific per-context data
+//
+typedef struct _GLFWcontextNSGL
+{
+    id                pixelFormat;
+    id                object;
+} _GLFWcontextNSGL;
+
+// NSGL-specific global data
+//
+typedef struct _GLFWlibraryNSGL
+{
+    // dlopen handle for OpenGL.framework (for glfwGetProcAddress)
+    CFBundleRef     framework;
+} _GLFWlibraryNSGL;
+
+// Cocoa-specific per-window data
+//
+typedef struct _GLFWwindowNS
+{
+    id              object;
+    id              delegate;
+    id              view;
+    id              layer;
+
     GLFWbool        maximized;
-    GLFWbool        resizable;
-    GLFWbool        decorated;
-    GLFWbool        floating;
-    GLFWbool        transparent;
-    float           opacity;
-} _GLFWwindowNull;
+    GLFWbool        occluded;
+    GLFWbool        scaleFramebuffer;
 
-// Null-specific per-monitor data
+    // Cached window properties to filter out duplicate events
+    int             width, height;
+    int             fbWidth, fbHeight;
+    float           xscale, yscale;
+
+    // The total sum of the distances the cursor has been warped
+    // since the last cursor motion event was processed
+    // This is kept to counteract Cocoa doing the same internally
+    double          cursorWarpDeltaX, cursorWarpDeltaY;
+} _GLFWwindowNS;
+
+// Cocoa-specific global data
 //
-typedef struct _GLFWmonitorNull
+typedef struct _GLFWlibraryNS
 {
-    GLFWgammaramp   ramp;
-} _GLFWmonitorNull;
+    CGEventSourceRef    eventSource;
+    id                  delegate;
+    GLFWbool            cursorHidden;
+    TISInputSourceRef   inputSource;
+    IOHIDManagerRef     hidManager;
+    id                  unicodeData;
+    id                  helper;
+    id                  keyUpMonitor;
+    id                  nibObjects;
 
-// Null-specific global data
+    char                keynames[GLFW_KEY_LAST + 1][17];
+    short int           keycodes[256];
+    short int           scancodes[GLFW_KEY_LAST + 1];
+    char*               clipboardString;
+    CGPoint             cascadePoint;
+    // Where to place the cursor when re-enabled
+    double              restoreCursorPosX, restoreCursorPosY;
+    // The window whose disabled cursor mode is active
+    _GLFWwindow*        disabledCursorWindow;
+
+    struct {
+        CFBundleRef     bundle;
+        PFN_TISCopyCurrentKeyboardLayoutInputSource CopyCurrentKeyboardLayoutInputSource;
+        PFN_TISGetInputSourceProperty GetInputSourceProperty;
+        PFN_LMGetKbdType GetKbdType;
+        CFStringRef     kPropertyUnicodeKeyLayoutData;
+    } tis;
+} _GLFWlibraryNS;
+
+// Cocoa-specific per-monitor data
 //
-typedef struct _GLFWlibraryNull
+typedef struct _GLFWmonitorNS
 {
-    int             xcursor;
-    int             ycursor;
-    char*           clipboardString;
-    _GLFWwindow*    focusedWindow;
-    uint16_t        keycodes[GLFW_NULL_SC_LAST + 1];
-    uint8_t         scancodes[GLFW_KEY_LAST + 1];
-} _GLFWlibraryNull;
+    CGDirectDisplayID   displayID;
+    CGDisplayModeRef    previousMode;
+    uint32_t            unitNumber;
+    id                  screen;
+    double              fallbackRefreshRate;
+} _GLFWmonitorNS;
 
-void _glfwPollMonitorsNull(void);
+// Cocoa-specific per-cursor data
+//
+typedef struct _GLFWcursorNS
+{
+    id              object;
+} _GLFWcursorNS;
 
-GLFWbool _glfwConnectNull(int platformID, _GLFWplatform* platform);
-int _glfwInitNull(void);
-void _glfwTerminateNull(void);
 
-void _glfwFreeMonitorNull(_GLFWmonitor* monitor);
-void _glfwGetMonitorPosNull(_GLFWmonitor* monitor, int* xpos, int* ypos);
-void _glfwGetMonitorContentScaleNull(_GLFWmonitor* monitor, float* xscale, float* yscale);
-void _glfwGetMonitorWorkareaNull(_GLFWmonitor* monitor, int* xpos, int* ypos, int* width, int* height);
-GLFWvidmode* _glfwGetVideoModesNull(_GLFWmonitor* monitor, int* found);
-GLFWbool _glfwGetVideoModeNull(_GLFWmonitor* monitor, GLFWvidmode* mode);
-GLFWbool _glfwGetGammaRampNull(_GLFWmonitor* monitor, GLFWgammaramp* ramp);
-void _glfwSetGammaRampNull(_GLFWmonitor* monitor, const GLFWgammaramp* ramp);
+GLFWbool _glfwConnectCocoa(int platformID, _GLFWplatform* platform);
+int _glfwInitCocoa(void);
+void _glfwTerminateCocoa(void);
 
-GLFWbool _glfwCreateWindowNull(_GLFWwindow* window, const _GLFWwndconfig* wndconfig, const _GLFWctxconfig* ctxconfig, const _GLFWfbconfig* fbconfig);
-void _glfwDestroyWindowNull(_GLFWwindow* window);
-void _glfwSetWindowTitleNull(_GLFWwindow* window, const char* title);
-void _glfwSetWindowIconNull(_GLFWwindow* window, int count, const GLFWimage* images);
-void _glfwSetWindowMonitorNull(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
-void _glfwGetWindowPosNull(_GLFWwindow* window, int* xpos, int* ypos);
-void _glfwSetWindowPosNull(_GLFWwindow* window, int xpos, int ypos);
-void _glfwGetWindowSizeNull(_GLFWwindow* window, int* width, int* height);
-void _glfwSetWindowSizeNull(_GLFWwindow* window, int width, int height);
-void _glfwSetWindowSizeLimitsNull(_GLFWwindow* window, int minwidth, int minheight, int maxwidth, int maxheight);
-void _glfwSetWindowAspectRatioNull(_GLFWwindow* window, int n, int d);
-void _glfwGetFramebufferSizeNull(_GLFWwindow* window, int* width, int* height);
-void _glfwGetWindowFrameSizeNull(_GLFWwindow* window, int* left, int* top, int* right, int* bottom);
-void _glfwGetWindowContentScaleNull(_GLFWwindow* window, float* xscale, float* yscale);
-void _glfwIconifyWindowNull(_GLFWwindow* window);
-void _glfwRestoreWindowNull(_GLFWwindow* window);
-void _glfwMaximizeWindowNull(_GLFWwindow* window);
-GLFWbool _glfwWindowMaximizedNull(_GLFWwindow* window);
-GLFWbool _glfwWindowHoveredNull(_GLFWwindow* window);
-GLFWbool _glfwFramebufferTransparentNull(_GLFWwindow* window);
-void _glfwSetWindowResizableNull(_GLFWwindow* window, GLFWbool enabled);
-void _glfwSetWindowDecoratedNull(_GLFWwindow* window, GLFWbool enabled);
-void _glfwSetWindowFloatingNull(_GLFWwindow* window, GLFWbool enabled);
-void _glfwSetWindowMousePassthroughNull(_GLFWwindow* window, GLFWbool enabled);
-float _glfwGetWindowOpacityNull(_GLFWwindow* window);
-void _glfwSetWindowOpacityNull(_GLFWwindow* window, float opacity);
-void _glfwSetRawMouseMotionNull(_GLFWwindow *window, GLFWbool enabled);
-GLFWbool _glfwRawMouseMotionSupportedNull(void);
-void _glfwShowWindowNull(_GLFWwindow* window);
-void _glfwRequestWindowAttentionNull(_GLFWwindow* window);
-void _glfwHideWindowNull(_GLFWwindow* window);
-void _glfwFocusWindowNull(_GLFWwindow* window);
-GLFWbool _glfwWindowFocusedNull(_GLFWwindow* window);
-GLFWbool _glfwWindowIconifiedNull(_GLFWwindow* window);
-GLFWbool _glfwWindowVisibleNull(_GLFWwindow* window);
-void _glfwPollEventsNull(void);
-void _glfwWaitEventsNull(void);
-void _glfwWaitEventsTimeoutNull(double timeout);
-void _glfwPostEmptyEventNull(void);
-void _glfwGetCursorPosNull(_GLFWwindow* window, double* xpos, double* ypos);
-void _glfwSetCursorPosNull(_GLFWwindow* window, double x, double y);
-void _glfwSetCursorModeNull(_GLFWwindow* window, int mode);
-GLFWbool _glfwCreateCursorNull(_GLFWcursor* cursor, const GLFWimage* image, int xhot, int yhot);
-GLFWbool _glfwCreateStandardCursorNull(_GLFWcursor* cursor, int shape);
-void _glfwDestroyCursorNull(_GLFWcursor* cursor);
-void _glfwSetCursorNull(_GLFWwindow* window, _GLFWcursor* cursor);
-void _glfwSetClipboardStringNull(const char* string);
-const char* _glfwGetClipboardStringNull(void);
-const char* _glfwGetScancodeNameNull(int scancode);
-int _glfwGetKeyScancodeNull(int key);
+GLFWbool _glfwCreateWindowCocoa(_GLFWwindow* window, const _GLFWwndconfig* wndconfig, const _GLFWctxconfig* ctxconfig, const _GLFWfbconfig* fbconfig);
+void _glfwDestroyWindowCocoa(_GLFWwindow* window);
+void _glfwSetWindowTitleCocoa(_GLFWwindow* window, const char* title);
+void _glfwSetWindowIconCocoa(_GLFWwindow* window, int count, const GLFWimage* images);
+void _glfwGetWindowPosCocoa(_GLFWwindow* window, int* xpos, int* ypos);
+void _glfwSetWindowPosCocoa(_GLFWwindow* window, int xpos, int ypos);
+void _glfwGetWindowSizeCocoa(_GLFWwindow* window, int* width, int* height);
+void _glfwSetWindowSizeCocoa(_GLFWwindow* window, int width, int height);
+void _glfwSetWindowSizeLimitsCocoa(_GLFWwindow* window, int minwidth, int minheight, int maxwidth, int maxheight);
+void _glfwSetWindowAspectRatioCocoa(_GLFWwindow* window, int numer, int denom);
+void _glfwGetFramebufferSizeCocoa(_GLFWwindow* window, int* width, int* height);
+void _glfwGetWindowFrameSizeCocoa(_GLFWwindow* window, int* left, int* top, int* right, int* bottom);
+void _glfwGetWindowContentScaleCocoa(_GLFWwindow* window, float* xscale, float* yscale);
+void _glfwIconifyWindowCocoa(_GLFWwindow* window);
+void _glfwRestoreWindowCocoa(_GLFWwindow* window);
+void _glfwMaximizeWindowCocoa(_GLFWwindow* window);
+void _glfwShowWindowCocoa(_GLFWwindow* window);
+void _glfwHideWindowCocoa(_GLFWwindow* window);
+void _glfwRequestWindowAttentionCocoa(_GLFWwindow* window);
+void _glfwFocusWindowCocoa(_GLFWwindow* window);
+void _glfwSetWindowMonitorCocoa(_GLFWwindow* window, _GLFWmonitor* monitor, int xpos, int ypos, int width, int height, int refreshRate);
+GLFWbool _glfwWindowFocusedCocoa(_GLFWwindow* window);
+GLFWbool _glfwWindowIconifiedCocoa(_GLFWwindow* window);
+GLFWbool _glfwWindowVisibleCocoa(_GLFWwindow* window);
+GLFWbool _glfwWindowMaximizedCocoa(_GLFWwindow* window);
+GLFWbool _glfwWindowHoveredCocoa(_GLFWwindow* window);
+GLFWbool _glfwFramebufferTransparentCocoa(_GLFWwindow* window);
+void _glfwSetWindowResizableCocoa(_GLFWwindow* window, GLFWbool enabled);
+void _glfwSetWindowDecoratedCocoa(_GLFWwindow* window, GLFWbool enabled);
+void _glfwSetWindowFloatingCocoa(_GLFWwindow* window, GLFWbool enabled);
+float _glfwGetWindowOpacityCocoa(_GLFWwindow* window);
+void _glfwSetWindowOpacityCocoa(_GLFWwindow* window, float opacity);
+void _glfwSetWindowMousePassthroughCocoa(_GLFWwindow* window, GLFWbool enabled);
 
-EGLenum _glfwGetEGLPlatformNull(EGLint** attribs);
-EGLNativeDisplayType _glfwGetEGLNativeDisplayNull(void);
-EGLNativeWindowType _glfwGetEGLNativeWindowNull(_GLFWwindow* window);
+void _glfwSetRawMouseMotionCocoa(_GLFWwindow *window, GLFWbool enabled);
+GLFWbool _glfwRawMouseMotionSupportedCocoa(void);
 
-void _glfwGetRequiredInstanceExtensionsNull(char** extensions);
-GLFWbool _glfwGetPhysicalDevicePresentationSupportNull(VkInstance instance, VkPhysicalDevice device, uint32_t queuefamily);
-VkResult _glfwCreateWindowSurfaceNull(VkInstance instance, _GLFWwindow* window, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface);
+void _glfwPollEventsCocoa(void);
+void _glfwWaitEventsCocoa(void);
+void _glfwWaitEventsTimeoutCocoa(double timeout);
+void _glfwPostEmptyEventCocoa(void);
 
-void _glfwPollMonitorsNull(void);
+void _glfwGetCursorPosCocoa(_GLFWwindow* window, double* xpos, double* ypos);
+void _glfwSetCursorPosCocoa(_GLFWwindow* window, double xpos, double ypos);
+void _glfwSetCursorModeCocoa(_GLFWwindow* window, int mode);
+const char* _glfwGetScancodeNameCocoa(int scancode);
+int _glfwGetKeyScancodeCocoa(int key);
+GLFWbool _glfwCreateCursorCocoa(_GLFWcursor* cursor, const GLFWimage* image, int xhot, int yhot);
+GLFWbool _glfwCreateStandardCursorCocoa(_GLFWcursor* cursor, int shape);
+void _glfwDestroyCursorCocoa(_GLFWcursor* cursor);
+void _glfwSetCursorCocoa(_GLFWwindow* window, _GLFWcursor* cursor);
+void _glfwSetClipboardStringCocoa(const char* string);
+const char* _glfwGetClipboardStringCocoa(void);
+
+EGLenum _glfwGetEGLPlatformCocoa(EGLint** attribs);
+EGLNativeDisplayType _glfwGetEGLNativeDisplayCocoa(void);
+EGLNativeWindowType _glfwGetEGLNativeWindowCocoa(_GLFWwindow* window);
+
+void _glfwGetRequiredInstanceExtensionsCocoa(char** extensions);
+GLFWbool _glfwGetPhysicalDevicePresentationSupportCocoa(VkInstance instance, VkPhysicalDevice device, uint32_t queuefamily);
+VkResult _glfwCreateWindowSurfaceCocoa(VkInstance instance, _GLFWwindow* window, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface);
+
+void _glfwFreeMonitorCocoa(_GLFWmonitor* monitor);
+void _glfwGetMonitorPosCocoa(_GLFWmonitor* monitor, int* xpos, int* ypos);
+void _glfwGetMonitorContentScaleCocoa(_GLFWmonitor* monitor, float* xscale, float* yscale);
+void _glfwGetMonitorWorkareaCocoa(_GLFWmonitor* monitor, int* xpos, int* ypos, int* width, int* height);
+GLFWvidmode* _glfwGetVideoModesCocoa(_GLFWmonitor* monitor, int* count);
+GLFWbool _glfwGetVideoModeCocoa(_GLFWmonitor* monitor, GLFWvidmode* mode);
+GLFWbool _glfwGetGammaRampCocoa(_GLFWmonitor* monitor, GLFWgammaramp* ramp);
+void _glfwSetGammaRampCocoa(_GLFWmonitor* monitor, const GLFWgammaramp* ramp);
+
+void _glfwPollMonitorsCocoa(void);
+void _glfwSetVideoModeCocoa(_GLFWmonitor* monitor, const GLFWvidmode* desired);
+void _glfwRestoreVideoModeCocoa(_GLFWmonitor* monitor);
+
+float _glfwTransformYCocoa(float y);
+
+void* _glfwLoadLocalVulkanLoaderCocoa(void);
+
+GLFWbool _glfwInitNSGL(void);
+void _glfwTerminateNSGL(void);
+GLFWbool _glfwCreateContextNSGL(_GLFWwindow* window,
+                                const _GLFWctxconfig* ctxconfig,
+                                const _GLFWfbconfig* fbconfig);
+void _glfwDestroyContextNSGL(_GLFWwindow* window);
 

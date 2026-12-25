@@ -25,247 +25,245 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_MATHS_SIMD_QUATERNION_H_
-#define OZZ_OZZ_BASE_MATHS_SIMD_QUATERNION_H_
+#ifndef OZZ_OZZ_BASE_MATHS_SOA_FLOAT4X4_H_
+#define OZZ_OZZ_BASE_MATHS_SOA_FLOAT4X4_H_
 
-#include <cmath>
+#include <cassert>
 
-#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/maths/soa_float.h"
+#include "ozz/base/maths/soa_quaternion.h"
+#include "ozz/base/platform.h"
 
-// Implement simd quaternion.
 namespace ozz {
 namespace math {
-// Declare the Quaternion type.
-struct SimdQuaternion {
-  SimdFloat4 xyzw = simd_float4::w_axis();
 
-  // Returns the identity quaternion.
-  static OZZ_INLINE SimdQuaternion identity() { return {}; }
+// Declare the 4x4 soa matrix type. Uses the column major convention where the
+// matrix-times-vector is written v'=Mv:
+// [ m.cols[0].x m.cols[1].x m.cols[2].x m.cols[3].x ]   {v.x}
+// | m.cols[0].y m.cols[1].y m.cols[2].y m.cols[3].y | * {v.y}
+// | m.cols[0].z m.cols[1].y m.cols[2].y m.cols[3].y |   {v.z}
+// [ m.cols[0].w m.cols[1].w m.cols[2].w m.cols[3].w ]   {v.1}
+struct SoaFloat4x4 {
+  // Soa matrix columns.
+  SoaFloat4 cols[4] = {SoaFloat4::x_axis(), SoaFloat4::y_axis(),
+                       SoaFloat4::z_axis(), SoaFloat4::w_axis()};
 
-  // the angle in radian.
-  static OZZ_INLINE SimdQuaternion FromAxisAngle(_SimdFloat4 _axis,
-                                                 _SimdFloat4 _angle);
+  // Returns the identity matrix.
+  static OZZ_INLINE SoaFloat4x4 identity() { return {}; }
 
-  // Returns a normalized quaternion initialized from an axis and angle cosine
-  // representation.
-  // Assumes the axis part (x, y, z) of _axis_angle is normalized.
-  // _angle.x is the angle cosine in radian, it must be within [-1,1] range.
-  static OZZ_INLINE SimdQuaternion FromAxisCosAngle(_SimdFloat4 _axis,
-                                                    _SimdFloat4 _cos);
+  // Returns a scaling matrix that scales along _v.
+  // _v.w is ignored.
+  static OZZ_INLINE SoaFloat4x4 Scaling(const SoaFloat4& _v) {
+    const SimdFloat4 zero = simd_float4::zero();
+    const SimdFloat4 one = simd_float4::one();
+    const SoaFloat4x4 ret = {{{_v.x, zero, zero, zero},
+                              {zero, _v.y, zero, zero},
+                              {zero, zero, _v.z, zero},
+                              {zero, zero, zero, one}}};
+    return ret;
+  }
 
-  // Returns the quaternion that will rotate vector _from into vector _to,
-  // around their plan perpendicular axis.The input vectors don't need to be
-  // normalized, they can be null also.
-  static OZZ_INLINE SimdQuaternion FromVectors(_SimdFloat4 _from,
-                                               _SimdFloat4 _to);
+  // Returns the rotation matrix built from quaternion defined by x, y, z and w
+  // components of _v.
+  static OZZ_INLINE SoaFloat4x4 FromQuaternion(const SoaQuaternion& _q) {
+    assert(AreAllTrue(IsNormalizedEst(_q)));
 
-  // Returns the quaternion that will rotate vector _from into vector _to,
-  // around their plan perpendicular axis. The input vectors must be normalized.
-  static OZZ_INLINE SimdQuaternion FromUnitVectors(_SimdFloat4 _from,
-                                                   _SimdFloat4 _to);
+    const SimdFloat4 zero = simd_float4::zero();
+    const SimdFloat4 one = simd_float4::one();
+    const SimdFloat4 two = one + one;
 
-  // Returns a normalized quaternion initialized from an axis angle
-  // representation.
-  // Assumes the axis part (x, y, z) of _axis_angle is normalized. _angle.x is
+    const SimdFloat4 xx = _q.x * _q.x;
+    const SimdFloat4 xy = _q.x * _q.y;
+    const SimdFloat4 xz = _q.x * _q.z;
+    const SimdFloat4 xw = _q.x * _q.w;
+    const SimdFloat4 yy = _q.y * _q.y;
+    const SimdFloat4 yz = _q.y * _q.z;
+    const SimdFloat4 yw = _q.y * _q.w;
+    const SimdFloat4 zz = _q.z * _q.z;
+    const SimdFloat4 zw = _q.z * _q.w;
+
+    const SoaFloat4x4 ret = {
+        {{one - two * (yy + zz), two * (xy + zw), two * (xz - yw), zero},
+         {two * (xy - zw), one - two * (xx + zz), two * (yz + xw), zero},
+         {two * (xz + yw), two * (yz - xw), one - two * (xx + yy), zero},
+         {zero, zero, zero, one}}};
+    return ret;
+  }
+
+  // Returns the affine transformation matrix built from split translation,
+  // rotation (quaternion) and scale.
+  static OZZ_INLINE SoaFloat4x4 FromAffine(const SoaFloat3& _translation,
+                                           const SoaQuaternion& _quaternion,
+                                           const SoaFloat3& _scale) {
+    assert(AreAllTrue(IsNormalizedEst(_quaternion)));
+
+    const SimdFloat4 zero = simd_float4::zero();
+    const SimdFloat4 one = simd_float4::one();
+    const SimdFloat4 two = one + one;
+
+    const SimdFloat4 xx = _quaternion.x * _quaternion.x;
+    const SimdFloat4 xy = _quaternion.x * _quaternion.y;
+    const SimdFloat4 xz = _quaternion.x * _quaternion.z;
+    const SimdFloat4 xw = _quaternion.x * _quaternion.w;
+    const SimdFloat4 yy = _quaternion.y * _quaternion.y;
+    const SimdFloat4 yz = _quaternion.y * _quaternion.z;
+    const SimdFloat4 yw = _quaternion.y * _quaternion.w;
+    const SimdFloat4 zz = _quaternion.z * _quaternion.z;
+    const SimdFloat4 zw = _quaternion.z * _quaternion.w;
+
+    const SoaFloat4x4 ret = {
+        {{_scale.x * (one - two * (yy + zz)), _scale.x * two * (xy + zw),
+          _scale.x * two * (xz - yw), zero},
+         {_scale.y * two * (xy - zw), _scale.y * (one - two * (xx + zz)),
+          _scale.y * two * (yz + xw), zero},
+         {_scale.z * two * (xz + yw), _scale.z * two * (yz - xw),
+          _scale.z * (one - two * (xx + yy)), zero},
+         {_translation.x, _translation.y, _translation.z, one}}};
+    return ret;
+  }
 };
 
-// Returns the multiplication of _a and _b. If both _a and _b are normalized,
-// then the result is normalized.
-OZZ_INLINE SimdQuaternion operator*(const SimdQuaternion& _a,
-                                    const SimdQuaternion& _b) {
-  // Original quaternion multiplication can be swizzled in a simd friendly way
-  // if w is negated, and some w multiplications parts (1st/last) are swaped.
-  //
-  //        p1            p2            p3            p4
-  //    _a.w * _b.x + _a.x * _b.w + _a.y * _b.z - _a.z * _b.y
-  //    _a.w * _b.y + _a.y * _b.w + _a.z * _b.x - _a.x * _b.z
-  //    _a.w * _b.z + _a.z * _b.w + _a.x * _b.y - _a.y * _b.x
-  //    _a.w * _b.w - _a.x * _b.x - _a.y * _b.y - _a.z * _b.z
-  // ... becomes ->
-  //    _a.w * _b.x + _a.x * _b.w + _a.y * _b.z - _a.z * _b.y
-  //    _a.w * _b.y + _a.y * _b.w + _a.z * _b.x - _a.x * _b.z
-  //    _a.w * _b.z + _a.z * _b.w + _a.x * _b.y - _a.y * _b.x
-  // - (_a.z * _b.z + _a.x * _b.x + _a.y * _b.y - _a.w * _b.w)
-  const SimdFloat4 p1 =
-      Swizzle<3, 3, 3, 2>(_a.xyzw) * Swizzle<0, 1, 2, 2>(_b.xyzw);
-  const SimdFloat4 p2 =
-      Swizzle<0, 1, 2, 0>(_a.xyzw) * Swizzle<3, 3, 3, 0>(_b.xyzw);
-  const SimdFloat4 p13 =
-      MAdd(Swizzle<1, 2, 0, 1>(_a.xyzw), Swizzle<2, 0, 1, 1>(_b.xyzw), p1);
-  const SimdFloat4 p24 =
-      NMAdd(Swizzle<2, 0, 1, 3>(_a.xyzw), Swizzle<1, 2, 0, 3>(_b.xyzw), p2);
-  const SimdQuaternion quat = {Xor(p13 + p24, simd_int4::mask_sign_w())};
-  return quat;
+// Returns the transpose of matrix _m.
+OZZ_INLINE SoaFloat4x4 Transpose(const SoaFloat4x4& _m) {
+  const SoaFloat4x4 ret = {
+      {{_m.cols[0].x, _m.cols[1].x, _m.cols[2].x, _m.cols[3].x},
+       {_m.cols[0].y, _m.cols[1].y, _m.cols[2].y, _m.cols[3].y},
+       {_m.cols[0].z, _m.cols[1].z, _m.cols[2].z, _m.cols[3].z},
+       {_m.cols[0].w, _m.cols[1].w, _m.cols[2].w, _m.cols[3].w}}};
+  return ret;
 }
 
-// Returns the conjugate of _q. This is the same as the inverse if _q is
-// normalized. Otherwise the magnitude of the inverse is 1.f/|_q|.
-OZZ_INLINE SimdQuaternion Conjugate(const SimdQuaternion& _q) {
-  const SimdQuaternion quat = {Xor(_q.xyzw, simd_int4::mask_sign_xyz())};
-  return quat;
-}
+// Returns the inverse of matrix _m.
+// If _invertible is not nullptr, each component will be set to true if its
+// respective matrix is invertible. If _invertible is nullptr, then an assert is
+// triggered in case any of the 4 matrices isn't invertible.
+OZZ_INLINE SoaFloat4x4 Invert(const SoaFloat4x4& _m,
+                              SimdInt4* _invertible = nullptr) {
+  const SoaFloat4* cols = _m.cols;
+  const SimdFloat4 a00 = cols[2].z * cols[3].w - cols[3].z * cols[2].w;
+  const SimdFloat4 a01 = cols[2].y * cols[3].w - cols[3].y * cols[2].w;
+  const SimdFloat4 a02 = cols[2].y * cols[3].z - cols[3].y * cols[2].z;
+  const SimdFloat4 a03 = cols[2].x * cols[3].w - cols[3].x * cols[2].w;
+  const SimdFloat4 a04 = cols[2].x * cols[3].z - cols[3].x * cols[2].z;
+  const SimdFloat4 a05 = cols[2].x * cols[3].y - cols[3].x * cols[2].y;
+  const SimdFloat4 a06 = cols[1].z * cols[3].w - cols[3].z * cols[1].w;
+  const SimdFloat4 a07 = cols[1].y * cols[3].w - cols[3].y * cols[1].w;
+  const SimdFloat4 a08 = cols[1].y * cols[3].z - cols[3].y * cols[1].z;
+  const SimdFloat4 a09 = cols[1].x * cols[3].w - cols[3].x * cols[1].w;
+  const SimdFloat4 a10 = cols[1].x * cols[3].z - cols[3].x * cols[1].z;
+  const SimdFloat4 a11 = cols[1].y * cols[3].w - cols[3].y * cols[1].w;
+  const SimdFloat4 a12 = cols[1].x * cols[3].y - cols[3].x * cols[1].y;
+  const SimdFloat4 a13 = cols[1].z * cols[2].w - cols[2].z * cols[1].w;
+  const SimdFloat4 a14 = cols[1].y * cols[2].w - cols[2].y * cols[1].w;
+  const SimdFloat4 a15 = cols[1].y * cols[2].z - cols[2].y * cols[1].z;
+  const SimdFloat4 a16 = cols[1].x * cols[2].w - cols[2].x * cols[1].w;
+  const SimdFloat4 a17 = cols[1].x * cols[2].z - cols[2].x * cols[1].z;
+  const SimdFloat4 a18 = cols[1].x * cols[2].y - cols[2].x * cols[1].y;
 
-// Returns the negate of _q. This represent the same rotation as q.
-OZZ_INLINE SimdQuaternion operator-(const SimdQuaternion& _q) {
-  const SimdQuaternion quat = {Xor(_q.xyzw, simd_int4::mask_sign())};
-  return quat;
-}
+  const SimdFloat4 b0x = cols[1].y * a00 - cols[1].z * a01 + cols[1].w * a02;
+  const SimdFloat4 b1x = -cols[1].x * a00 + cols[1].z * a03 - cols[1].w * a04;
+  const SimdFloat4 b2x = cols[1].x * a01 - cols[1].y * a03 + cols[1].w * a05;
+  const SimdFloat4 b3x = -cols[1].x * a02 + cols[1].y * a04 - cols[1].z * a05;
 
-// Returns the normalized quaternion _q.
-OZZ_INLINE SimdQuaternion Normalize(const SimdQuaternion& _q) {
-  const SimdQuaternion quat = {Normalize4(_q.xyzw)};
-  return quat;
-}
+  const SimdFloat4 b0y = -cols[0].y * a00 + cols[0].z * a01 - cols[0].w * a02;
+  const SimdFloat4 b1y = cols[0].x * a00 - cols[0].z * a03 + cols[0].w * a04;
+  const SimdFloat4 b2y = -cols[0].x * a01 + cols[0].y * a03 - cols[0].w * a05;
+  const SimdFloat4 b3y = cols[0].x * a02 - cols[0].y * a04 + cols[0].z * a05;
 
-// Returns the normalized quaternion _q if the norm of _q is not 0.
-// Otherwise returns _safer.
-OZZ_INLINE SimdQuaternion NormalizeSafe(const SimdQuaternion& _q,
-                                        const SimdQuaternion& _safer) {
-  const SimdQuaternion quat = {NormalizeSafe4(_q.xyzw, _safer.xyzw)};
-  return quat;
-}
+  const SimdFloat4 b0z = cols[0].y * a06 - cols[0].z * a07 + cols[0].w * a08;
+  const SimdFloat4 b1z = -cols[0].x * a06 + cols[0].z * a09 - cols[0].w * a10;
+  const SimdFloat4 b2z = cols[0].x * a11 - cols[0].y * a09 + cols[0].w * a12;
+  const SimdFloat4 b3z = -cols[0].x * a08 + cols[0].y * a10 - cols[0].z * a12;
 
-// Returns the estimated normalized quaternion _q.
-OZZ_INLINE SimdQuaternion NormalizeEst(const SimdQuaternion& _q) {
-  const SimdQuaternion quat = {NormalizeEst4(_q.xyzw)};
-  return quat;
-}
+  const SimdFloat4 b0w = -cols[0].y * a13 + cols[0].z * a14 - cols[0].w * a15;
+  const SimdFloat4 b1w = cols[0].x * a13 - cols[0].z * a16 + cols[0].w * a17;
+  const SimdFloat4 b2w = -cols[0].x * a14 + cols[0].y * a16 - cols[0].w * a18;
+  const SimdFloat4 b3w = cols[0].x * a15 - cols[0].y * a17 + cols[0].z * a18;
 
-// Returns the estimated normalized quaternion _q if the norm of _q is not 0.
-// Otherwise returns _safer.
-OZZ_INLINE SimdQuaternion NormalizeSafeEst(const SimdQuaternion& _q,
-                                           const SimdQuaternion& _safer) {
-  const SimdQuaternion quat = {NormalizeSafeEst4(_q.xyzw, _safer.xyzw)};
-  return quat;
-}
-
-// Tests if the _q is a normalized quaternion.
-// Returns the result in the x component of the returned vector. y, z and w are
-// set to 0.
-OZZ_INLINE SimdInt4 IsNormalized(const SimdQuaternion& _q) {
-  return IsNormalized4(_q.xyzw);
-}
-
-// Tests if the _q is a normalized quaternion.
-// Uses the estimated normalization coefficient, that matches estimated math
-// functions (RecpEst, MormalizeEst...).
-// Returns the result in the x component of the returned vector. y, z and w are
-// set to 0.
-OZZ_INLINE SimdInt4 IsNormalizedEst(const SimdQuaternion& _q) {
-  return IsNormalizedEst4(_q.xyzw);
-}
-
-OZZ_INLINE SimdQuaternion SimdQuaternion::FromAxisAngle(_SimdFloat4 _axis,
-                                                        _SimdFloat4 _angle) {
-  assert(AreAllTrue1(IsNormalizedEst3(_axis)) && "axis is not normalized.");
-  const SimdFloat4 half_angle = _angle * simd_float4::Load1(.5f);
-  const SimdFloat4 half_sin = SinX(half_angle);
-  const SimdFloat4 half_cos = CosX(half_angle);
-  const SimdQuaternion quat = {SetW(_axis * SplatX(half_sin), half_cos)};
-  return quat;
-}
-
-OZZ_INLINE SimdQuaternion SimdQuaternion::FromAxisCosAngle(_SimdFloat4 _axis,
-                                                           _SimdFloat4 _cos) {
-  const SimdFloat4 one = simd_float4::one();
-  const SimdFloat4 half = simd_float4::Load1(.5f);
-
-  assert(AreAllTrue1(IsNormalizedEst3(_axis)) && "axis is not normalized.");
-  assert(AreAllTrue1(And(CmpGe(_cos, -one), CmpLe(_cos, one))) &&
-         "cos is not in [-1,1] range.");
-
-  const SimdFloat4 half_cos2 = (one + _cos) * half;
-  const SimdFloat4 half_sin2 = one - half_cos2;
-  const SimdFloat4 half_sincos2 = SetY(half_cos2, half_sin2);
-  const SimdFloat4 half_sincos = Sqrt(half_sincos2);
-  const SimdFloat4 half_sin = SplatY(half_sincos);
-  const SimdQuaternion quat = {SetW(_axis * half_sin, half_sincos)};
-  return quat;
-}
-
-// Returns to an axis angle representation of quaternion _q.
-// Assumes quaternion _q is normalized.
-OZZ_INLINE SimdFloat4 ToAxisAngle(const SimdQuaternion& _q) {
-  assert(AreAllTrue1(IsNormalizedEst4(_q.xyzw)) && "_q is not normalized.");
-  const SimdFloat4 x_axis = simd_float4::x_axis();
-  const SimdFloat4 clamped_w = Clamp(-x_axis, SplatW(_q.xyzw), x_axis);
-  const SimdFloat4 half_angle = ACosX(clamped_w);
-
-  // Assuming quaternion is normalized then s always positive.
-  const SimdFloat4 s = SplatX(SqrtX(NMAdd(clamped_w, clamped_w, x_axis)));
-  // If s is close to zero then direction of axis is not important.
-  const SimdInt4 low = CmpLt(s, simd_float4::Load1(1e-3f));
-  return Select(low, x_axis,
-                SetW(_q.xyzw * RcpEstNR(s), half_angle + half_angle));
-}
-
-OZZ_INLINE SimdQuaternion SimdQuaternion::FromVectors(_SimdFloat4 _from,
-                                                      _SimdFloat4 _to) {
-  // http://lolengine.net/blog/2014/02/24/quaternion-from-two-vectors-final
-  const SimdFloat4 norm_from_norm_to =
-      SqrtX(Length3Sqr(_from) * Length3Sqr(_to));
-  const float norm_from_norm_to_x = GetX(norm_from_norm_to);
-  if (norm_from_norm_to_x < 1.e-6f) {
-    return SimdQuaternion::identity();
+  const SimdFloat4 det =
+      cols[0].x * b0x + cols[0].y * b1x + cols[0].z * b2x + cols[0].w * b3x;
+  const SimdInt4 invertible = CmpNe(det, simd_float4::zero());
+  assert((_invertible || AreAllTrue(invertible)) && "Matrix is not invertible");
+  if (_invertible != nullptr) {
+    *_invertible = invertible;
   }
+  const SimdFloat4 inv_det =
+      Select(invertible, RcpEstNR(det), simd_float4::zero());
 
-  const SimdFloat4 real_part = norm_from_norm_to + Dot3(_from, _to);
-  SimdQuaternion quat;
-  if (GetX(real_part) < 1.e-6f * norm_from_norm_to_x) {
-    // If _from and _to are exactly opposite, rotate 180 degrees around an
-    // arbitrary orthogonal axis. Axis normalization can happen later, when we
-    // normalize the quaternion.
-    float from[4];
-    ozz::math::StorePtrU(_from, from);
-    quat.xyzw = std::abs(from[0]) > std::abs(from[2])
-                    ? ozz::math::simd_float4::Load(-from[1], from[0], 0.f, 0.f)
-                    : ozz::math::simd_float4::Load(0.f, -from[2], from[1], 0.f);
-  } else {
-    // This is the general code path.
-    quat.xyzw = SetW(Cross3(_from, _to), real_part);
-  }
-  return Normalize(quat);
+  const SoaFloat4x4 ret = {
+      {{b0x * inv_det, b0y * inv_det, b0z * inv_det, b0w * inv_det},
+       {b1x * inv_det, b1y * inv_det, b1z * inv_det, b1w * inv_det},
+       {b2x * inv_det, b2y * inv_det, b2z * inv_det, b2w * inv_det},
+       {b3x * inv_det, b3y * inv_det, b3z * inv_det, b3w * inv_det}}};
+
+  return ret;
 }
 
-OZZ_INLINE SimdQuaternion SimdQuaternion::FromUnitVectors(_SimdFloat4 _from,
-                                                          _SimdFloat4 _to) {
-  // http://lolengine.net/blog/2014/02/24/quaternion-from-two-vectors-final
-  assert(ozz::math::AreAllTrue1(
-             And(IsNormalizedEst3(_from), IsNormalizedEst3(_to))) &&
-         "Input vectors must be normalized.");
-
-  const SimdFloat4 real_part =
-      ozz::math::simd_float4::x_axis() + Dot3(_from, _to);
-  if (GetX(real_part) < 1.e-6f) {
-    // If _from and _to are exactly opposite, rotate 180 degrees around an
-    // arbitrary orthogonal axis.
-    // Normalization isn't needed, as from is already.
-    float from[4];
-    ozz::math::StorePtrU(_from, from);
-    SimdQuaternion quat = {
-        std::abs(from[0]) > std::abs(from[2])
-            ? ozz::math::simd_float4::Load(-from[1], from[0], 0.f, 0.f)
-            : ozz::math::simd_float4::Load(0.f, -from[2], from[1], 0.f)};
-    return quat;
-  } else {
-    // This is the general code path.
-    SimdQuaternion quat = {SetW(Cross3(_from, _to), real_part)};
-    return Normalize(quat);
-  }
-}
-
-// Computes the transformation of a Quaternion and a vector _v.
-// This is equivalent to carrying out the quaternion multiplications:
-// _q.conjugate() * (*this) * _q
-// w component of the returned vector is undefined.
-OZZ_INLINE SimdFloat4 TransformVector(const SimdQuaternion& _q,
-                                      _SimdFloat4 _v) {
-  // http://www.neil.dantam.name/note/dantam-quaternion.pdf
-  // _v + 2.f * cross(_q.xyz, cross(_q.xyz, _v) + _q.w * _v)
-  const SimdFloat4 cross1 = MAdd(SplatW(_q.xyzw), _v, Cross3(_q.xyzw, _v));
-  const SimdFloat4 cross2 = Cross3(_q.xyzw, cross1);
-  return _v + cross2 + cross2;
+// Scales matrix _m along the axis defined by _v components.
+// _v.w is ignored.
+OZZ_INLINE SoaFloat4x4 Scale(const SoaFloat4x4& _m, const SoaFloat4& _v) {
+  const SoaFloat4x4 ret = {{{_m.cols[0].x * _v.x, _m.cols[0].y * _v.x,
+                             _m.cols[0].z * _v.x, _m.cols[0].w * _v.x},
+                            {_m.cols[1].x * _v.y, _m.cols[1].y * _v.y,
+                             _m.cols[1].z * _v.y, _m.cols[1].w * _v.y},
+                            {_m.cols[2].x * _v.z, _m.cols[2].y * _v.z,
+                             _m.cols[2].z * _v.z, _m.cols[2].w * _v.z},
+                            _m.cols[3]}};
+  return ret;
 }
 }  // namespace math
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_MATHS_SIMD_QUATERNION_H_
+
+// Computes the multiplication of matrix Float4x4 and vector  _v.
+OZZ_INLINE ozz::math::SoaFloat4 operator*(const ozz::math::SoaFloat4x4& _m,
+                                          const ozz::math::SoaFloat4& _v) {
+  const ozz::math::SoaFloat4 ret = {
+      _m.cols[0].x * _v.x + _m.cols[1].x * _v.y + _m.cols[2].x * _v.z +
+          _m.cols[3].x * _v.w,
+      _m.cols[0].y * _v.x + _m.cols[1].y * _v.y + _m.cols[2].y * _v.z +
+          _m.cols[3].y * _v.w,
+      _m.cols[0].z * _v.x + _m.cols[1].z * _v.y + _m.cols[2].z * _v.z +
+          _m.cols[3].z * _v.w,
+      _m.cols[0].w * _v.x + _m.cols[1].w * _v.y + _m.cols[2].w * _v.z +
+          _m.cols[3].w * _v.w};
+  return ret;
+}
+
+// Computes the multiplication of two matrices _a and _b.
+OZZ_INLINE ozz::math::SoaFloat4x4 operator*(const ozz::math::SoaFloat4x4& _a,
+                                            const ozz::math::SoaFloat4x4& _b) {
+  const ozz::math::SoaFloat4x4 ret = {
+      {_a * _b.cols[0], _a * _b.cols[1], _a * _b.cols[2], _a * _b.cols[3]}};
+  return ret;
+}
+
+// Computes the per element addition of two matrices _a and _b.
+OZZ_INLINE ozz::math::SoaFloat4x4 operator+(const ozz::math::SoaFloat4x4& _a,
+                                            const ozz::math::SoaFloat4x4& _b) {
+  const ozz::math::SoaFloat4x4 ret = {
+      {{_a.cols[0].x + _b.cols[0].x, _a.cols[0].y + _b.cols[0].y,
+        _a.cols[0].z + _b.cols[0].z, _a.cols[0].w + _b.cols[0].w},
+       {_a.cols[1].x + _b.cols[1].x, _a.cols[1].y + _b.cols[1].y,
+        _a.cols[1].z + _b.cols[1].z, _a.cols[1].w + _b.cols[1].w},
+       {_a.cols[2].x + _b.cols[2].x, _a.cols[2].y + _b.cols[2].y,
+        _a.cols[2].z + _b.cols[2].z, _a.cols[2].w + _b.cols[2].w},
+       {_a.cols[3].x + _b.cols[3].x, _a.cols[3].y + _b.cols[3].y,
+        _a.cols[3].z + _b.cols[3].z, _a.cols[3].w + _b.cols[3].w}}};
+  return ret;
+}
+
+// Computes the per element subtraction of two matrices _a and _b.
+OZZ_INLINE ozz::math::SoaFloat4x4 operator-(const ozz::math::SoaFloat4x4& _a,
+                                            const ozz::math::SoaFloat4x4& _b) {
+  const ozz::math::SoaFloat4x4 ret = {
+      {{_a.cols[0].x - _b.cols[0].x, _a.cols[0].y - _b.cols[0].y,
+        _a.cols[0].z - _b.cols[0].z, _a.cols[0].w - _b.cols[0].w},
+       {_a.cols[1].x - _b.cols[1].x, _a.cols[1].y - _b.cols[1].y,
+        _a.cols[1].z - _b.cols[1].z, _a.cols[1].w - _b.cols[1].w},
+       {_a.cols[2].x - _b.cols[2].x, _a.cols[2].y - _b.cols[2].y,
+        _a.cols[2].z - _b.cols[2].z, _a.cols[2].w - _b.cols[2].w},
+       {_a.cols[3].x - _b.cols[3].x, _a.cols[3].y - _b.cols[3].y,
+        _a.cols[3].z - _b.cols[3].z, _a.cols[3].w - _b.cols[3].w}}};
+  return ret;
+}
+#endif  // OZZ_OZZ_BASE_MATHS_SOA_FLOAT4X4_H_

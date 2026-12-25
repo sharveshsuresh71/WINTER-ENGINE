@@ -25,17 +25,25 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
-#define OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
+#ifndef OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_
+#define OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_
 
-#include <deque>
-
-#include "ozz/base/containers/std_allocator.h"
+#include "ozz/base/containers/string.h"
+#include "ozz/base/io/archive_traits.h"
+#include "ozz/base/platform.h"
 
 namespace ozz {
-// Redirects std::deque to ozz::deque in order to replace std default allocator
-// by ozz::StdAllocator.
-template <class _Ty, class _Allocator = ozz::StdAllocator<_Ty>>
-using deque = std::deque<_Ty, _Allocator>;
+namespace io {
+
+OZZ_IO_TYPE_NOT_VERSIONABLE(ozz::string)
+
+template <>
+struct OZZ_BASE_DLL Extern<ozz::string> {
+  static void Save(OArchive& _archive, const ozz::string* _values,
+                   size_t _count);
+  static void Load(IArchive& _archive, ozz::string* _values, size_t _count,
+                   uint32_t _version);
+};
+}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_BASE_CONTAINERS_DEQUE_H_
+#endif  // OZZ_OZZ_BASE_CONTAINERS_STRING_ARCHIVE_H_

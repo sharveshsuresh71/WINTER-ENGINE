@@ -25,87 +25,128 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_OZZ_ANIMATION_RUNTIME_IK_AIM_JOB_H_
-#define OZZ_OZZ_ANIMATION_RUNTIME_IK_AIM_JOB_H_
+#ifndef OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_
+#define OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_
 
 #include "ozz/animation/runtime/export.h"
-#include "ozz/base/maths/simd_math.h"
+#include "ozz/base/io/archive_traits.h"
 #include "ozz/base/platform.h"
+#include "ozz/base/span.h"
 
 namespace ozz {
-// Forward declaration of math structures.
+namespace io {
+class IArchive;
+class OArchive;
+}  // namespace io
 namespace math {
-struct SimdQuaternion;
+struct SoaTransform;
 }
-
 namespace animation {
 
-// ozz::animation::IKAimJob rotates a joint so it aims at a target. Joint aim
-// direction and up vectors can be different from joint axis. The job computes
-// the transformation (rotation) that needs to be applied to the joints such
-// that a provided forward vector (in joint local-space) aims at the target
-// position (in skeleton model-space). Up vector (in joint local-space) is also
-// used to keep the joint oriented in the same direction as the pole vector.
-// The job also exposes an offset (in joint local-space) from where the forward
-// vector should aim the target.
-// Result is unstable if joint-to-target direction is parallel to pole vector,
-// or if target is too close to joint position.
-struct OZZ_ANIMATION_DLL IKAimJob {
-  // Validates job parameters. Returns true for a valid job, or false otherwise:
-  // -if output quaternion pointer is nullptr
-  bool Validate() const;
+// Forward declaration of SkeletonBuilder, used to instantiate a skeleton.
+namespace offline {
+class SkeletonBuilder;
+}
 
-  // Runs job's execution task.
-  // The job is validated before any operation is performed, see Validate() for
-  // more details.
-  // Returns false if *this job is not valid.
-  bool Run() const;
+// This runtime skeleton data structure provides a const-only access to joint
+// hierarchy, joint names and rest-pose. This structure is filled by the
+// SkeletonBuilder and can be serialize/deserialized.
+// Joint names, rest-poses and hierarchy information are all stored in separate
+// arrays of data (as opposed to joint structures for the RawSkeleton), in order
+// to closely match with the way runtime algorithms use them. Joint hierarchy is
+// packed as an array of parent jont indices (16 bits), stored in depth-first
+// order. This is enough to traverse the whole joint hierarchy. See
+// IterateJointsDF() from skeleton_utils.h that implements a depth-first
+// traversal utility.
+class OZZ_ANIMATION_DLL Skeleton {
+ public:
+  // Defines Skeleton constant values.
+  enum Constants {
 
-  // Job input.
+    // Defines the maximum number of joints.
+    // This is limited in order to control the number of bits required to store
+    // a joint index. Limiting the number of joints also helps handling worst
+    // size cases, like when it is required to allocate an array of joints on
+    // the stack.
+    kMaxJoints = 1024,
 
-  // Target position to aim at, in model-space
-  math::SimdFloat4 target = math::simd_float4::zero();
+    // Defines the maximum number of SoA elements required to store the maximum
+    // number of joints.
+    kMaxSoAJoints = (kMaxJoints + 3) / 4,
 
-  // Joint forward axis, in joint local-space, to be aimed at target position.
-  // This vector shall be normalized, otherwise validation will fail.
-  // Default is x axis.
-  math::SimdFloat4 forward = math::simd_float4::x_axis();
+    // Defines the index of the parent of the root joint (which has no parent in
+    // fact).
+    kNoParent = -1,
+  };
 
-  // Offset position from the joint in local-space, that will aim at target.
-  math::SimdFloat4 offset = math::simd_float4::zero();
+  // Builds a default skeleton.
+  Skeleton() = default;
 
-  // Joint up axis, in joint local-space, used to keep the joint oriented in the
-  // same direction as the pole vector. Default is y axis.
-  math::SimdFloat4 up = math::simd_float4::y_axis();
+  // Allow move.
+  Skeleton(Skeleton&&);
+  Skeleton& operator=(Skeleton&&);
 
-  // Pole vector, in model-space. The pole vector defines the direction
-  // the up should point to.  Note that IK chain orientation will flip when
-  // target vector and the pole vector are aligned/crossing each other. It's
-  // caller responsibility to ensure that this doesn't happen.
-  math::SimdFloat4 pole_vector = math::simd_float4::y_axis();
+  // Disables copy and assignation.
+  Skeleton(Skeleton const&) = delete;
+  Skeleton& operator=(Skeleton const&) = delete;
 
-  // Twist_angle rotates joint around the target vector.
-  // Default is 0.
-  float twist_angle = 0.f;
+  // Declares the public non-virtual destructor.
+  ~Skeleton();
 
-  // Weight given to the IK correction clamped in range [0,1]. This allows to
-  // blend / interpolate from no IK applied (0 weight) to full IK (1).
-  float weight = 1.f;
+  // Returns the number of joints of *this skeleton.
+  int num_joints() const { return static_cast<int>(joint_parents_.size()); }
 
-  // Joint model-space matrix.
-  const math::Float4x4* joint = nullptr;
+  // Returns the number of soa elements matching the number of joints of *this
+  // skeleton. This value is useful to allocate SoA runtime data structures.
+  int num_soa_joints() const { return (num_joints() + 3) / 4; }
 
-  // Job output.
+  // Returns joint's rest poses. Rest poses are stored in soa format.
+  span<const math::SoaTransform> joint_rest_poses() const {
+    return joint_rest_poses_;
+  }
 
-  // Output local-space joint correction quaternion. It needs to be multiplied
-  // with joint local-space quaternion.
-  math::SimdQuaternion* joint_correction = nullptr;
+  // Returns joint's parent indices range.
+  span<const int16_t> joint_parents() const { return joint_parents_; }
 
-  // Optional boolean output value, set to true if target can be reached with IK
-  // computations. Target is considered not reachable when target is between
-  // joint and offset position.
-  bool* reached = nullptr;
+  // Returns joint's name collection.
+  span<const char* const> joint_names() const {
+    return span<const char* const>(joint_names_.begin(), joint_names_.end());
+  }
+
+  // Serialization functions.
+  // Should not be called directly but through io::Archive << and >> operators.
+  void Save(ozz::io::OArchive& _archive) const;
+  void Load(ozz::io::IArchive& _archive, uint32_t _version);
+
+ private:
+  // Internal allocation/deallocation function.
+  // Allocate returns the beginning of the contiguous buffer of names.
+  char* Allocate(size_t _char_count, size_t _num_joints);
+  void Deallocate();
+
+  // SkeletonBuilder class is allowed to instantiate an Skeleton.
+  friend class offline::SkeletonBuilder;
+
+  // Allocation for the whole skeleton.
+  void* allocation_ = nullptr;
+
+  // Buffers below store joint informations in joing depth first order. Their
+  // size is equal to the number of joints of the skeleton.
+
+  // Rest pose of every joint in local space.
+  span<math::SoaTransform> joint_rest_poses_;
+
+  // Array of joint parent indexes.
+  span<int16_t> joint_parents_;
+
+  // Stores the name of every joint in an array of c-strings.
+  span<char*> joint_names_;
 };
 }  // namespace animation
+
+namespace io {
+OZZ_IO_TYPE_VERSION(2, animation::Skeleton)
+OZZ_IO_TYPE_TAG("ozz-skeleton", animation::Skeleton)
+}  // namespace io
 }  // namespace ozz
-#endif  // OZZ_OZZ_ANIMATION_RUNTIME_IK_AIM_JOB_H_
+#endif  // OZZ_OZZ_ANIMATION_RUNTIME_SKELETON_H_

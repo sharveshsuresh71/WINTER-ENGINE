@@ -25,170 +25,93 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#ifndef OZZ_SAMPLES_FRAMEWORK_IMGUI_H_
-#define OZZ_SAMPLES_FRAMEWORK_IMGUI_H_
-
-#include <ozz/base/containers/array.h>
-
-#include <cstdio>
+#ifndef OZZ_SAMPLES_FRAMEWORK_PROFILE_H_
+#define OZZ_SAMPLES_FRAMEWORK_PROFILE_H_
 
 namespace ozz {
-namespace math {
-struct RectFloat;
-}  // namespace math
 namespace sample {
-
-// Interface for immediate mode graphical user interface rendering.
-class ImGui {
+// Records up to a maximum number of float values. Once the maximum number is
+// reached, it keeps the most recent ones and reject the oldest.
+class Record {
  public:
-  // Declares a virtual destructor to allow proper destruction.
-  virtual ~ImGui() {}
+  // Constructs and sets the maximum number of record-able values.
+  // The minimum record-able number of values is 1.
+  explicit Record(int _max_records);
 
-  // Text justification types.
-  enum Justification {
-    kLeft,
-    kCenter,
-    kRight,
+  // Deallocate records.
+  ~Record();
+
+  // Adds _value to the records, while rejecting the oldest one if the maximum
+  // number is reached.
+  void Push(float _value);
+
+  // Returns the cursor to the newest value in the circular buffer.
+  // cursor() == record_begin() == record_end() if record is empty.
+  // Recorded values can be accessed sequentially from the newest to the oldest
+  // from [cursor():record_end()[ and then [record_begin():cursor()[
+  const float* cursor() const { return cursor_; }
+
+  // Returns the beginning of the recorded values.
+  const float* record_begin() const { return records_begin_; }
+
+  // Returns the end of the recorded values.
+  const float* record_end() const { return records_end_; }
+
+  // Statistics returned by GetStatistics function.
+  struct Statistics {
+    // Minimum value of the recorded range.
+    float min;
+    // Maximum value of the recorded range.
+    float max;
+    // Mean value of the recorded range.
+    float mean;
+    // Latest value of the recorded range.
+    float latest;
   };
 
-  // Begins a new form of size _rect.
-  // This object uses the RAII mechanism to ensure begin/end symmetry.
-  // A form is a root in the frame's container stack.
-  // The _rect argument is relative to the parent's rect and is automatically
-  // shrunk to fit inside parent's rect and to the size of its widgets.
-  // Providing a non nullptr _title argument displays a title on top of the
-  // form. Providing a non nullptr _open argument enables the open/close
-  // mechanism.
-  class Form {
-   public:
-    Form(ImGui* _im_gui, const char* _title, const math::RectFloat& _rect,
-         bool* _open, bool _constrain)
-        : im_gui_(_im_gui) {
-      im_gui_->BeginContainer(_title, &_rect, _open, _constrain);
-    }
-    ~Form() { im_gui_->EndContainer(); }
-
-   private:
-    Form(const Form&);            // Forbids copy.
-    void operator=(const Form&);  // Forbids assignment.
-    ImGui* im_gui_;
-  };
-
-  // Begins a new open-close widget in the parent's rect, ie: a form or an other
-  // open-close.
-  // This object uses the RAII mechanism to ensure open/close symmetry.
-  // Providing a non nullptr _title argument displays a title on top of the
-  // open-close.
-  // Providing a non nullptr _open argument enables the open/close mechanism.
-  class OpenClose {
-   public:
-    OpenClose(ImGui* _im_gui, const char* _title, bool* _open)
-        : im_gui_(_im_gui) {
-      im_gui_->BeginContainer(_title, nullptr, _open, true);
-    }
-    ~OpenClose() { im_gui_->EndContainer(); }
-
-   private:
-    OpenClose(const OpenClose&);       // Forbids copy.
-    void operator=(const OpenClose&);  // Forbids assignment.
-    ImGui* im_gui_;
-  };
-
-  // Adds a button to the current context and returns true if it was clicked.
-  // If _enabled is false then interactions with the button are disabled, and
-  // rendering is grayed out.
-  // If _state is not nullptr, then it is used as an in-out parameter to set and
-  // store button's state. The button can then behave like a check box, with
-  // a button rendering style.
-  // It allows for example to
-  // Returns true is button was clicked.
-  virtual bool DoButton(const char* _label, bool _enabled = true,
-                        bool* _state = nullptr) = 0;
-
-  // Adds a float slider to the current context and returns true if _value was
-  // modified.
-  // _value is the in-out parameter that stores slider value. It's clamped
-  // between _min and _max bounds.
-  // _pow is used to modify slider's scale. It can be used to give a higher
-  // precision to low or high values according to _pow.
-  // If _enabled is false then interactions with the slider are disabled, and
-  // rendering is grayed out.
-  // Returns true if _value _value has changed.
-  virtual bool DoSlider(const char* _label, float _min, float _max,
-                        float* _value, float _pow = 1.f,
-                        bool _enabled = true) = 0;
-
-  virtual bool DoSlider2D(const char* _label, ozz::array<float, 2> _min,
-                          ozz::array<float, 2> _max,
-                          ozz::array<float, 2>* _value,
-                          bool _enabled = true) = 0;
-
-  // Adds an integer slider to the current context and returns true if _value
-  //  was modified.
-  // _value is the in-out parameter that stores slider value. It's clamped
-  // between _min and _max bounds.
-  // _pow is used to modify slider's scale. It can be used to give a higher
-  // precision to low or high values according to _pow.
-  // If _enabled is false then interactions with the slider are disabled, and
-  // rendering is grayed out.
-  // Returns true if _value _value has changed.
-  virtual bool DoSlider(const char* _label, int _min, int _max, int* _value,
-                        float _pow = 1.f, bool _enabled = true) = 0;
-
-  // Adds a check box to the current context and returns true if it has been
-  // modified. Used to represent boolean value.
-  // _state is the in-out parameter that stores check box state.
-  // If _enabled is false then interactions with the slider are disabled, and
-  // rendering is grayed out.
-  // Returns true if _value _state has changed.
-  virtual bool DoCheckBox(const char* _label, bool* _state,
-                          bool _enabled = true) = 0;
-
-  // Adds a radio button to the current context and returns true if it has been
-  // modified. Used to represent a possible reference _ref value taken by the
-  // current value _value.
-  // Displays a "checked" radio button if _ref si equal to th selected _value.
-  // Returns true if _value _value has changed.
-  virtual bool DoRadioButton(int _ref, const char* _label, int* _value,
-                             bool _enabled = true) = 0;
-
-  // Adds a text label to the current context. Its height depends on the number
-  // of lines.
-  // _justification selects the text alignment in the current container.
-  // if _single_line is true then _label text is cut at the end of the first
-  // line.
-  virtual void DoLabel(const char* _label, Justification _justification = kLeft,
-                       bool _single_line = true) = 0;
-
-  // Adds a graph widget to the current context.
-  // Displays values from the right (newest value) to the left (latest).
-  // The range of value is described by _value_begin, _value_end. _value_cursor
-  // allows using a linear or circular buffer of values. Set _value_cursor to
-  // _value_begin to use a linear buffer of range [_value_begin,_value_end[. Or
-  // set _value_cursor of a circular buffer such that range [_value_cursor,
-  // _value_end[ and [_value_begin,_value_cursor[ are used.
-  // All values outside of _min and _max range are clamped.
-  // If _label is not nullptr then a text is displayed on top of the graph.
-  virtual void DoGraph(const char* _label, float _min, float _max, float _mean,
-                       const float* _value_cursor, const float* _value_begin,
-                       const float* _value_end) = 0;
+  // Builds statistics of the current record state.
+  Statistics GetStatistics();
 
  private:
-  // Begins a new container of size _rect.
-  // Widgets (buttons, sliders...) can only be displayed in a container.
-  // The rectangles height is the maximum height that the container can use. The
-  // container automatically shrinks to fit the size of the widgets it contains.
-  // Providing a non nullptr _title argument displays a title on top of the
-  // container.
-  // Providing a nullptr _rect argument means that the container will use all
-  // its parent size. Providing a non nullptr _open argument enables the
-  // open/close mechanism.
-  virtual void BeginContainer(const char* _title, const math::RectFloat* _rect,
-                              bool* _open, bool _constrain) = 0;
+  // Disables assignment and copy.
+  Record(const Record& _record);
+  void operator=(const Record& _record);
 
-  // Ends the current container.
-  virtual void EndContainer() = 0;
+  // The maximum number of recorded entries.
+  int max_records_;
+
+  // Circular buffer of recorded valued, limited to max_records_ entries.
+  // records_begin_ is set to records_end_ when record is empty.
+  // records_begin_ then moves down to allocation begin. Therefore
+  // deallocation should be done using records_end_.
+  float* const records_end_;
+  float* records_begin_;
+
+  // Cursor in the circular buffer. Points to the latest pushed value.
+  float* cursor_;
+};
+
+// Measures the time spent between the constructor and  the destructor (as a
+// RAII object) and pushes the result to a Record.
+class Profiler {
+ public:
+  // Starts measurement.
+  explicit Profiler(Record* _record);
+
+  // Ends measurement and pushes the result to the record.
+  ~Profiler();
+
+ private:
+  // Disables assignment and copy.
+  Profiler(const Profiler& _profiler);
+  void operator=(const Profiler& _profiler);
+
+  // The time at which profiling began.
+  float begin_;
+
+  // Profiling result is pushed in the record_ object.
+  Record* record_;
 };
 }  // namespace sample
 }  // namespace ozz
-#endif  // OZZ_SAMPLES_FRAMEWORK_IMGUI_H_
+#endif  // OZZ_SAMPLES_FRAMEWORK_PROFILE_H_

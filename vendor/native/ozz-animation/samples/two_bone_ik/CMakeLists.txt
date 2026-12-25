@@ -1,33 +1,44 @@
-# Ozz-animation sample: Two bone IK
 
-## Description
+add_custom_command(
+  DEPENDS $<$<BOOL:${ozz_build_fbx}>:BUILD_DATA>
+          "${CMAKE_CURRENT_LIST_DIR}/README.md"
+          "${ozz_media_directory}/bin/robot_skeleton.ozz"
+  OUTPUT  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+          "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz"
+  COMMAND ${CMAKE_COMMAND} -E make_directory media
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_LIST_DIR}/README.md" .
+  COMMAND ${CMAKE_COMMAND} -E copy "${ozz_media_directory}/bin/robot_skeleton.ozz" "./media/skeleton.ozz")
 
-Performs two bone IK on robot arm skeleton.
+add_executable(sample_two_bone_ik
+  sample_two_bone_ik.cc
+  "${CMAKE_CURRENT_BINARY_DIR}/README.md"
+  "${CMAKE_CURRENT_BINARY_DIR}/media/skeleton.ozz")
+target_link_libraries(sample_two_bone_ik
+  sample_framework
+  ozz_animation_offline
+  ozz_animation)
+target_copy_shared_libraries(sample_two_bone_ik)
 
-## Concept
+set_target_properties(sample_two_bone_ik
+  PROPERTIES FOLDER "samples")
 
-This sample uses ozz::animation::IKTwoBoneJob to compute two bone IK on a skeleton. Inverse kinematic allows a chain of joints to reach a target position. The job computes the transformations (rotations only) that needs to be applied to the first two joints of the chain such that the third joint reaches the provided target position (if possible). The three joints don't need to be consecutive though, they just require to be from the same chain. 
+if(EMSCRIPTEN)
+  # Resource files are embedded to the output file with emscripten
+  set_target_properties(sample_two_bone_ik
+    PROPERTIES LINK_FLAGS "--embed-file media --embed-file README.md")
 
-## Sample usage
+  install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_two_bone_ik.html
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_two_bone_ik.js
+    ${CMAKE_CURRENT_BINARY_DIR}/sample_two_bone_ik.wasm
+    DESTINATION bin/samples/two_bone_ik)
+else()
+  install(TARGETS sample_two_bone_ik DESTINATION bin/samples/two_bone_ik)
+  install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/media DESTINATION bin/samples/two_bone_ik)
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/README.md DESTINATION bin/samples/two_bone_ik)
+endif(EMSCRIPTEN)
 
-The sample exposes IKTwoBoneJob parameters:
-
-- The pole vector which defines where the direction the middle joint should point to, allowing to control IK chain orientation.
-- Twist_angle which rotates IK chain around the vector define by start-to-target vector.
-- Soften ratio, allowing the chain to gradually fall behind the target position. This prevents the joint chain from snapping into the final position, softening the final degrees before the joint chain becomes flat.
-- Weight given to the IK correction. This allows to blend / interpolate from zero to full IK.
-  float weight;
-
-Target position is animated by the sample, but can also be tweaked manually, as well as skeleton root transformation. Fix initial transform option select whether ik job is run from the skeleton rest pose or the last frame transforms. This allows to use IK job's weighting parameter, as well as stressing it with a wide range of input.
-
-## Implementation
-
-1. At initialization time:
-  1. Loads skeleton. See "playback" sample for more details.
-  2. Locates the three joint indices from the skeleton, searching them by name.
-2. At run time:
-  1. Updates skeleton joints model-space matrices from local-space transforms, just like it would be done at the end of animation sampling and blending stages.
-  2. Target and pole vectors are converted to skeleton model space.
-  3. Setup IKTwoBoneJob with sample parameters, providing the three joints model-space matrices.
-  4. Once run, the job outputs two quaternions for the two first joints of the chain. The samples multiplies them to their respective local-space rotations.
-  5. Model-space matrices must be updated again. Only the children of the first joint of the chain need to be updated again.
+add_test(NAME sample_two_bone_ik COMMAND sample_two_bone_ik "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_two_bone_ik_path COMMAND sample_two_bone_ik "--skeleton=media/skeleton.ozz" "--max_idle_loops=${ozz_sample_testing_loops}" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+add_test(NAME sample_two_bone_ik_invalid_skeleton_path COMMAND sample_two_bone_ik "--skeleton=media/bad_skeleton.ozz" $<$<BOOL:${ozz_run_tests_headless}>:--norender>)
+set_tests_properties(sample_two_bone_ik_invalid_skeleton_path PROPERTIES WILL_FAIL true)
