@@ -25,158 +25,122 @@
 //                                                                            //
 //----------------------------------------------------------------------------//
 
-#include <stdint.h>
+#include "ozz/base/memory/unique_ptr.h"
 
-#include <cassert>
-#include <climits>
-
-#include "gtest/gtest.h"
 #include "ozz/base/gtest_helper.h"
-#include "ozz/base/platform.h"
 
-TEST(StaticAssertion, Platform) {
-  static_assert(2 == 2, "Must compile.");
-  // static_assert(1 == 2, "Must not compile.);
+TEST(Construction, unique_ptr) {
+  { const ozz::unique_ptr<int> pi; }
+  { const ozz::unique_ptr<int> pi(ozz::New<int>()); }
 }
 
-namespace {
-// Declares a structure that should have at least 8 bytes aligned.
-struct Misc {
-  double d;
-  char c;
+TEST(Reset, unique_ptr) {
+  {
+    ozz::unique_ptr<int> pi;
+    pi.reset(nullptr);
+
+    pi.reset(ozz::New<int>());
+  }
+  {
+    ozz::unique_ptr<int> pi(ozz::New<int>());
+    pi.reset(ozz::New<int>());
+    pi.reset(nullptr);
+  }
+}
+
+struct A {
   int i;
 };
 
-// Declares an aligned structure in order to test OZZ_ALIGN and AlignOf.
-struct Aligned {
-  alignas(128) char c;
-};
-}  // namespace
-
-TEST(Alignment, Platform) {
-  static_assert(alignof(char) == 1, "Unexpected type size");
-  static_assert(alignof(double) == 8, "Unexpected type size");
-  static_assert(alignof(Misc) == 8, "Unexpected type size");
-  static_assert(alignof(Aligned) == 128, "Unexpected type size");
-
-  Aligned alined;
-  EXPECT_EQ(reinterpret_cast<uintptr_t>(&alined) & (128 - 1), 0u);
-}
-
-TEST(IntegerAlignment, Platform) {
+TEST(Dereference, unique_ptr) {
   {
-    short s = 0x1234;
-    int aligned_s = ozz::Align(s, 128);
-    EXPECT_TRUE(aligned_s == 0x1280);
-    EXPECT_TRUE(ozz::IsAligned(aligned_s, 128));
+    const ozz::unique_ptr<int> pi;
+    EXPECT_TRUE(pi.get() == nullptr);
+    EXPECT_FALSE(pi);
   }
-
   {
-    int i = 0x00a01234;
-    int aligned_i = ozz::Align(i, 1024);
-    EXPECT_TRUE(aligned_i == 0x00a01400);
-    EXPECT_TRUE(ozz::IsAligned(aligned_i, 1024));
+    const ozz::unique_ptr<int> pi(ozz::New<int>(46));
+    EXPECT_EQ(*pi, 46);
+    EXPECT_TRUE(pi.get() != nullptr);
+    EXPECT_TRUE(pi);
+  }
+  {
+    const ozz::unique_ptr<A> pa(ozz::New<A>());
+    pa->i = 46;
+    EXPECT_EQ((*pa).i, 46);
   }
 }
 
-TEST(PointerAlignment, Platform) {
-  void* p = reinterpret_cast<void*>(0x00a01234);
-  void* aligned_p = ozz::Align(p, 1024);
-  EXPECT_TRUE(aligned_p == reinterpret_cast<void*>(0x00a01400));
-  EXPECT_TRUE(ozz::IsAligned(aligned_p, 1024));
+TEST(Bool, unique_ptr) {
+  {
+    const ozz::unique_ptr<int> pi;
+    EXPECT_TRUE(!pi);
+    EXPECT_FALSE(pi);
+  }
+  {
+    const ozz::unique_ptr<int> pi(ozz::New<int>(46));
+    EXPECT_FALSE(!pi);
+    EXPECT_TRUE(pi);
+  }
 }
 
-TEST(TypeSize, Platform) {
-  // Checks sizes.
-  static_assert(CHAR_BIT == 8, "Unexpected type size");
-  static_assert(sizeof(ozz::byte) == 1, "Unexpected type size");
-  static_assert(sizeof(int8_t) == 1, "Unexpected type size");
-  static_assert(sizeof(uint8_t) == 1, "Unexpected type size");
-  static_assert(sizeof(int16_t) == 2, "Unexpected type size");
-  static_assert(sizeof(uint16_t) == 2, "Unexpected type size");
-  static_assert(sizeof(int32_t) == 4, "Unexpected type size");
-  static_assert(sizeof(uint32_t) == 4, "Unexpected type size");
-  static_assert(sizeof(int64_t) == 8, "Unexpected type size");
-  static_assert(sizeof(uint64_t) == 8, "Unexpected type size");
-  static_assert(sizeof(intptr_t) == sizeof(int*), "Unexpected type size");
-  static_assert(sizeof(uintptr_t) == sizeof(unsigned int*),
-                "Unexpected type size");
+TEST(Swap, unique_ptr) {
+  {
+    int* i = ozz::New<int>(46);
+    ozz::unique_ptr<int> pi;
+    ozz::unique_ptr<int> pii(i);
+    EXPECT_TRUE(pi.get() == nullptr);
+    EXPECT_TRUE(pii.get() == i);
 
-  // Checks signs. Right shift maintains sign bit for signed types, and fills
-  // with 0 for unsigned types.
-  static_assert((int8_t(-1) >> 1) == -1, "Unexpected type sign");
-  static_assert((int16_t(-1) >> 1) == -1, "Unexpected type sign");
-  static_assert((int32_t(-1) >> 1) == -1, "Unexpected type sign");
-  static_assert((int64_t(-1) >> 1) == -1, "Unexpected type sign");
-  static_assert((ozz::byte(-1) >> 1) == 0x7f, "Unexpected type sign");
-  static_assert((uint8_t(-1) >> 1) == 0x7f, "Unexpected type sign");
-  static_assert((uint16_t(-1) >> 1) == 0x7fff, "Unexpected type sign");
-  static_assert((uint32_t(-1) >> 1) == 0x7fffffff, "Unexpected type sign");
-  static_assert((uint64_t(-1) >> 1) == 0x7fffffffffffffffLL,
-                "Unexpected type sign");
+    pi.swap(pii);
+    EXPECT_TRUE(pii.get() == nullptr);
+    EXPECT_TRUE(pi.get() == i);
+  }
+  {
+    int* i = ozz::New<int>(46);
+    ozz::unique_ptr<int> pi;
+    ozz::unique_ptr<int> pii(i);
+    EXPECT_TRUE(pi.get() == nullptr);
+    EXPECT_TRUE(pii.get() == i);
 
-  // Assumes that an "int" is at least 32 bits.
-  static_assert(sizeof(int) >= 4, "Unexpected type size");
-
-  // "char" type is used to manipulate bytes. Can be signed or unsigned.
-  static_assert(sizeof(char) == 1, "Unexpected type size");
+    swap(pi, pii);
+    EXPECT_TRUE(pii.get() == nullptr);
+    EXPECT_TRUE(pi.get() == i);
+  }
 }
 
-TEST(DebudNDebug, Platform) {
-  OZZ_IF_DEBUG(assert(true));
-  OZZ_IF_NDEBUG(assert(false));
+TEST(Release, unique_ptr) {
+  int* i = ozz::New<int>(46);
+  {
+    ozz::unique_ptr<int> pi(i);
+    int* ri = pi.release();
+    EXPECT_EQ(i, ri);
+  }
+  ozz::Delete(i);
 }
 
-TEST(ArraySize, Platform) {
-  int ai[46];
-  (void)ai;
-  static_assert(OZZ_ARRAY_SIZE(ai) == 46, "Unexpected array size");
+struct B : public A {};
 
-  char ac[] = "forty six";
-  (void)ac;
-  static_assert(OZZ_ARRAY_SIZE(ac) == 10, "Unexpected array size");
+TEST(Upcast, unique_ptr) {
+  ozz::unique_ptr<A> a = ozz::unique_ptr<B>();
+  a = ozz::unique_ptr<B>();
 }
 
-TEST(StrMatch, Platform) {
-  EXPECT_TRUE(ozz::strmatch("a", "a"));
-  EXPECT_FALSE(ozz::strmatch("a", "b"));
-  EXPECT_TRUE(ozz::strmatch("a", "a*"));
-  EXPECT_FALSE(ozz::strmatch("a", "a?"));
-  EXPECT_TRUE(ozz::strmatch("ab", "a?"));
-  EXPECT_TRUE(ozz::strmatch("ab", "?b"));
-  EXPECT_FALSE(ozz::strmatch("ab", "a"));
-  EXPECT_TRUE(ozz::strmatch("ab", "ab"));
-  EXPECT_TRUE(ozz::strmatch("", ""));
-  EXPECT_TRUE(ozz::strmatch("", "*"));
-  EXPECT_FALSE(ozz::strmatch("", "?"));
-  EXPECT_FALSE(ozz::strmatch("ab", ""));
-  EXPECT_FALSE(ozz::strmatch("ab", "?"));
-  EXPECT_TRUE(ozz::strmatch("ab", "??"));
-  EXPECT_TRUE(ozz::strmatch("a*b", "a*b"));
-  EXPECT_TRUE(ozz::strmatch("a*b", "a?b"));
-  EXPECT_TRUE(ozz::strmatch("ab", "ab*"));
-  EXPECT_TRUE(ozz::strmatch("ab", "a*"));
-  EXPECT_TRUE(ozz::strmatch("ab", "*b"));
-  EXPECT_TRUE(ozz::strmatch("ab", "a*b"));
-  EXPECT_TRUE(ozz::strmatch("acb", "a*b"));
-  EXPECT_FALSE(ozz::strmatch("abc", "a*b"));
-  EXPECT_TRUE(ozz::strmatch("abcdef", "a*c*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "a*c.*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "abc.def"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "abc.def***"));
-  EXPECT_FALSE(ozz::strmatch("abc.def", "abc.def?"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "abc?def"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "a*c?*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "a*.*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "a*c.*e?"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "*.*"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "???.???"));
-  EXPECT_FALSE(ozz::strmatch("abc.def", "??.???"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "*??.???"));
-  EXPECT_TRUE(ozz::strmatch("abc.def", "*??.??*"));
-  EXPECT_TRUE(
-      ozz::strmatch("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-                    "aaaaaaaaaaaaaaa",
-                    "*a*??????a?????????a???????????????"));
+TEST(make_unique, unique_ptr) {
+  {  // No argument
+    EXPECT_TRUE(ozz::make_unique<int>());
+    EXPECT_EQ(*ozz::make_unique<int>(), 0);
+  }
+
+  {  // 1 argument
+    EXPECT_TRUE(ozz::make_unique<int>(46));
+    EXPECT_EQ(*ozz::make_unique<int>(46), 46);
+  }
+
+  {  // N arguments
+    auto p5 =
+        ozz::make_unique<std::tuple<int, int, int, int, int>>(0, 1, 2, 3, 4);
+    EXPECT_TRUE(p5);
+    EXPECT_EQ(*p5, std::make_tuple(0, 1, 2, 3, 4));
+  }
 }

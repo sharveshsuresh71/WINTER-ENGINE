@@ -5,10 +5,3 @@ desktop/ui/engine/
 
 # Rust build output
 desktop/src-tauri/target/
-
-# Build artifacts
-build.log
-test.log
-desktop-ui.log
-export.log
-dist-export/

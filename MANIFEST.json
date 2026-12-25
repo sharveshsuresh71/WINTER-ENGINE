@@ -1,8 +1,8 @@
 {
   "name": "winter-engine-source",
   "version": "0.4.0",
-  "fileCount": 2306,
-  "uncompressedBytes": 205681418,
+  "fileCount": 2334,
+  "uncompressedBytes": 210949989,
   "files": [
     {
       "path": ".gitattributes",
@@ -28,6 +28,11 @@
       "path": "CHANGELOG.md",
       "size": 3446,
       "sha256": "46c73fdc095026cb1d2026e5d93ef2d4adf4ae9ebc4833d317ccc57eb5c2d2cc"
+    },
+    {
+      "path": "CHANGES.md",
+      "size": 5837,
+      "sha256": "20b62e80e53eb07fbfa3750e7f031610f8730260fb0317bef46c2abff8951f09"
     },
     {
       "path": "ENGINE_ARCHITECTURE_AUDIT.md",
@@ -63,6 +68,11 @@
       "path": "LICENSE",
       "size": 1067,
       "sha256": "ae90fd6cf3008aca38d5c140350ff15e868c5a7262c2a0608fb72e7b559664ad"
+    },
+    {
+      "path": "P0-P1.patch",
+      "size": 61936,
+      "sha256": "a1faf239e39fa216fe512f15ff10e5b11f9c81c8e6c6b789bd4393c7c5672952"
     },
     {
       "path": "PHASE1_REPORT.md",
@@ -108,6 +118,16 @@
       "path": "README.md",
       "size": 2108,
       "sha256": "5551ec2443bf2f7a72ef537d02600cd208d94380460e5930b6d96985b8ccc0c6"
+    },
+    {
+      "path": "WINTER-P2-P3.patch",
+      "size": 2608998,
+      "sha256": "75ae02d3cf8935617b17df3590753155e016bde8de4d703776bae60295e2e648"
+    },
+    {
+      "path": "apply-p2-p3.sh",
+      "size": 552,
+      "sha256": "0173c6539cc13c118ea40db48a9a7fb93ee725d0048d539eeb426716e6f925dd"
     },
     {
       "path": "assets/characters/CesiumMan/CesiumMan.glb",
@@ -156,8 +176,8 @@
     },
     {
       "path": "desktop/src-tauri/Cargo.toml",
-      "size": 337,
-      "sha256": "327b160dcfb5d1a4021c50fa5d53a1f1ec9f665e5c1039f95e768b7121da3146"
+      "size": 389,
+      "sha256": "5ad086e92212159e277226710abd6c6fe6ebf8575819eabf0dac05b802c73b35"
     },
     {
       "path": "desktop/src-tauri/build.rs",
@@ -201,18 +221,18 @@
     },
     {
       "path": "desktop/src-tauri/src/assets.rs",
-      "size": 11920,
-      "sha256": "99f9b4332b4a0c3bfd26d20f048628ef07de5a22e15f84933fd1b749641b62a3"
+      "size": 14358,
+      "sha256": "1719542adceb9ea41a2de4b70246125b25296512df74dc46c0d5072e217d2741"
     },
     {
       "path": "desktop/src-tauri/src/main.rs",
-      "size": 3062,
-      "sha256": "ce39609eef933a5ef55c8d06694ab3dd95443d5de175633068397e2c2a14625b"
+      "size": 8571,
+      "sha256": "a06fef8354f34ced21ef18aab839a17b3c65e5f16a95420ff10dc80ce8fdd43d"
     },
     {
       "path": "desktop/src-tauri/src/project.rs",
-      "size": 13103,
-      "sha256": "70ffc95338638610ec0cfd8869a34a74d4055067341f225e0701ef8d386ba6fa"
+      "size": 92793,
+      "sha256": "c70adde05acc11ddc3d029a7cc475be41f12269e44eee29dce8f3bf52e9d0309"
     },
     {
       "path": "desktop/src-tauri/tauri.conf.json",
@@ -221,8 +241,8 @@
     },
     {
       "path": "desktop/ui/app.js",
-      "size": 41265,
-      "sha256": "0dd3cf0edf21d034fb08246561e1bc42dd938a5f955295cc4da1b68fc9889ee9"
+      "size": 62225,
+      "sha256": "73872d0aa7e3f963c1f52a22addf3e530fde82db95f9a786adf18c84665ec720"
     },
     {
       "path": "desktop/ui/favicon.png",
@@ -231,8 +251,8 @@
     },
     {
       "path": "desktop/ui/index.html",
-      "size": 10540,
-      "sha256": "d1b78314e798f53eaef58e3b769d8d463e8c17cd89ea9502dd0e5b6780ff25ef"
+      "size": 12022,
+      "sha256": "cd49e17068e2520ffe84632f8bf41df91528988722efdb7302d3754d7dde9345"
     },
     {
       "path": "docs/CHARACTER_CONTROLLER.md",
@@ -316,8 +336,8 @@
     },
     {
       "path": "docs/assets/winter-logo.png",
-      "size": 278178,
-      "sha256": "e896e7dac359dabeaed97d1a7049f1c783c572044a153e747d4fd7440931af7f"
+      "size": 1656862,
+      "sha256": "f787744712c070a1926eb62653fc229f36ac39aa44d95387e02cc3c20e1cdf04"
     },
     {
       "path": "examples/character/index.html",
@@ -350,6 +370,71 @@
       "sha256": "d92325eeb938d7e723e3bf2d0d97c63b17d2eba4cbfd583f28b84bf174074993"
     },
     {
+      "path": "examples/winter-sample/README.md",
+      "size": 1709,
+      "sha256": "be5e5e5e97a91d96b750ef5631892e2af0ec4e074bdcef2e41e2ed1eebe98356"
+    },
+    {
+      "path": "examples/winter-sample/assets/ambient.wav",
+      "size": 352844,
+      "sha256": "b78c9558b38e3621528db933447842cb8dc5239a87f5b44972b7d1bc398c2d47"
+    },
+    {
+      "path": "examples/winter-sample/assets/characters/CesiumMan/CesiumMan.glb",
+      "size": 438044,
+      "sha256": "b7001eaeea8254bd44773bcd247e78696d94169388fbb2a1800fc69434e777d9"
+    },
+    {
+      "path": "examples/winter-sample/assets/characters/CesiumMan/clip_animation_0.ozz",
+      "size": 25637,
+      "sha256": "042d495cf67e68c159f98736112e79d12b13cf8362ccbef7b03e60106f74cf9c"
+    },
+    {
+      "path": "examples/winter-sample/assets/characters/CesiumMan/skeleton.ozz",
+      "size": 1226,
+      "sha256": "689f1f9ed4139a4342b633a686111a1e9b3493c0a890f7f3b8b88bab7d5f31f1"
+    },
+    {
+      "path": "examples/winter-sample/assets/death.wav",
+      "size": 105884,
+      "sha256": "5790fafafa6ac01dec640c8d7cc529e33de8a7c6c9e5db41c17ea4f464d42461"
+    },
+    {
+      "path": "examples/winter-sample/assets/footstep.wav",
+      "size": 15920,
+      "sha256": "09af8694cd2d3931df86d3223e3f6c9b8b02d5cc615d12b7a5738e52cac88629"
+    },
+    {
+      "path": "examples/winter-sample/assets/footstep_stone.wav",
+      "size": 12392,
+      "sha256": "e00ce1c8bda87a0056ba52325c7ecd9ac7df8a724cc53535aef50cdfd6323533"
+    },
+    {
+      "path": "examples/winter-sample/assets/hit.wav",
+      "size": 10628,
+      "sha256": "954067b4ea9528ee362398c497da86819aea7f1da2da4ccb11899fa2a314b14e"
+    },
+    {
+      "path": "examples/winter-sample/assets/jump.wav",
+      "size": 26504,
+      "sha256": "115c800b105b05fe136663a876dac87f9323c5d9ef8d59bf06e46e10bfe4c2be"
+    },
+    {
+      "path": "examples/winter-sample/assets/land.wav",
+      "size": 17684,
+      "sha256": "1f96d3055104d530cf5baf33a7170bde3a783c3177abb85388d5ffdd48eccf10"
+    },
+    {
+      "path": "examples/winter-sample/scenes/main.scene.json",
+      "size": 2478,
+      "sha256": "eec7bea1323a116c158f435266f3fc28a0df42d9813d9a4bd4092eb965b303a3"
+    },
+    {
+      "path": "examples/winter-sample/winter.project.json",
+      "size": 164,
+      "sha256": "9816a49a51d9f3c1a31c2f5038c327f428f78891d6898bf13d9b4d3e47d161fe"
+    },
+    {
       "path": "native/ozz/ozz_wasm.cc",
       "size": 5615,
       "sha256": "e4dc80f2969a0653933bef4b0745ac20440844d8a535bcf4c780538b6e1ee803"
@@ -366,8 +451,8 @@
     },
     {
       "path": "package.json",
-      "size": 1763,
-      "sha256": "8af101a8df0b59f8d067c0562f3421f5d526af94e4b526129d081f8eda13c085"
+      "size": 1952,
+      "sha256": "debac1ed69a0815355b9a63870ac7bf9333c30edb77f50fc66cfa4fec748d802"
     },
     {
       "path": "scripts/build-character-assets.mjs",
@@ -376,8 +461,8 @@
     },
     {
       "path": "scripts/build-desktop-ui.mjs",
-      "size": 2291,
-      "sha256": "633196f78b5b2c5d3934f66f842b03de5dca2b5be67a89fce5b80939221498fe"
+      "size": 3947,
+      "sha256": "03047a48f01dfcef74aa086a214e9ccad9fdd1723d3811b2893300506ef38a5a"
     },
     {
       "path": "scripts/build-ozz.sh",
@@ -386,8 +471,8 @@
     },
     {
       "path": "scripts/export-source-zip.mjs",
-      "size": 7606,
-      "sha256": "830ba01f2f84c7e973d703724def29303661cf1e7a21099f57202a1823ae4171"
+      "size": 13684,
+      "sha256": "d13fa1f8784ecf9177ad8e4d7a919b5edb752cb203fb4974c67d07333bbaf653"
     },
     {
       "path": "scripts/lib/glb.mjs",
@@ -403,6 +488,11 @@
       "path": "scripts/make-large-mesh-fixture.mjs",
       "size": 2139,
       "sha256": "e3ed50aa95eb11c6b3ca212672908ddcbddfb10de49e7d5050f09a2554c50ba9"
+    },
+    {
+      "path": "scripts/make-sample-sounds.mjs",
+      "size": 3942,
+      "sha256": "12da72d942d37bc7dcc0a7d0f5adcb290acd2bde454d0bed226876612b2b2531"
     },
     {
       "path": "scripts/make-skinned-fixture.mjs",
@@ -1831,13 +1921,13 @@
     },
     {
       "path": "src/cli/ai/agent.ts",
-      "size": 3853,
-      "sha256": "52ed8930f2ad849142ec83a93c118f027057fe658b47ed5c79cb4da94520ea50"
+      "size": 11935,
+      "sha256": "d16253b680d4075b4f71b0bef8a7a636c1a873b56aa0203939c8a0882b86eb51"
     },
     {
       "path": "src/cli/ai/engine-ops.ts",
-      "size": 2331,
-      "sha256": "6529252a760981daa0b25ec13db42f01b29f0b8c58d86c188aced6fbb2835719"
+      "size": 4157,
+      "sha256": "a724943eabdc8d67132156f36eeeae6be745934df03655ef9321a05873fd970f"
     },
     {
       "path": "src/cli/ai/provider.ts",
@@ -2020,14 +2110,19 @@
       "sha256": "1877c661897d24c4a37919d5c0abbfa1275d284f2809f7fc79689c0a4eca0dff"
     },
     {
+      "path": "src/game/gameplay/enemy-3d.ts",
+      "size": 7345,
+      "sha256": "33e872f26ae0da0c14ccf9a3877fbf96fdfbd1bc4c2c0a9767ed3b0f92d145c2"
+    },
+    {
       "path": "src/game/gameplay/enemy-ai.ts",
       "size": 5090,
       "sha256": "58f4426bea7ea7859fd46152beb79b64c72631cdd56445f40bd0ac35d93015ce"
     },
     {
       "path": "src/game/gameplay/index.ts",
-      "size": 279,
-      "sha256": "1bc1c39196023a3acaa2870375c62ba2ba87541ccacf7ea77a4e49a130f844cd"
+      "size": 310,
+      "sha256": "87fc15ed2ad3760dc26a0661b995815b62199cfe375369254ed7fd55ef49e41d"
     },
     {
       "path": "src/game/gameplay/locomotion-states.ts",
@@ -2091,8 +2186,8 @@
     },
     {
       "path": "src/game/ozz/index.ts",
-      "size": 120,
-      "sha256": "7b5e2b4629e73c894aa60264c5e1caa95c7ce3ccb92fe6f19b6927f36d2028f4"
+      "size": 157,
+      "sha256": "710f76ee54a99c9d166c0d65997e1abf88ca0f1c9f95abe5e73928c49ff8925c"
     },
     {
       "path": "src/game/ozz/joint-map.ts",
@@ -2103,6 +2198,11 @@
       "path": "src/game/ozz/ozz.ts",
       "size": 6176,
       "sha256": "ca00335123e65ede06e03005267116cbb4d774d9237e2981da87c7e8957943dc"
+    },
+    {
+      "path": "src/game/ozz/play-animation.ts",
+      "size": 4267,
+      "sha256": "61ca5f09c94913e90d6392deae31cc735f8bcecd2cf22871b9067e968508286c"
     },
     {
       "path": "src/game/ozz/playback.ts",
@@ -2126,8 +2226,8 @@
     },
     {
       "path": "src/game/recast-navigation/index.ts",
-      "size": 6556,
-      "sha256": "67b31fca5ab292e66901e394460ace8f95e5a89af96ededdfc55153981ecda80"
+      "size": 6599,
+      "sha256": "43e051a96e85d51e04c03aa1445da8654b27f75308cd274ea7fdffa4ef5803d0"
     },
     {
       "path": "src/game/runtime/animation.ts",
@@ -2158,6 +2258,11 @@
       "path": "src/game/runtime/particles.ts",
       "size": 1927,
       "sha256": "eb666efa334801896b74ae981950130a2f222304fd38eda36f09467aa25d32d7"
+    },
+    {
+      "path": "src/game/runtime/play-session.ts",
+      "size": 7692,
+      "sha256": "f0379babfd0fe0d2788ce9a716324dea00b58f2a67b5b25d168b1e07b6af02a5"
     },
     {
       "path": "src/game/runtime/skinning.ts",
@@ -4065,6 +4170,11 @@
       "sha256": "967abb0aeb7d631f6f46410b0a13595418b27f6fde046167fcfa43f02325b270"
     },
     {
+      "path": "test/ai-tool-registry.test.js",
+      "size": 6946,
+      "sha256": "7421f74dd53b79b746c70b5264249622da444a9bf84c356cc3fcb806e9d24538"
+    },
+    {
       "path": "test/character-api.browser.test.mjs",
       "size": 4686,
       "sha256": "6368427a25f9e451dd5a9a65ea8d9af86ff505588b419cff6f1dde84e3a97c50"
@@ -4110,6 +4220,11 @@
       "sha256": "958949fa0bdd50f5288dda143c67051bcc7799a4f4e4ce3f7b6e2f5fd517a87e"
     },
     {
+      "path": "test/enemy-3d.test.js",
+      "size": 7695,
+      "sha256": "a039dd549806dbb5fa7870f04bc11933aa500203f2f9aa86bc39ff954dc587ba"
+    },
+    {
       "path": "test/engine-defaults.test.js",
       "size": 3918,
       "sha256": "18a8b1412fb7d1dbcf8df9d2182e5cfdac86e243055631bdbac6fe6e48c927c2"
@@ -4126,8 +4241,8 @@
     },
     {
       "path": "test/export-source-zip.test.js",
-      "size": 3306,
-      "sha256": "0512a9ced16dbea3d9491d30fe280152d3817e7a1ee5a5af721a183a497ea022"
+      "size": 3251,
+      "sha256": "a4552d73b22412cf675c120f562f92e8c3e253e1d25cde3822361f6b5dc7fa73"
     },
     {
       "path": "test/fixtures/bunny-draco.glb",
@@ -4273,6 +4388,31 @@
       "path": "test/physics3d.test.js",
       "size": 4639,
       "sha256": "ecc3718b21ae4127491e857729cd478087ed82e98c3f327cdcb77d194c39c7ea"
+    },
+    {
+      "path": "test/play-animation.test.js",
+      "size": 5091,
+      "sha256": "01cb0a3a5003f1f2f5ef517adbfd161f2a9aa3f28cf8ce760e8bb211a72529f5"
+    },
+    {
+      "path": "test/play-character.browser.test.mjs",
+      "size": 8579,
+      "sha256": "a2603a08029a0513788dd2f81b1cdb9418c535b32702a6cdb238a126f4558a31"
+    },
+    {
+      "path": "test/play-enemy.browser.test.mjs",
+      "size": 8321,
+      "sha256": "bcdff3dd66f37b946e2e12473eb2ab64945d5c452b6cbdebfee6d641535d0634"
+    },
+    {
+      "path": "test/play-mode.browser.test.mjs",
+      "size": 6739,
+      "sha256": "4e2007c501bb76e514baffe37c7e3700fe6ad7240ffc6c718d11390379332706"
+    },
+    {
+      "path": "test/play-session.test.js",
+      "size": 6815,
+      "sha256": "36609d87cd26cc00f9b45690a201560e5496448839114507818a96dbe061dfe4"
     },
     {
       "path": "test/render.browser.test.mjs",
