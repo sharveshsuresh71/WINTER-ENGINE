@@ -1,0 +1,21 @@
+<!doctype html>
+<html><body>
+<canvas id="c" width="640" height="480"></canvas>
+<script type="module">
+import { createBridgeScene, importGLB, BABYLON_VERSION } from "/dist/babylon-bridge.js";
+window.babylonBridge = { ready: false };
+(async () => {
+  try {
+    const bytes = await (await fetch("/test/fixtures/two-tris.glb")).arrayBuffer();
+    const { scene } = createBridgeScene(document.getElementById("c"));
+    const result = await importGLB(scene, bytes);
+    const meshes = result.meshes
+      .filter(m => m.getTotalVertices() > 0)
+      .map(m => ({ name: m.name, vertices: m.getTotalVertices(), indices: m.getTotalIndices() }));
+    window.babylonBridge = { ready: true, version: BABYLON_VERSION, meshes };
+  } catch (e) {
+    window.babylonBridge = { ready: true, error: String((e && e.message) || e) };
+  }
+})();
+</script>
+</body></html>
