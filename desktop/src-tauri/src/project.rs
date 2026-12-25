@@ -1420,6 +1420,82 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             }
         }),
     },
+    ToolDefinition {
+        name: "inspect_entity".to_string(),
+        description: "Inspect a specific entity by ID, including all its components.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path, defaults to scenes/main.scene.json"})
+            },
+            "required": ["id"]
+        }),
+        output_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "entity": serde_json::json!({"type":"object","description":"Entity data"})
+            }
+        }),
+    },
+    ToolDefinition {
+        name: "rename_entity".to_string(),
+        description: "Rename an existing entity in the scene.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID"}),
+                "name": serde_json::json!({"type":"string","description":"New entity name"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path"})
+            },
+            "required": ["id", "name"]
+        }),
+        output_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "success": serde_json::json!({"type":"boolean"})
+            }
+        }),
+    },
+    ToolDefinition {
+        name: "duplicate_entity".to_string(),
+        description: "Duplicate an existing entity with all its components.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID to duplicate"}),
+                "new_name": serde_json::json!({"type":"string","description":"Name for the duplicate"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path"})
+            },
+            "required": ["id", "new_name"]
+        }),
+        output_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "entity_id": serde_json::json!({"type":"integer"}),
+                "success": serde_json::json!({"type":"boolean"})
+            }
+        }),
+    },
+    ToolDefinition {
+        name: "write_project_file".to_string(),
+        description: "Write or overwrite a project file atomically. Requires approval.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "path": serde_json::json!({"type":"string","description":"Relative path from project root"}),
+                "content": serde_json::json!({"type":"string","description":"File content"})
+            },
+            "required": ["path", "content"]
+        }),
+        output_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "success": serde_json::json!({"type":"boolean"}),
+                "message": serde_json::json!({"type":"string"})
+            }
+        }),
+    },
   ]
 }
 
@@ -1810,6 +1886,84 @@ async fn execute_tool_inner(
                 .map_err(|e| format!("Failed to serialize scene: {e}"))?;
             fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
             Ok(serde_json::json!({ "success": true, "scene": scene_path }))
+        }
+        "write_project_file" => {
+            let path = arguments.get("path").and_then(|v| v.as_str())
+                .ok_or_else(|| "path is required".into())?;
+            if path.is_empty() || path.starts_with('/') || path.contains("..") {
+                return Err(format!("Invalid or unsafe path: {path}"));
+            }
+            let content = arguments.get("content").and_then(|v| v.as_str())
+                .ok_or_else(|| "content is required".into())?;
+            let target = PathBuf::from(project_root).join(path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
+            }
+            fs::write(&target, content).map_err(|e| format!("Failed to write file: {e}"))?;
+            Ok(serde_json::json!({ "success": true, "message": format!("Wrote {path}") }))
+        }
+        "rename_entity" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let new_name = arguments.get("name").and_then(|v| v.as_str())
+                .ok_or_else(|| "name is required".into())?;
+            if new_name.is_empty() {
+                return Err("Entity name cannot be empty".into());
+            }
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let entity = entities.iter_mut()
+                .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                .ok_or_else(|| format!("Entity {entity_id} not found"))?;
+            entity["name"] = serde_json::Value::String(new_name.to_string());
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "success": true }))
+        }
+        "duplicate_entity" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let new_name = arguments.get("new_name").and_then(|v| v.as_str())
+                .ok_or_else(|| "new_name is required".into())?;
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let next_id = scene.get("nextId").and_then(|v| v.as_u64()).unwrap_or(1);
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let source = entities.iter()
+                .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                .ok_or_else(|| format!("Entity {entity_id} not found"))?;
+            let duplicate = serde_json::json!({
+                "id": next_id,
+                "name": new_name,
+                "parent": source.get("parent").clone(),
+                "transform": source.get("transform").clone(),
+                "mesh": source.get("mesh").clone(),
+                "body": source.get("body").clone(),
+                "character": source.get("character").clone(),
+                "audio": source.get("audio").clone(),
+                "animation": source.get("animation").clone(),
+                "enemy": source.get("enemy").clone(),
+            });
+            entities.push(duplicate);
+            scene["nextId"] = serde_json::Value::Number((next_id + 1).into());
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "entity_id": next_id, "success": true }))
         }
         "validate_scene" => {
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())

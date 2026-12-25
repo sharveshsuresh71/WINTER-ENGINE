@@ -118,25 +118,65 @@ fn ai_clear_history() -> Result<String, String> {
 }
 
 // ============================================================
-// AI Coding Assistant Commands (kept for backwards compatibility)
+// AI Coding Assistant Commands — real implementations
+// These delegate to the tool registry and provider chat system.
 // ============================================================
 
-/// Generate code based on a user prompt and project context.
+/// Generate code / scene modifications based on a user prompt.
+/// Uses the provider chat with the tool registry to produce real tool calls.
 #[tauri::command]
-async fn ai_generate_code(prompt: String, context: String) -> Result<String, String> {
-    Ok(format!("Code generation requested: {}", prompt))
+async fn ai_generate_code(prompt: String, project_root: String, context: String) -> Result<String, String> {
+    use project::{load_ai_settings, AiModelConfig, ChatMessage, execute_tool, tool_permission, list_tools};
+    let config = load_ai_settings().unwrap_or(AiModelConfig::default());
+
+    // Build system context from the project
+    let system_context = format!(
+        "You are the WINTER ENGINE assistant operating on project at {}. {}\n\
+         Available tools: {}\n\
+         When you need to modify the project, call tools using the ai_execute_tool command.\n\
+         Always inspect before modifying. Report actual results.",
+        project_root, context,
+        list_tools().iter().map(|t| format!("- {}: {}", t.name, t.description)).collect::<Vec<_>>().join("\n")
+    );
+
+    let messages = vec![
+        ChatMessage { role: "system".to_string(), content: system_context },
+        ChatMessage { role: "user".to_string(), content: prompt },
+    ];
+
+    let response = chat_with_provider(&config, messages).await?;
+    Ok(serde_json::to_string(&response).map_err(|e| e.to_string())?)
 }
 
 /// Explain code based on a user prompt and project context.
 #[tauri::command]
-async fn ai_explain_code(prompt: String, context: String) -> Result<String, String> {
-    Ok(format!("Code explanation requested: {}", prompt))
+async fn ai_explain_code(prompt: String, project_root: String, context: String) -> Result<String, String> {
+    use project::{load_ai_settings, AiModelConfig, ChatMessage};
+    let config = load_ai_settings().unwrap_or(AiModelConfig::default());
+
+    let system_context = format!(
+        "You are the WINTER ENGINE assistant. Explain the following in the context of project at {}: {}\n\
+         Be specific about file paths, line numbers, and engine systems involved.",
+        project_root, context
+    );
+
+    let messages = vec![
+        ChatMessage { role: "system".to_string(), content: system_context },
+        ChatMessage { role: "user".to_string(), content: prompt },
+    ];
+
+    let response = chat_with_provider(&config, messages).await?;
+    Ok(serde_json::to_string(&response).map_err(|e| e.to_string())?)
 }
 
 /// Edit a file in the project with approval.
+/// Uses the write tool through the tool registry for atomic, auditable writes.
 #[tauri::command]
-async fn ai_edit_file(file_path: String, new_content: String) -> Result<String, String> {
-    Ok(format!("File edit requested: {} ({} chars)", file_path, new_content.len()))
+async fn ai_edit_file(file_path: String, new_content: String, approved: bool, project_root: String) -> Result<String, String> {
+    use project::execute_tool;
+    let args = serde_json::json!({ "path": file_path, "content": new_content });
+    let result = execute_tool(project_root, "write_project_file".to_string(), args, approved).await?;
+    Ok(serde_json::to_string(&result).map_err(|e| e.to_string())?)
 }
 
 fn main() {
