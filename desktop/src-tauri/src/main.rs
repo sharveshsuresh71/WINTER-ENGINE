@@ -3,7 +3,7 @@
 mod assets;
 mod project;
 
-use project::{ProjectManifest, Scene};
+use project::{ProjectManifest, Scene, AiModelConfig, AiProvider, tool_registry, tool_definition, execute_tool, list_tools, ExecutionRecord, store_api_key, load_api_key, remove_api_key, list_stored_keys, chat_with_provider, test_ai_connection};
 use std::path::{Path, PathBuf};
 
 fn root(path: &str) -> PathBuf {
@@ -32,21 +32,93 @@ fn ai_load_settings() -> Result<String, String> {
 /// Save AI settings to the app data directory.
 #[tauri::command]
 fn ai_save_settings(config: String) -> Result<String, String> {
-    use project::save_ai_settings;
-    let config: project::AiModelConfig = serde_json::from_str(&config).map_err(|e| e.to_string())?;
-    save_ai_settings(&config).map(|_| "OK".into())
+    let config: AiModelConfig = serde_json::from_str(&config).map_err(|e| e.to_string())?;
+    project::save_ai_settings(&config).map(|_| "OK".into())
+}
+
+/// Store an API key securely (never returns the key).
+#[tauri::command]
+fn ai_save_api_key(provider: String, key: String) -> Result<String, String> {
+    let provider: AiProvider = serde_json::from_str(&provider).map_err(|e| e.to_string())?;
+    let entry_name = store_api_key(&provider, &key)?;
+    Ok(entry_name)
+}
+
+/// Check whether a stored API key exists for a provider (returns masked status only).
+#[tauri::command]
+fn ai_has_api_key(provider: String) -> Result<bool, String> {
+    let provider: AiProvider = serde_json::from_str(&provider).map_err(|e| e.to_string())?;
+    let entry_name = format!("winter_engine_ai_key_{}", provider.to_string());
+    Ok(load_api_key(&entry_name).is_ok())
+}
+
+/// Remove a stored API key.
+#[tauri::command]
+fn ai_remove_api_key(provider: String) -> Result<String, String> {
+    let provider: AiProvider = serde_json::from_str(&provider).map_err(|e| e.to_string())?;
+    let entry_name = format!("winter_engine_ai_key_{}", provider.to_string());
+    remove_api_key(&entry_name).map(|_| "OK".into())
+}
+
+/// List all stored API key credential names (keys themselves are never returned).
+#[tauri::command]
+fn ai_list_keys() -> Result<Vec<String>, String> {
+    list_stored_keys()
 }
 
 /// Test the AI API connection with the current configuration.
 #[tauri::command]
 async fn ai_test_connection() -> Result<String, String> {
-    use project::test_ai_connection;
-    let config = project::load_ai_settings().unwrap_or(project::AiModelConfig::default());
+    use project::load_ai_settings;
+    let config = load_ai_settings().unwrap_or(AiModelConfig::default());
     test_ai_connection(&config).await.map(|s| s.into())
 }
 
+/// Send a chat completion request to the configured provider.
+#[tauri::command]
+async fn ai_chat(messages: String) -> Result<String, String> {
+    use project::load_ai_settings;
+    let config = load_ai_settings().unwrap_or(AiModelConfig::default());
+    let msg_list: Vec<project::ChatMessage> = serde_json::from_str(&messages).map_err(|e| e.to_string())?;
+    let response = chat_with_provider(&config, msg_list).await?;
+    Ok(serde_json::to_string(&response).map_err(|e| e.to_string())?)
+}
+
 // ============================================================
-// AI Coding Assistant Commands
+// AI Tool Registry and Execution Commands
+// ============================================================
+
+/// List all available AI tools with their schemas and permission levels.
+#[tauri::command]
+fn ai_list_tools_cmd() -> Result<String, String> {
+    let tools = list_tools();
+    Ok(serde_json::to_string(&tools).map_err(|e| e.to_string())?)
+}
+
+/// Execute an AI tool. Approval-required tools need `approved=true`.
+#[tauri::command]
+async fn ai_execute_tool(project_root: String, tool_name: String, arguments: String, approved: bool) -> Result<String, String> {
+    let args: serde_json::Value = serde_json::from_str(&arguments).map_err(|e| e.to_string())?;
+    let result = execute_tool(project_root, tool_name, args, approved).await?;
+    Ok(serde_json::to_string(&result).map_err(|e| e.to_string())?)
+}
+
+/// Get the execution history of tool calls.
+#[tauri::command]
+fn ai_execution_history() -> Result<String, String> {
+    let history = ExecutionRecord::list();
+    Ok(serde_json::to_string(&history).map_err(|e| e.to_string())?)
+}
+
+/// Clear the execution history.
+#[tauri::command]
+fn ai_clear_history() -> Result<String, String> {
+    ExecutionRecord::clear();
+    Ok("OK".into())
+}
+
+// ============================================================
+// AI Coding Assistant Commands (kept for backwards compatibility)
 // ============================================================
 
 /// Generate code based on a user prompt and project context.
@@ -81,7 +153,16 @@ fn main() {
             asset_read,
             ai_load_settings,
             ai_save_settings,
+            ai_save_api_key,
+            ai_has_api_key,
+            ai_remove_api_key,
+            ai_list_keys,
             ai_test_connection,
+            ai_chat,
+            ai_list_tools_cmd,
+            ai_execute_tool,
+            ai_execution_history,
+            ai_clear_history,
             ai_generate_code,
             ai_explain_code,
             ai_edit_file,

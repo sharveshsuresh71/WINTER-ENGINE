@@ -1132,69 +1132,135 @@ $("btnUndo").addEventListener("click", run(async () => stepHistory("undo")));
 $("btnRedo").addEventListener("click", run(async () => stepHistory("redo")));
 
 // ============================================================
-// AI Assistant — real OpenAI-compatible provider connection
+// AI Assistant — secure, provider-independent, tool-calling
 // ============================================================
+
 const aiState = {
-  baseUrl: "",
+  provider: "openai-compatible",
   model: "",
-  apiKeyEnv: "",
+  baseUrl: "",
+  keyCredential: "",
   connected: false,
-  messages: [], // [{role, content, time}]
+  messages: [],        // [{role, content, time}] — actual model conversation history
+  uiMessages: [],      // [{id, role, content, time, temp}] — UI display state (separate from model)
   isThinking: false,
   abortCtrl: null,
+  pendingToolCall: null, // {tool, arguments, permission} awaiting approval
+  toolResults: [],     // [{tool, result, error, time}]
+  contextEnabled: true,
 };
 
 function aiConnIndicator() {
   const cb = $("aiConnected");
   const text = $("aiConnText");
+  const keyStatus = $("aiKeyStatus");
   if (!cb || !text) return;
   cb.checked = aiState.connected;
   text.textContent = aiState.connected ? "Connected" : "Not connected";
   text.style.color = aiState.connected ? "#4f8cd9" : "#e0686b";
-}
-
-async function aiTestConnection() {
-  const baseUrl = $("aiUrl").value.trim();
-  const model = $("aiModel").value.trim();
-  if (!baseUrl || !model) { log("Enter provider URL and model first", "warn"); return; }
-  const prev = { baseUrl: aiState.baseUrl, model: aiState.model, apiKeyEnv: aiState.apiKeyEnv };
-  aiState.baseUrl = baseUrl; aiState.model = model; aiState.apiKeyEnv = $("aiKeyEnv").value.trim();
-  try {
-    const key = aiState.apiKeyEnv ? process.env[aiState.apiKeyEnv] : undefined;
-    if (aiState.apiKeyEnv && !key) throw new Error(`env var ${aiState.apiKeyEnv} not set`);
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
-    const res = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], stream: false }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) { const raw = await res.text().catch(() => ""); throw new Error(`HTTP ${res.status}: ${raw.slice(0, 200)}`); }
-    aiState.connected = true;
-    aiConnIndicator();
-    log(`AI provider connected: ${model} at ${baseUrl}`);
-  } catch (err) {
-    aiState.connected = false;
-    aiConnIndicator();
-    aiState.baseUrl = prev.baseUrl; aiState.model = prev.model; aiState.apiKeyEnv = prev.apiKeyEnv;
-    log(`AI connection failed: ${err.message}`, "error");
+  if (keyStatus) {
+    keyStatus.textContent = aiState.keyCredential ? "Key stored" : "No key";
+    keyStatus.style.color = aiState.keyCredential ? "#4f8cd9" : "#e0686b";
   }
 }
 
-function aiAddMessage(role, content) {
+// Escape text for safe DOM insertion (no innerHTML for user-provided content).
+function esc(text) {
   const div = document.createElement("div");
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+function aiAddUIMessage(role, content, temp = false) {
+  const id = `ai-msg-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const div = document.createElement("div");
+  div.id = id;
   div.style.marginBottom = "8px";
   div.style.padding = "6px";
   div.style.borderRadius = "4px";
   div.style.background = role === "user" ? "#2c3443" : "#1a2028";
   div.style.border = `1px solid ${role === "user" ? "var(--accent)" : "var(--line)"}`;
-  div.innerHTML = `<div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${role === "user" ? "You" : "AI"} • ${new Date().toLocaleTimeString()}</div><div style="font-size:13px;white-space:pre-wrap;">${content}</div>`;
+  const safe = esc(content);
+  div.innerHTML = `
+    <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${role === "user" ? "You" : "AI"} • ${new Date().toLocaleTimeString()}</div>
+    <div style="font-size:13px;white-space:pre-wrap;">${safe}</div>
+  `;
   const msgs = $("aiMessages");
   msgs.appendChild(div);
   msgs.scrollTop = msgs.scrollHeight;
+  aiState.uiMessages.push({ id, role, content, time: Date.now(), temp });
+  return id;
+}
+
+function aiRemoveUIMessage(id) {
+  const el = document.getElementById(id);
+  if (el) el.remove();
+  aiState.uiMessages = aiState.uiMessages.filter((m) => m.id !== id);
+}
+
+function aiAppendModelMessage(role, content) {
+  // Append to the actual model conversation history (never a placeholder).
   aiState.messages.push({ role, content, time: Date.now() });
+  // Keep history within a reasonable limit.
+  const maxHistory = 20;
+  if (aiState.messages.length > maxHistory) {
+    aiState.messages = aiState.messages.slice(-maxHistory);
+  }
+}
+
+async function aiSaveConfig() {
+  const provider = $("aiProvider").value;
+  const model = $("aiModel").value.trim();
+  const baseUrl = $("aiBaseUrl").value.trim();
+  const keyInput = $("aiApiKey");
+  const key = keyInput ? keyInput.value.trim() : "";
+
+  if (!model) { log("Enter a model name first", "warn"); return; }
+
+  let keyCredential = aiState.keyCredential;
+  if (key && key !== "••••••••") {
+    // New or changed key: store securely in the backend.
+    try {
+      keyCredential = await invoke("ai_save_api_key", { provider, key });
+      keyInput.value = "••••••••"; // mask in UI
+    } catch (err) {
+      log(`Failed to store API key: ${errText(err)}`, "error");
+      return;
+    }
+  }
+
+  aiState.provider = provider;
+  aiState.model = model;
+  aiState.baseUrl = baseUrl;
+  aiState.keyCredential = keyCredential;
+
+  try {
+    await invoke("ai_save_settings", {
+      provider,
+      model_id: model,
+      key_credential_name: keyCredential,
+      base_url: baseUrl,
+      headers: {},
+    });
+    aiConnIndicator();
+    log("AI configuration saved");
+  } catch (err) {
+    log(`Failed to save AI settings: ${errText(err)}`, "error");
+  }
+}
+
+async function aiTestConnection() {
+  if (!aiState.model) { log("Enter a model name first", "warn"); return; }
+  try {
+    const result = await invoke("ai_test_connection", {});
+    aiState.connected = true;
+    aiConnIndicator();
+    log(`AI connected: ${result}`);
+  } catch (err) {
+    aiState.connected = false;
+    aiConnIndicator();
+    log(`AI connection failed: ${errText(err)}`, "error");
+  }
 }
 
 async function aiSendMessage() {
@@ -1202,19 +1268,25 @@ async function aiSendMessage() {
   const input = $("aiInput");
   const message = input.value.trim();
   if (!message) return;
-  if (!aiState.connected) { log("AI provider not connected — click Test first", "warn"); return; }
-  input.value = "";
-  aiAddMessage("user", message);
-  aiState.isThinking = true;
-  aiAddMessage("assistant", "Thinking…");
+  if (!aiState.connected) { log("AI provider not connected — configure and test first", "warn"); return; }
 
-  // Build scene context for the model
-  let context = "You are an AI assistant for WINTER ENGINE. The user is editing a game scene.\n";
-  if (state.manifest) context += `Project: ${state.manifest.name}\n`;
-  if (state.scene) {
-    context += `Scene: ${state.scene.name}, Entities: ${state.scene.entities.length}\n`;
-    for (const e of state.scene.entities) {
-      context += `  - ${e.name} (id:${e.id}) at [${e.transform.position.map(v=>v.toFixed(2)).join(",")}]`;
+  input.value = "";
+  aiState.isThinking = true;
+
+  // Append user message to model history exactly once (no placeholder).
+  aiAppendModelMessage("user", message);
+  aiAddUIMessage("user", message);
+
+  // Build context from current project/scene state.
+  let context = "You are the WINTER ENGINE assistant. You can inspect and modify the project through tool calls.\n";
+  if (aiState.contextEnabled && state.manifest) {
+    context += `Project: ${state.manifest.name}\n`;
+    context += `Engine: ${state.manifest.engine_version || "WINTER"}\n`;
+  }
+  if (aiState.contextEnabled && state.scene) {
+    context += `Scene: ${state.scene.name} (${state.scene.entities.length} entities)\n`;
+    for (const e of state.scene.entities.slice(0, 30)) {
+      context += `  - ${e.name} (id:${e.id})`;
       if (e.mesh) context += `, mesh:${e.mesh}`;
       if (e.body) context += `, body:${e.body.motion}/${e.body.shape}`;
       if (e.character) context += `, character`;
@@ -1222,71 +1294,240 @@ async function aiSendMessage() {
       if (e.animation) context += `, animation:${e.animation.clip}`;
       context += "\n";
     }
+    if (state.scene.entities.length > 30) context += `  ... and ${state.scene.entities.length - 30} more entities\n`;
   }
-  context += "\nRespond with concise, practical advice. If suggesting edits, describe them clearly.";
+  context += "\nYou have access to tools. When you need to inspect or modify the project, call a tool. Otherwise answer directly.\n";
+
+  // Add system + context as the first message if not already present.
+  const modelMessages = [];
+  if (aiState.messages.length === 1) {
+    // Only the user message we just added; prepend system context.
+    modelMessages.push({ role: "system", content: context });
+  }
+  modelMessages.push(...aiState.messages);
+
+  const thinkingId = aiAddUIMessage("assistant", "Thinking…", true);
 
   try {
-    const key = aiState.apiKeyEnv ? process.env[aiState.apiKeyEnv] : undefined;
-    if (aiState.apiKeyEnv && !key) throw new Error(`env var ${aiState.apiKeyEnv} not set`);
     const ctrl = new AbortController();
     aiState.abortCtrl = ctrl;
-    const timer = setTimeout(() => ctrl.abort(), 60000);
-    const res = await fetch(`${aiState.baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({
-        model: aiState.model,
-        messages: [
-          { role: "system", content: context },
-          ...aiState.messages.slice(-10).map(m => ({ role: m.role, content: m.content })),
-          { role: "user", content: message },
-        ],
-        stream: false,
-      }),
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
+    const responseText = await invoke("ai_chat", { messages: JSON.stringify(modelMessages) });
     aiState.abortCtrl = null;
-    if (!res.ok) { const raw = await res.text().catch(() => ""); throw new Error(`HTTP ${res.status}: ${raw.slice(0, 200)}`); }
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content;
-    if (typeof text !== "string") throw new Error("provider response has no message content");
-    // Remove the "Thinking…" placeholder and add real response
-    const msgs = $("aiMessages");
-    if (msgs.lastElementChild) msgs.removeChild(msgs.lastElementChild);
-    aiState.messages.pop(); // remove placeholder
-    aiAddMessage("assistant", text);
+
+    // Parse the response - could be plain text or contain tool calls.
+    let response = responseText;
+    if (typeof responseText === "string") {
+      try {
+        const parsed = JSON.parse(responseText);
+        if (parsed.tool) {
+          // AI wants to call a tool.
+          aiRemoveUIMessage(thinkingId);
+          await aiHandleToolCall(parsed.tool, parsed.input || {});
+          return;
+        }
+        if (parsed.done) {
+          response = parsed.done;
+        }
+      } catch {
+        // Not JSON — treat as plain text response.
+      }
+    }
+
+    aiRemoveUIMessage(thinkingId);
+    aiAppendModelMessage("assistant", response);
+    aiAddUIMessage("assistant", response);
     log("AI response received");
   } catch (err) {
     aiState.abortCtrl = null;
-    const msgs = $("aiMessages");
-    if (msgs.lastElementChild) msgs.removeChild(msgs.lastElementChild);
-    aiState.messages.pop();
-    aiAddMessage("assistant", `Error: ${err.message}`);
-    log(`AI error: ${err.message}`, "error");
+    aiRemoveUIMessage(thinkingId);
+    const errMsg = `Error: ${errText(err)}`;
+    aiAppendModelMessage("assistant", errMsg);
+    aiAddUIMessage("assistant", errMsg);
+    log(`AI error: ${errText(err)}`, "error");
   } finally {
     aiState.isThinking = false;
   }
 }
 
+async function aiHandleToolCall(toolName, input) {
+  // Look up the tool to determine its permission level.
+  let toolDef;
+  try {
+    const toolsJson = await invoke("ai_list_tools_cmd", {});
+    const tools = JSON.parse(toolsJson);
+    toolDef = tools.find((t) => t.name === toolName);
+  } catch (err) {
+    log(`Failed to list tools: ${errText(err)}`, "error");
+    return;
+  }
+
+  if (!toolDef) {
+    log(`Unknown tool: ${toolName}`, "error");
+    return;
+  }
+
+  const permission = toolDef.permission || "approval-required";
+  const needsApproval = permission === "approval-required";
+
+  aiState.pendingToolCall = { tool: toolName, arguments: input, permission };
+
+  if (needsApproval) {
+    const argsStr = JSON.stringify(input, null, 2);
+    const approved = window.confirm(
+      `The AI wants to run tool "${toolName}" (requires approval).\n\nArguments:\n${argsStr}\n\nApprove this operation?`
+    );
+    if (!approved) {
+      aiAppendModelMessage("user", `Tool "${toolName}" was not approved by the user.`);
+      aiAddUIMessage("system", `Tool "${toolName}" rejected.`);
+      aiState.pendingToolCall = null;
+      // Continue the conversation after rejection.
+      await aiSendMessage(); // let the AI respond to the rejection
+      return;
+    }
+  }
+
+  // Execute the tool.
+  try {
+    const projectRoot = state.root || "";
+    const resultJson = await invoke("ai_execute_tool", {
+      project_root: projectRoot,
+      tool_name: toolName,
+      arguments: JSON.stringify(input),
+      approved: true,
+    });
+    const result = JSON.parse(resultJson);
+
+    aiState.toolResults.push({ tool: toolName, result, error: result.error, time: Date.now() });
+    aiAddExecutionHistoryRow(toolName, input, result);
+
+    const resultSummary = result.ok
+      ? `Tool "${toolName}" succeeded: ${JSON.stringify(result.result).slice(0, 200)}`
+      : `Tool "${toolName}" failed: ${result.error || "unknown error"}`;
+
+    // Send the tool result back to the AI as a user message (correct ordering).
+    aiAppendModelMessage("user", `Tool result: ${resultSummary}`);
+    aiAddUIMessage("system", resultSummary);
+
+    // Let the AI continue with the result.
+    aiState.pendingToolCall = null;
+    await aiSendMessage();
+  } catch (err) {
+    aiState.pendingToolCall = null;
+    log(`Tool execution failed: ${errText(err)}`, "error");
+    aiAppendModelMessage("user", `Tool "${toolName}" error: ${errText(err)}`);
+    aiAddUIMessage("system", `Tool "${toolName}" error: ${errText(err)}`);
+    await aiSendMessage();
+  }
+}
+
+function aiAddExecutionHistoryRow(toolName, args, result) {
+  const panel = $("aiExecutionHistory");
+  if (!panel) return;
+  const row = document.createElement("div");
+  row.style.padding = "4px 6px";
+  row.style.borderBottom = "1px solid var(--line)";
+  row.style.fontSize = "12px";
+  row.innerHTML = `
+    <div style="color:var(--muted);font-size:10px;">${new Date().toLocaleTimeString()} • ${toolName}</div>
+    <div style="color:var(--text);">${result.ok ? "✓" : "✗"} ${result.error || JSON.stringify(result.result).slice(0, 100)}</div>
+  `;
+  panel.appendChild(row);
+  panel.scrollTop = panel.scrollHeight;
+}
+
 function aiNewChat() {
   aiState.messages = [];
+  aiState.uiMessages = [];
+  aiState.toolResults = [];
+  aiState.pendingToolCall = null;
   $("aiMessages").innerHTML = "";
-  log("AI chat cleared");
+  $("aiExecutionHistory").innerHTML = "";
+  log("AI conversation cleared");
 }
 
 function aiAbort() {
-  if (aiState.abortCtrl) { aiState.abortCtrl.abort(); aiState.abortCtrl = null; }
+  if (aiState.abortCtrl) {
+    aiState.abortCtrl.abort();
+    aiState.abortCtrl = null;
+  }
   aiState.isThinking = false;
+  log("AI operation cancelled");
 }
 
-$("btnTestAI").addEventListener("click", aiTestConnection);
-$("btnCloseAI").addEventListener("click", () => { $("aiAssistant").style.display = "none"; });
-$("aiSend").addEventListener("click", aiSendMessage);
-$("aiInput").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); aiSendMessage(); } });
-$("aiNewChat").addEventListener("click", aiNewChat);
+function aiToggleContext() {
+  aiState.contextEnabled = !$aiState.contextEnabled;
+  const btn = $("aiCtxToggle");
+  if (btn) btn.textContent = aiState.contextEnabled ? "Context: On" : "Context: Off";
+  log(`AI context ${aiState.contextEnabled ? "enabled" : "disabled"}`);
+}
 
-// Add AI toggle button to toolbar
+// Load saved AI settings on startup.
+async function aiLoadSavedSettings() {
+  try {
+    const configJson = await invoke("ai_load_settings", {});
+    const config = JSON.parse(configJson);
+    if (config.provider) {
+      $("aiProvider").value = config.provider;
+      aiState.provider = config.provider;
+    }
+    if (config.model_id) {
+      $("aiModel").value = config.model_id;
+      aiState.model = config.model_id;
+    }
+    if (config.base_url) {
+      $("aiBaseUrl").value = config.base_url;
+      aiState.baseUrl = config.base_url;
+    }
+    if (config.key_credential_name) {
+      aiState.keyCredential = config.key_credential_name;
+      // Check if key still exists in backend.
+      const hasKey = await invoke("ai_has_api_key", { provider: config.provider });
+      if (hasKey) {
+        $("aiApiKey").value = "••••••••";
+        aiState.connected = true;
+      }
+    }
+    aiConnIndicator();
+  } catch (err) {
+    // Settings may not exist yet — that's fine.
+  }
+}
+
+$("aiProvider").addEventListener("change", () => {
+  aiState.provider = $("aiProvider").value;
+  // Adjust base URL placeholder based on provider.
+  const baseUrlInput = $("aiBaseUrl");
+  const provider = $("aiProvider").value;
+  if (provider === "openai") {
+    baseUrlInput.placeholder = "https://api.openai.com/v1 (optional)";
+  } else if (provider === "anthropic") {
+    baseUrlInput.placeholder = "https://api.anthropic.com/v1 (optional)";
+  } else if (provider === "google-gemini") {
+    baseUrlInput.placeholder = "https://generativelanguage.googleapis.com/v1beta (optional)";
+  } else {
+    baseUrlInput.placeholder = "http://localhost:11434/v1";
+  }
+});
+
+$("aiApiKey").addEventListener("input", () => {
+  const val = $("aiApiKey").value;
+  if (val && val !== "••••••••") {
+    aiState.keyCredential = ""; // will be stored on save
+  }
+});
+
+$("btnSaveAI").addEventListener("click", aiSaveConfig);
+$("btnTestAI").addEventListener("click", aiTestConnection);
+$("aiSend").addEventListener("click", aiSendMessage);
+$("aiInput").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); aiSendMessage(); }
+});
+$("aiNewChat").addEventListener("click", aiNewChat);
+$("btnAbortAI").addEventListener("click", aiAbort);
+$("aiCtxToggle").addEventListener("click", aiToggleContext);
+$("btnCloseAI").addEventListener("click", () => { $("aiAssistant").style.display = "none"; });
+
+// Add AI toggle button to toolbar.
 const btnAIToggle = document.createElement("button");
 btnAIToggle.id = "btnAIToggle";
 btnAIToggle.textContent = "AI";
@@ -1305,6 +1546,9 @@ const toolbar = document.getElementById("toolbar");
 if (toolbar) toolbar.appendChild(btnAIToggle);
 
 aiConnIndicator();
+
+// Load saved settings after a brief delay to ensure Tauri is ready.
+setTimeout(aiLoadSavedSettings, 500);
 
 refreshAll();
 log("WINTER ENGINE editor ready. Create or open a project to begin.");

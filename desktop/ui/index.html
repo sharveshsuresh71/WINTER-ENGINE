@@ -108,16 +108,44 @@
   <section id="console"></section>
 
   <section id="aiAssistant" class="panel" style="display: none;">
-    <h2>AI Assistant <span><button id="btnCloseAI" style="align-self: flex end; background: var(--bad);">×</button> <button id="btnTestAI" style="font-size: 10px; padding: 2px 6px;">Test</button></span></h2>
+    <h2>AI Assistant <span style="display:flex;gap:6px;align-items:center;">
+      <button id="btnCloseAI" style="align-self: flex end; background: var(--bad); font-size: 11px; padding: 2px 8px;">×</button>
+      <button id="btnTestAI" style="font-size: 10px; padding: 2px 8px;">Test Connection</button>
+      <button id="btnSaveAI" style="font-size: 10px; padding: 2px 8px;">Save</button>
+      <button id="btnAbortAI" style="font-size: 10px; padding: 2px 8px; background: var(--bad);">Abort</button>
+      <button id="aiCtxToggle" style="font-size: 10px; padding: 2px 8px;">Context: On</button>
+    </span></h2>
+
+    <!-- Provider configuration -->
     <div class="form" style="padding: 6px 10px;">
-      <label>Provider URL</label><input id="aiUrl" type="text" placeholder="http://localhost:11434/v1" style="width: 100%;">
+      <label>Provider</label>
+      <select id="aiProvider" style="width: 100%;">
+        <option value="openai-compatible">OpenAI-Compatible (Ollama, LM Studio, local)</option>
+        <option value="openai">OpenAI</option>
+        <option value="anthropic">Anthropic Claude</option>
+        <option value="google-gemini">Google Gemini</option>
+      </select>
       <label>Model</label><input id="aiModel" type="text" placeholder="e.g. llama3.2" style="width: 100%;">
-      <label>API key env var</label><input id="aiKeyEnv" type="text" placeholder="e.g. OLLAMA_KEY (optional)" style="width: 100%;">
+      <label>Base URL</label><input id="aiBaseUrl" type="text" placeholder="http://localhost:11434/v1" style="width: 100%;">
+      <label>API Key</label><div style="display:flex;gap:4px;align-items:center;">
+        <input id="aiApiKey" type="password" placeholder="API key (stored securely)" style="flex:1;">
+        <span id="aiKeyStatus" style="font-size:11px;color:var(--muted);">No key</span>
+      </div>
       <label class="chk"><input id="aiConnected" type="checkbox" disabled> <span id="aiConnText">Not connected</span></label>
     </div>
+
+    <!-- Chat messages -->
     <div id="aiChat" style="overflow: auto; border: 1px solid var(--line); background: var(--panel); padding: 8px; height: 140px;">
       <div id="aiMessages" style="font-size: 13px; line-height: 1.5;"></div>
     </div>
+
+    <!-- Execution history -->
+    <div style="padding: 6px 10px; border-top: 1px solid var(--line);">
+      <div style="font-size: 11px; color: var(--muted); margin-bottom: 4px;">Tool Execution History</div>
+      <div id="aiExecutionHistory" style="font-size: 12px; max-height: 80px; overflow-y: auto; border: 1px solid var(--line); background: #181c23; padding: 4px;"></div>
+    </div>
+
+    <!-- Input -->
     <div style="padding: 6px 10px; border-top: 1px solid var(--line); display: flex; gap: 6px; align-items: center;">
       <input id="aiInput" style="flex: 1; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: #2c3443; color: var(--text);" placeholder="Ask the AI about the scene..." />
       <button id="aiSend" style="padding: 6px 12px; background: var(--accent); border: none; border-radius: 4px; color: #fff; font-size: 12px;">Send</button>

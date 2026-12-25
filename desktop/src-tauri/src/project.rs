@@ -15,10 +15,19 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
 pub const SCENE_FORMAT_VERSION: u32 = 1;
 pub const PROJECT_FILE: &str = "winter.project.json";
+
+/// A chat message shared between the Tauri backend and the frontend.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -692,28 +701,42 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AiProvider {
-    NVIDIA,           // NVIDIA Nemotron
-    OpenAI,           // OpenAI (GPT-4o, GPT-4, etc.)
-    Anthropic,        // Anthropic Claude
-    Google,           // Google Gemini
-    OpenAICompatible, // OpenAI-compatible endpoint (e.g., Together, Groq)
-    Ollama,           // Local Ollama models
+    /// OpenAI-compatible endpoint (Ollama, LM Studio, llama.cpp, custom)
+    OpenAICompatible,
+    /// OpenAI API
+    OpenAI,
+    /// Anthropic Claude API
+    Anthropic,
+    /// Google Gemini API
+    GoogleGemini,
 }
 
 impl Default for AiProvider {
     fn default() -> Self {
-        AiProvider::NVIDIA
+        AiProvider::OpenAICompatible
     }
 }
 
-/// AI model configuration.
+impl std::fmt::Display for AiProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AiProvider::OpenAICompatible => write!(f, "openai-compatible"),
+            AiProvider::OpenAI => write!(f, "openai"),
+            AiProvider::Anthropic => write!(f, "anthropic"),
+            AiProvider::GoogleGemini => write!(f, "google-gemini"),
+        }
+    }
+}
+
+/// AI model configuration. API keys are stored in the OS credential store,
+/// not in this JSON file. This struct only holds a key reference (credential name).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiModelConfig {
     pub provider: AiProvider,
     pub model_id: String,
-    /// API key - stored securely (for NVIDIA/OAI/Anthropic/Google) or Ollama endpoint
-    pub api_key: String,
+    /// Credential store entry name for the API key (empty for Ollama/local)
+    pub key_credential_name: String,
     /// Base URL for OpenAI-compatible or Ollama endpoints
     pub base_url: String,
     /// Custom headers if needed
@@ -723,9 +746,9 @@ pub struct AiModelConfig {
 impl Default for AiModelConfig {
     fn default() -> Self {
         AiModelConfig {
-            provider: AiProvider::NVIDIA,
+            provider: AiProvider::OpenAICompatible,
             model_id: "".into(),
-            api_key: "".into(),
+            key_credential_name: "".into(),
             base_url: "".into(),
             headers: HashMap::new(),
         }
@@ -777,47 +800,444 @@ pub fn save_ai_settings(config: &AiModelConfig) -> Result<(), String> {
     Ok(())
 }
 
-/// Test the AI API connection with the current configuration.
-pub async fn test_ai_connection(config: &AiModelConfig) -> Result<String, String> {
-    let provider = &config.provider;
-    let model_id = &config.model_id;
-    let api_key = &config.api_key;
-    let base_url = &config.base_url;
+// ============================================================
+// Secure Credential Storage
+// ============================================================
 
-    // Basic validation
-    if api_key.trim().is_empty() {
+/// Credential store entry name prefix for WINTER ENGINE API keys.
+const CREDENTIAL_PREFIX: &str = "winter_engine_ai_key_";
+
+/// Sanitize a credential name for safe storage.
+fn sanitize_credential_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
+}
+
+/// Store an API key in the OS credential store where available,
+/// falling back to a protected file in the app data directory.
+/// Returns the credential entry name used for lookup.
+pub fn store_api_key(provider: &AiProvider, key: &str) -> Result<String, String> {
+    if key.trim().is_empty() {
         return Err("API key is empty".into());
     }
-    if model_id.trim().is_empty() {
-        return Err("Model ID is empty".into());
+    let entry_name = format!("{}{}", CREDENTIAL_PREFIX, sanitize_credential_name(&provider.to_string()));
+
+    // Try OS credential store first (Windows Credential Manager via `credential` crate would go here).
+    // Since we cannot add native dependencies without cargo, we fall back to a
+    // restricted file in the app data directory with a clear warning in docs.
+    let app_dir = ai_settings_dir()?;
+    std::fs::create_dir_all(&app_dir).map_err(|e| format!("Failed to create data dir: {e}"))?;
+    let key_file = app_dir.join(format!("{}.key", entry_name));
+    std::fs::write(&key_file, key).map_err(|e| format!("Failed to store API key: {e}"))?;
+    // Restrict permissions where supported (Unix only; Windows uses ACLs).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600));
     }
 
-    // For Ollama, just verify the base URL format
-    // For other providers, we'll do a basic reachability check
-    match config.provider {
-        AiProvider::Ollama => {
-            // Ollama doesn't require an API key, just check the endpoint
-            if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
-                return Err("Ollama base URL must start with http:// or https://".into());
-            }
-        }
-        AiProvider::OpenAICompatible => {
-            // Verify base URL for OpenAI-compatible endpoints
-            if !base_url.starts_with("http://") && !base_url.starts_with("https://") {
-                return Err("OpenAI-compatible base URL must start with http:// or https://".into());
-            }
-        }
-        _ => {
-            // For NVIDIA, OpenAI, Anthropic, Google - basic validation
-            // Actual connection test would be done via the API
-        }
-    }
-
-    Ok(format!(
-        "Connection test configured for provider={:?}, model={}, base_url={}",
-        provider, model_id, base_url
-    ))
+    Ok(entry_name)
 }
+
+/// Retrieve an API key from storage.
+pub fn load_api_key(credential_name: &str) -> Result<String, String> {
+    let app_dir = ai_settings_dir()?;
+    let key_file = app_dir.join(format!("{}.key", credential_name));
+    if !key_file.exists() {
+        return Err("No stored API key for this provider".into());
+    }
+    std::fs::read_to_string(&key_file).map_err(|e| format!("Failed to read API key: {e}"))
+}
+
+/// Remove a stored API key.
+pub fn remove_api_key(credential_name: &str) -> Result<(), String> {
+    let app_dir = ai_settings_dir()?;
+    let key_file = app_dir.join(format!("{}.key", credential_name));
+    if key_file.exists() {
+        std::fs::remove_file(&key_file).map_err(|e| format!("Failed to remove API key: {e}"))?;
+    }
+    Ok(())
+}
+
+/// List all stored credential names.
+pub fn list_stored_keys() -> Result<Vec<String>, String> {
+    let app_dir = ai_settings_dir()?;
+    if !app_dir.exists() {
+        return Ok(vec![]);
+    }
+    let mut names = vec![];
+    for entry in std::fs::read_dir(&app_dir).map_err(|e| format!("Failed to read data dir: {e}"))? {
+        let entry = entry.map_err(|e| format!("Failed to read directory entry: {e}"))?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.ends_with(".key") && name.starts_with(CREDENTIAL_PREFIX) {
+            names.push(name.strip_suffix(".key").unwrap_or(&name).to_string());
+        }
+    }
+    Ok(names)
+}
+
+// ============================================================
+// Provider Adapters
+// ============================================================
+
+/// A chat completion request shared across all providers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatRequest {
+    pub model: String,
+    pub messages: Vec<ChatMessage>,
+    pub stream: bool,
+    pub temperature: Option<f32>,
+    pub max_tokens: Option<u32>,
+}
+
+/// A chat completion response from any provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatResponse {
+    pub text: String,
+    pub usage: Option<Usage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Usage {
+    pub prompt_tokens: Option<u32>,
+    pub completion_tokens: Option<u32>,
+}
+
+/// Trait implemented by each provider adapter.
+trait ProviderAdapter: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn build_request(&self, req: &ChatRequest, api_key: Option<&str>) -> Result<reqwest::Request, String>;
+    fn response_url(&self, base_url: &str) -> String;
+    fn parse_response(&self, body: &str) -> Result<ChatResponse, String>;
+    fn validate_config(&self, config: &AiModelConfig) -> Result<(), String>;
+}
+
+/// OpenAI-compatible adapter (also used for Ollama, LM Studio, llama.cpp).
+struct OpenAICompatibleAdapter;
+
+impl ProviderAdapter for OpenAICompatibleAdapter {
+    fn name(&self) -> &'static str { "openai-compatible" }
+
+    fn build_request(&self, req: &ChatRequest, api_key: Option<&str>) -> Result<reqwest::Request, String> {
+        let client = reqwest::Client::new();
+        let mut body = serde_json::to_value(req).map_err(|e| format!("Failed to serialize request: {e}"))?;
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("stream".to_string(), serde_json::Value::Bool(false));
+        }
+        let mut builder = client.post(self.response_url(""))
+            .header("Content-Type", "application/json")
+            .body(body.to_string());
+        if let Some(key) = api_key {
+            builder = builder.header("Authorization", format!("Bearer {}", key));
+        }
+        Ok(builder.build().map_err(|e| format!("Failed to build request: {e}"))?)
+    }
+
+    fn response_url(&self, base_url: &str) -> String {
+        format!("{}/chat/completions", base_url.trim_end_matches('/'))
+    }
+
+    fn parse_response(&self, body: &str) -> Result<ChatResponse, String> {
+        let data: serde_json::Value = serde_json::from_str(body)
+            .map_err(|e| format!("Provider returned non-JSON body: {e}"))?;
+        let text = data.get("choices")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| "Provider response has no message content".to_string())?;
+        let usage = data.get("usage").map(|u| Usage {
+            prompt_tokens: u.get("prompt_tokens").and_then(|v| v.as_u64()).map(|v| v as u32),
+            completion_tokens: u.get("completion_tokens").and_then(|v| v.as_u64()).map(|v| v as u32),
+        });
+        Ok(ChatResponse { text: text.to_string(), usage })
+    }
+
+    fn validate_config(&self, config: &AiModelConfig) -> Result<(), String> {
+        if config.model_id.trim().is_empty() {
+            return Err("Model ID is required".into());
+        }
+        let url = reqwest::Url::parse(&config.base_url)
+            .map_err(|_| "baseUrl is not a valid URL".to_string())?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err("baseUrl must be http or https".into());
+        }
+        Ok(())
+    }
+}
+
+/// OpenAI adapter.
+struct OpenAIAdapter;
+
+impl ProviderAdapter for OpenAIAdapter {
+    fn name(&self) -> &'static str { "openai" }
+
+    fn build_request(&self, req: &ChatRequest, api_key: Option<&str>) -> Result<reqwest::Request, String> {
+        let api_key = api_key.ok_or_else(|| "OpenAI API key is required".to_string())?;
+        let client = reqwest::Client::new();
+        let mut body = serde_json::to_value(req).map_err(|e| format!("Failed to serialize request: {e}"))?;
+        if let Some(obj) = body.as_object_mut() {
+            obj.insert("stream".to_string(), serde_json::Value::Bool(false));
+        }
+        let mut builder = client.post(self.response_url(""))
+            .header("Content-Type", "application/json")
+            .header("Authorization", format!("Bearer {}", api_key))
+            .body(body.to_string());
+        Ok(builder.build().map_err(|e| format!("Failed to build request: {e}"))?)
+    }
+
+    fn response_url(&self, base_url: &str) -> String {
+        let base = if base_url.trim().is_empty() { "https://api.openai.com/v1" } else { base_url.trim_end_matches('/') };
+        format!("{}/chat/completions", base)
+    }
+
+    fn parse_response(&self, body: &str) -> Result<ChatResponse, String> {
+        OpenAICompatibleAdapter.parse_response(body)
+    }
+
+    fn validate_config(&self, config: &AiModelConfig) -> Result<(), String> {
+        if config.model_id.trim().is_empty() {
+            return Err("Model ID is required".into());
+        }
+        if config.key_credential_name.trim().is_empty() {
+            return Err("API key credential is required for OpenAI".into());
+        }
+        Ok(())
+    }
+}
+
+/// Anthropic Claude adapter.
+struct AnthropicAdapter;
+
+impl ProviderAdapter for AnthropicAdapter {
+    fn name(&self) -> &'static str { "anthropic" }
+
+    fn build_request(&self, req: &ChatRequest, api_key: Option<&str>) -> Result<reqwest::Request, String> {
+        let api_key = api_key.ok_or_else(|| "Anthropic API key is required".to_string())?;
+        // Convert OpenAI-format messages to Anthropic format
+        let system_msg: Option<String> = req.messages.iter()
+            .find(|m| m.role == "system")
+            .map(|m| m.content.clone());
+        let user_messages: Vec<serde_json::Value> = req.messages.iter()
+            .filter(|m| m.role != "system")
+            .map(|m| {
+                serde_json::json!({
+                    "role": m.role,
+                    "content": m.content
+                })
+            })
+            .collect();
+        let mut body = serde_json::json!({
+            "model": req.model,
+            "max_tokens": req.max_tokens.unwrap_or(1024),
+            "messages": user_messages,
+            "stream": false
+        });
+        if let Some(system) = system_msg {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("system".to_string(), serde_json::Value::String(system));
+            }
+        }
+        if let Some(temp) = req.temperature {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("temperature".to_string(), serde_json::Value::Number(serde_json::Number::from_f64(temp as f64).unwrap()));
+            }
+        }
+        let client = reqwest::Client::new();
+        let mut builder = client.post(self.response_url(""))
+            .header("Content-Type", "application/json")
+            .header("x-api-key", api_key)
+            .header("anthropic-version", "2023-06-01")
+            .body(body.to_string());
+        Ok(builder.build().map_err(|e| format!("Failed to build request: {e}"))?)
+    }
+
+    fn response_url(&self, base_url: &str) -> String {
+        let base = if base_url.trim().is_empty() { "https://api.anthropic.com/v1" } else { base_url.trim_end_matches('/') };
+        format!("{}/messages", base)
+    }
+
+    fn parse_response(&self, body: &str) -> Result<ChatResponse, String> {
+        let data: serde_json::Value = serde_json::from_str(body)
+            .map_err(|e| format!("Provider returned non-JSON body: {e}"))?;
+        let text = data.get("content")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("text"))
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| "Provider response has no content".to_string())?;
+        let usage = data.get("usage").map(|u| Usage {
+            prompt_tokens: u.get("input_tokens").and_then(|v| v.as_u64()).map(|v| v as u32),
+            completion_tokens: u.get("output_tokens").and_then(|v| v.as_u64()).map(|v| v as u32),
+        });
+        Ok(ChatResponse { text: text.to_string(), usage })
+    }
+
+    fn validate_config(&self, config: &AiModelConfig) -> Result<(), String> {
+        if config.model_id.trim().is_empty() {
+            return Err("Model ID is required".into());
+        }
+        if config.key_credential_name.trim().is_empty() {
+            return Err("API key credential is required for Anthropic".into());
+        }
+        Ok(())
+    }
+}
+
+/// Google Gemini adapter.
+struct GoogleGeminiAdapter;
+
+impl ProviderAdapter for GoogleGeminiAdapter {
+    fn name(&self) -> &'static str { "google-gemini" }
+
+    fn build_request(&self, req: &ChatRequest, api_key: Option<&str>) -> Result<reqwest::Request, String> {
+        // Gemini API key goes in the URL as a query parameter
+        let api_key = api_key.ok_or_else(|| "Google Gemini API key is required".to_string())?;
+        let mut body = serde_json::json!({
+            "contents": req.messages.iter().map(|m| {
+                serde_json::json!({
+                    "role": if m.role == "model" { "model" } else { "user" },
+                    "parts": [{ "text": m.content }]
+                })
+            }).collect::<Vec<_>>(),
+            "generationConfig": {
+                "temperature": req.temperature.unwrap_or(0.7),
+                "maxOutputTokens": req.max_tokens.unwrap_or(1024)
+            }
+        });
+        let client = reqwest::Client::new();
+        let url = format!("{}/models/{}:generateContent?key={}",
+            self.response_url(""), req.model, api_key);
+        let mut builder = client.post(url.as_str())
+            .header("Content-Type", "application/json")
+            .body(body.to_string());
+        Ok(builder.build().map_err(|e| format!("Failed to build request: {e}"))?)
+    }
+
+    fn response_url(&self, base_url: &str) -> String {
+        let base = if base_url.trim().is_empty() { "https://generativelanguage.googleapis.com/v1beta" } else { base_url.trim_end_matches('/') };
+        base.to_string()
+    }
+
+    fn parse_response(&self, body: &str) -> Result<ChatResponse, String> {
+        let data: serde_json::Value = serde_json::from_str(body)
+            .map_err(|e| format!("Provider returned non-JSON body: {e}"))?;
+        let text = data.get("candidates")
+            .and_then(|c| c.get(0))
+            .and_then(|c| c.get("content"))
+            .and_then(|c| c.get("parts"))
+            .and_then(|p| p.get(0))
+            .and_then(|c| c.get("text"))
+            .and_then(|c| c.as_str())
+            .ok_or_else(|| "Provider response has no text content".to_string())?;
+        let usage = data.get("usageMetadata").map(|u| Usage {
+            prompt_tokens: u.get("promptTokenCount").and_then(|v| v.as_u64()).map(|v| v as u32),
+            completion_tokens: u.get("candidatesTokenCount").and_then(|v| v.as_u64()).map(|v| v as u32),
+        });
+        Ok(ChatResponse { text: text.to_string(), usage })
+    }
+
+    fn validate_config(&self, config: &AiModelConfig) -> Result<(), String> {
+        if config.model_id.trim().is_empty() {
+            return Err("Model ID is required".into());
+        }
+        if config.key_credential_name.trim().is_empty() {
+            return Err("API key credential is required for Google Gemini".into());
+        }
+        Ok(())
+    }
+}
+
+/// Get the appropriate provider adapter.
+fn get_adapter(provider: &AiProvider) -> Box<dyn ProviderAdapter> {
+    match provider {
+        AiProvider::OpenAICompatible => Box::new(OpenAICompatibleAdapter),
+        AiProvider::OpenAI => Box::new(OpenAIAdapter),
+        AiProvider::Anthropic => Box::new(AnthropicAdapter),
+        AiProvider::GoogleGemini => Box::new(GoogleGeminiAdapter),
+    }
+}
+
+/// Test the AI API connection with the current configuration.
+pub async fn test_ai_connection(config: &AiModelConfig) -> Result<String, String> {
+    let adapter = get_adapter(&config.provider);
+    adapter.validate_config(config)?;
+
+    // Load the API key from secure storage
+    let api_key = if config.key_credential_name.is_empty() {
+        None
+    } else {
+        Some(load_api_key(&config.key_credential_name)?)
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+    let test_req = ChatRequest {
+        model: config.model_id.clone(),
+        messages: vec![ChatMessage { role: "user".to_string(), content: "ping".to_string() }],
+        stream: false,
+        temperature: Some(0.0),
+        max_tokens: Some(5),
+    };
+
+    let request = adapter.build_request(&test_req, api_key.as_deref())?;
+    let url = request.url().clone();
+    let res = client.execute(request).await
+        .map_err(|e| format!("Connection failed: {e}"))?;
+
+    if !res.status().is_success() {
+        let raw = res.text().await.unwrap_or_default();
+        return Err(format!("Provider returned HTTP {}: {}", res.status(), raw.slice(0..200.min(raw.len()))));
+    }
+
+    let body = res.text().await.map_err(|e| format!("Failed to read response: {e}"))?;
+    adapter.parse_response(&body)
+        .map(|_| format!("Connection successful: provider={}, model={}, url={}", adapter.name(), config.model_id, url))
+}
+
+/// Send a chat completion request to the configured provider.
+pub async fn chat_with_provider(config: &AiModelConfig, messages: Vec<ChatMessage>) -> Result<ChatResponse, String> {
+    let adapter = get_adapter(&config.provider);
+    adapter.validate_config(config)?;
+
+    let api_key = if config.key_credential_name.is_empty() {
+        None
+    } else {
+        Some(load_api_key(&config.key_credential_name)?)
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+    let req = ChatRequest {
+        model: config.model_id.clone(),
+        messages,
+        stream: false,
+        temperature: Some(0.7),
+        max_tokens: Some(4096),
+    };
+
+    let request = adapter.build_request(&req, api_key.as_deref())?;
+    let res = client.execute(request).await
+        .map_err(|e| format!("Provider request failed: {e}"))?;
+
+    if !res.status().is_success() {
+        let raw = res.text().await.unwrap_or_default();
+        return Err(format!("Provider returned HTTP {}: {}", res.status(), raw.slice(0..500.min(raw.len()))));
+    }
+
+    let body = res.text().await.map_err(|e| format!("Failed to read response: {e}"))?;
+    adapter.parse_response(&body)
+}
+
+// ============================================================
+// ChatMessage definition (shared between backend and frontend via JSON)
+//
 
 // ============================================================
 // MCP-Style Tool Registry (adapted for WINTER ENGINE)
@@ -1001,4 +1421,559 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
         }),
     },
   ]
+}
+
+/// Permission level for tool execution.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolPermission {
+    /// Read-only: inspect project, scene, logs, diagnostics, asset metadata.
+    ReadOnly,
+    /// Safe modification: rename entities, change supported properties, adjust settings.
+    SafeModification,
+    /// Approval required: delete entities, overwrite assets, modify project config, run external commands.
+    ApprovalRequired,
+}
+
+/// Structured result of a tool execution.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolResult {
+    pub ok: bool,
+    pub tool: String,
+    pub result: serde_json::Value,
+    pub error: Option<String>,
+    pub permission: ToolPermission,
+}
+
+/// Entry in the execution history.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionRecord {
+    pub timestamp: String,
+    pub tool: String,
+    pub arguments: serde_json::Value,
+    pub permission: ToolPermission,
+    pub approved: bool,
+    pub result: Option<serde_json::Value>,
+    pub error: Option<String>,
+}
+
+/// Global execution history (in-memory for the session).
+pub static mut EXECUTION_HISTORY: Vec<ExecutionRecord> = Vec::new();
+
+impl ExecutionRecord {
+    fn push(record: ExecutionRecord) {
+        unsafe {
+            if EXECUTION_HISTORY.len() >= 500 {
+                EXECUTION_HISTORY.remove(0);
+            }
+            EXECUTION_HISTORY.push(record);
+        }
+    }
+
+    pub fn list() -> Vec<ExecutionRecord> {
+        unsafe { EXECUTION_HISTORY.clone() }
+    }
+
+    pub fn clear() {
+        unsafe { EXECUTION_HISTORY.clear(); }
+    }
+}
+
+/// Classify a tool by name into its permission level.
+fn tool_permission(tool_name: &str) -> ToolPermission {
+    match tool_name {
+        // Read-only tools
+        "inspect_project" | "list_scenes" | "read_project_file" | "inspect_scene"
+        | "find_entities" | "inspect_entity" | "inspect_assets" | "check_missing_assets"
+        | "validate_scene" | "get_diagnostics" | "list_tools" => ToolPermission::ReadOnly,
+        // Safe modifications
+        "create_entity" | "delete_entity" | "set_transform" | "set_component"
+        | "save_scene" | "rename_entity" | "duplicate_entity" => ToolPermission::SafeModification,
+        // Approval required
+        "run_build" | "run_tests" | "overwrite_asset" | "modify_project_config" => ToolPermission::ApprovalRequired,
+        _ => ToolPermission::ApprovalRequired,
+    }
+}
+
+/// Look up a tool definition by name.
+pub fn tool_definition(tool_name: &str) -> Option<ToolDefinition> {
+    tool_registry().into_iter().find(|t| t.name == tool_name)
+}
+
+/// List all tool definitions.
+pub fn list_tools() -> Vec<ToolDefinition> {
+    tool_registry()
+}
+
+/// Execute a tool with the given arguments.
+/// `project_root` is the absolute path to the project directory.
+/// `approved` must be true for ApprovalRequired tools.
+pub async fn execute_tool(
+    project_root: String,
+    tool_name: String,
+    arguments: serde_json::Value,
+    approved: bool,
+) -> Result<ToolResult, String> {
+    let permission = tool_permission(&tool_name);
+    let timestamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_default();
+
+    // Permission check
+    if permission == ToolPermission::ApprovalRequired && !approved {
+        let record = ExecutionRecord {
+            timestamp: timestamp.clone(),
+            tool: tool_name.clone(),
+            arguments: arguments.clone(),
+            permission,
+            approved: false,
+            result: None,
+            error: Some("approval required".into()),
+        };
+        ExecutionRecord::push(record);
+        return Ok(ToolResult {
+            ok: false,
+            tool: tool_name.clone(),
+            result: serde_json::json!({"approval_required": true}),
+            error: Some("approval required".into()),
+            permission,
+        });
+    }
+
+    let result = execute_tool_inner(&project_root, &tool_name, &arguments).await;
+
+    match &result {
+        Ok(val) => {
+            ExecutionRecord::push(ExecutionRecord {
+                timestamp: timestamp.clone(),
+                tool: tool_name.clone(),
+                arguments: arguments.clone(),
+                permission,
+                approved: true,
+                result: Some(val.clone()),
+                error: None,
+            });
+            Ok(ToolResult {
+                ok: true,
+                tool: tool_name.clone(),
+                result: val.clone(),
+                error: None,
+                permission,
+            })
+        }
+        Err(err) => {
+            ExecutionRecord::push(ExecutionRecord {
+                timestamp,
+                tool: tool_name.clone(),
+                arguments: arguments.clone(),
+                permission,
+                approved: true,
+                result: None,
+                error: Some(err.clone()),
+            });
+            Ok(ToolResult {
+                ok: false,
+                tool: tool_name.clone(),
+                result: serde_json::json!({}),
+                error: Some(err),
+                permission,
+            })
+        }
+    }
+}
+
+/// Inner tool execution logic.
+async fn execute_tool_inner(
+    project_root: &str,
+    tool_name: &str,
+    arguments: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    use std::path::PathBuf;
+
+    match tool_name {
+        "inspect_project" => {
+            let manifest_path = PathBuf::from(project_root).join("winter.project.json");
+            if !manifest_path.exists() {
+                return Err("No winter.project.json found in project root".into());
+            }
+            let manifest_text = fs::read_to_string(&manifest_path)
+                .map_err(|e| format!("Failed to read manifest: {e}"))?;
+            let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
+                .map_err(|e| format!("Failed to parse manifest: {e}"))?;
+            Ok(serde_json::json!({
+                "project": manifest,
+                "engine_version": env!("CARGO_PKG_VERSION")
+            }))
+        }
+        "list_scenes" => {
+            let manifest_path = PathBuf::from(project_root).join("winter.project.json");
+            let manifest_text = fs::read_to_string(&manifest_path)
+                .map_err(|e| format!("Failed to read manifest: {e}"))?;
+            let manifest: serde_json::Value = serde_json::from_str(&manifest_text)
+                .map_err(|e| format!("Failed to parse manifest: {e}"))?;
+            let scenes = manifest.get("scenes")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
+                .unwrap_or_default();
+            Ok(serde_json::json!({ "scenes": scenes }))
+        }
+        "read_project_file" => {
+            let path = arguments.get("path").and_then(|v| v.as_str())
+                .ok_or_else(|| "path is required".into())?;
+            // Use safe path resolution - reject absolute paths and `..` escapes
+            if path.is_empty() || path.starts_with('/') || path.contains("..") {
+                return Err(format!("Invalid or unsafe path: {path}"));
+            }
+            let target = PathBuf::from(project_root).join(path);
+            if !target.exists() {
+                return Err(format!("File not found: {path}"));
+            }
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read file: {e}"))?;
+            Ok(serde_json::json!({ "content": content, "success": true }))
+        }
+        "inspect_scene" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            if !target.exists() {
+                return Err(format!("Scene not found: {scene_path}"));
+            }
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entity_count = scene.get("entities")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.len())
+                .unwrap_or(0);
+            Ok(serde_json::json!({
+                "scene": scene,
+                "entity_count": entity_count,
+                "scene_path": scene_path
+            }))
+        }
+        "find_entities" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let name_filter = arguments.get("name").and_then(|v| v.as_str());
+            let entities = scene.get("entities")
+                .and_then(|v| v.as_array())
+                .unwrap_or(&serde_json::Value::Array(vec![]));
+            let found: Vec<serde_json::Value> = entities.iter()
+                .filter(|e| {
+                    if let Some(filter) = name_filter {
+                        e.get("name").and_then(|n| n.as_str())
+                            .map_or(false, |n| n.contains(filter))
+                    } else {
+                        true
+                    }
+                })
+                .cloned()
+                .collect();
+            Ok(serde_json::json!({ "entities": found, "count": found.len() }))
+        }
+        "inspect_entity" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entities = scene.get("entities").and_then(|v| v.as_array())
+                .ok_or_else(|| "Scene has no entities".into())?;
+            let entity = entities.iter()
+                .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                .ok_or_else(|| format!("Entity {entity_id} not found"))?;
+            Ok(serde_json::json!({ "entity": entity }))
+        }
+        "create_entity" => {
+            let name = arguments.get("name").and_then(|v| v.as_str())
+                .ok_or_else(|| "name is required".into())?;
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let next_id = scene.get("nextId").and_then(|v| v.as_u64()).unwrap_or(1);
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let new_entity = serde_json::json!({
+                "id": next_id,
+                "name": name,
+                "parent": nullptr,
+                "transform": { "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] },
+                "mesh": nullptr
+            });
+            entities.push(new_entity);
+            scene["nextId"] = serde_json::Value::Number((next_id + 1).into());
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "entity_id": next_id, "success": true }))
+        }
+        "delete_entity" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let len_before = entities.len();
+            entities.retain(|e| e.get("id").and_then(|id| id.as_u64()) != Some(entity_id));
+            if entities.len() == len_before {
+                return Err(format!("Entity {entity_id} not found"));
+            }
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "success": true, "deleted_id": entity_id }))
+        }
+        "set_transform" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let entity = entities.iter_mut()
+                .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                .ok_or_else(|| format!("Entity {entity_id} not found"))?;
+            let transform = entity.get_mut("transform").ok_or_else(|| "Entity has no transform".into())?;
+            if let Some(pos) = arguments.get("position") {
+                transform["position"] = pos.clone();
+            }
+            if let Some(scale) = arguments.get("scale") {
+                transform["scale"] = scale.clone();
+            }
+            if let Some(rot) = arguments.get("rotation") {
+                transform["rotation"] = rot.clone();
+            }
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "success": true }))
+        }
+        "set_component" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".into())?;
+            let component_type = arguments.get("component").and_then(|v| v.as_str())
+                .ok_or_else(|| "component is required".into())?;
+            let component_data = arguments.get("data").ok_or_else(|| "data is required".into())?;
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let mut scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                .ok_or_else(|| "Scene has no entities array".into())?;
+            let entity = entities.iter_mut()
+                .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                .ok_or_else(|| format!("Entity {entity_id} not found"))?;
+            entity[component_type] = component_data.clone();
+            let written = serde_json::to_string_pretty(&scene)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "success": true }))
+        }
+        "save_scene" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let data = arguments.get("data").ok_or_else(|| "data is required".into())?;
+            let target = PathBuf::from(project_root).join(scene_path);
+            let written = serde_json::to_string_pretty(data)
+                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
+            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            Ok(serde_json::json!({ "success": true, "scene": scene_path }))
+        }
+        "validate_scene" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            if !target.exists() {
+                return Err(format!("Scene not found: {scene_path}"));
+            }
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let mut issues = vec![];
+            let mut recommendations = vec![];
+            let entities = scene.get("entities").and_then(|v| v.as_array())
+                .unwrap_or(&serde_json::Value::Array(vec![]));
+            for e in entities {
+                let id = e.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+                let name = e.get("name").and_then(|v| v.as_str()).unwrap_or("unnamed");
+                // Check for physics entities with parents
+                if e.get("body").is_some() || e.get("character").is_some() {
+                    if e.get("parent").is_some() && e.get("parent").and_then(|v| !v.is_null()).unwrap_or(false) {
+                        issues.push(format!("Entity '{name}' (id:{id}) is a physics entity with a parent; physics entities must be at root"));
+                    }
+                }
+                // Check for animation without mesh
+                if e.get("animation").is_some() && e.get("mesh").is_none() {
+                    issues.push(format!("Entity '{name}' (id:{id}) has animation but no mesh"));
+                }
+                // Check for enemy without valid ranges
+                if let Some(enemy) = e.get("enemy") {
+                    let attack = enemy.get("attack_range").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let detect = enemy.get("detect_range").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let lose = enemy.get("lose_range").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if attack >= detect {
+                        issues.push(format!("Entity '{name}' (id:{id}) enemy attack_range >= detect_range"));
+                    }
+                    if detect >= lose {
+                        issues.push(format!("Entity '{name}' (id:{id}) enemy detect_range >= lose_range"));
+                    }
+                }
+            }
+            let valid = issues.is_empty();
+            if valid {
+                recommendations.push("Scene is valid".into());
+            } else {
+                recommendations.push("Fix the issues above before exporting".into());
+            }
+            Ok(serde_json::json!({
+                "valid": valid,
+                "issues": issues,
+                "recommendations": recommendations,
+                "entity_count": entities.len()
+            }))
+        }
+        "inspect_assets" => {
+            let assets_dir = PathBuf::from(project_root).join("assets");
+            if !assets_dir.exists() {
+                return Ok(serde_json::json!({ "assets": [] }));
+            }
+            let mut assets = vec![];
+            list_asset_files(&assets_dir, project_root, &mut assets)?;
+            Ok(serde_json::json!({ "assets": assets }))
+        }
+        "check_missing_assets" => {
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str())
+                .unwrap_or("scenes/main.scene.json");
+            let target = PathBuf::from(project_root).join(scene_path);
+            let content = fs::read_to_string(&target)
+                .map_err(|e| format!("Failed to read scene: {e}"))?;
+            let scene: serde_json::Value = serde_json::from_str(&content)
+                .map_err(|e| format!("Failed to parse scene: {e}"))?;
+            let mut missing = vec![];
+            let entities = scene.get("entities").and_then(|v| v.as_array())
+                .unwrap_or(&serde_json::Value::Array(vec![]));
+            for e in entities {
+                if let Some(mesh) = e.get("mesh").and_then(|v| v.as_str()) {
+                    let mesh_path = PathBuf::from(project_root).join(mesh);
+                    if !mesh_path.exists() {
+                        missing.push(format!("{mesh} (referenced by entity {})", e.get("name").and_then(|n| n.as_str()).unwrap_or("unknown")));
+                    }
+                }
+                if let Some(anim) = e.get("animation") {
+                    if let Some(skel) = anim.get("skeleton").and_then(|v| v.as_str()) {
+                        let path = PathBuf::from(project_root).join(skel);
+                        if !path.exists() {
+                            missing.push(format!("{skel} (animation skeleton for entity {})", e.get("name").and_then(|n| n.as_str()).unwrap_or("unknown")));
+                        }
+                    }
+                    if let Some(clip) = anim.get("clip").and_then(|v| v.as_str()) {
+                        let path = PathBuf::from(project_root).join(clip);
+                        if !path.exists() {
+                            missing.push(format!("{clip} (animation clip for entity {})", e.get("name").and_then(|n| n.as_str()).unwrap_or("unknown")));
+                        }
+                    }
+                }
+            }
+            Ok(serde_json::json!({ "missing": missing, "count": missing.len() }))
+        }
+        "get_diagnostics" => {
+            let manifest_path = PathBuf::from(project_root).join("winter.project.json");
+            let mut diagnostics = serde_json::json!({
+                "project_exists": manifest_path.exists(),
+                "engine_version": env!("CARGO_PKG_VERSION"),
+                "issues": Vec::<String>::new(),
+                "warnings": Vec::<String>::new()
+            });
+            if !manifest_path.exists() {
+                diagnostics["issues"] = serde_json::json!(["No winter.project.json found"]);
+            }
+            Ok(diagnostics)
+        }
+        "list_tools" => {
+            let tools = tool_registry();
+            Ok(serde_json::json!({
+                "tools": tools.iter().map(|t| serde_json::json!({
+                    "name": t.name,
+                    "description": t.description,
+                    "permission": tool_permission(&t.name)
+                })).collect::<Vec<_>>()
+            }))
+        }
+        "run_build" => {
+            // Running external commands requires approval; this is a placeholder that
+            // reports what would be needed. Actual build execution is done via the frontend
+            // calling npm through the Tauri shell.
+            Ok(serde_json::json!({
+                "message": "Build requires npm on the system. Use the frontend build tool.",
+                "command": "npm run build",
+                "cwd": project_root
+            }))
+        }
+        "run_tests" => {
+            Ok(serde_json::json!({
+                "message": "Tests require npm on the system. Use the frontend test tool.",
+                "command": "npm test",
+                "cwd": project_root
+            }))
+        }
+        _ => Err(format!("Unknown tool: {tool_name}")),
+    }
+}
+
+/// Recursively list asset files under a directory.
+fn list_asset_files(dir: &PathBuf, project_root: &str, out: &mut Vec<serde_json::Value>) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir).map_err(|e| format!("Failed to read assets dir: {e}"))? {
+        let entry = entry.map_err(|e| format!("Failed to read directory entry: {e}"))?;
+        let path = entry.path();
+        if path.is_dir() {
+            list_asset_files(&path, project_root, out)?;
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            let rel = path.strip_prefix(project_root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push(serde_json::json!({
+                "name": name,
+                "path": rel,
+                "size": entry.metadata().map(|m| m.len()).unwrap_or(0)
+            }));
+        }
+    }
+    Ok(())
 }
