@@ -309,8 +309,17 @@ export async function createWorld3D({
     return handle;
   }
 
+  // Enforce the body limit before any Jolt or JS allocation. Rigid bodies and
+  // character controllers share one budget, matching bodyCount().
+  function assertCapacity(): void {
+    if (bodies.size + controllers.size >= maxBodies) {
+      throw new RangeError(`physics body limit reached (${maxBodies}); remove a body or character before adding another`);
+    }
+  }
+
   function addBody(desc: BodyDesc): Handle {
     assertAlive();
+    assertCapacity();
     const motion: Motion = desc.motion ?? (desc.dynamic === false ? "static" : "dynamic");
     const layer = desc.passThroughCharacters ? LAYER_GHOST
       : motion === "dynamic" ? LAYER_MOVING : LAYER_STATIC;
@@ -469,6 +478,7 @@ export async function createWorld3D({
 
   function createCharacterController(opts: CharacterControllerOptions = {}): CharacterController {
     assertAlive();
+    assertCapacity();
     const {
       position = [0, 1, 0], rotation = [0, 0, 0, 1], radius = 0.3, halfHeight = 0.6, mass = 70,
       maxSlopeDegrees = 45, stepHeight = 0.3, snapDistance = 0.3, jumpSpeed = 5, gravity: g,

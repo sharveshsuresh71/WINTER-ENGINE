@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>AudioEngine browser test fixture</title>
+<script type="module">
+import { AudioEngine } from "../../../dist/game/runtime/audio.js";
+
+// A real WAV file (16-bit mono PCM, 44.1 kHz): a 440 Hz sine, 0.5 s, amplitude 0.5.
+function sineWav(seconds = 0.5, freq = 440, amp = 0.5, sr = 44100) {
+  const n = Math.round(seconds * sr);
+  const data = new Int16Array(n);
+  for (let i = 0; i < n; i++) data[i] = Math.round(Math.sin(2 * Math.PI * freq * i / sr) * amp * 32767);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, n * 2, true);
+  new Int16Array(buf, 44).set(data);
+  return buf;
+}
+
+const rms = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i]; return Math.sqrt(s / a.length); };
+
+window.audioFixture = {
+  wav: () => Array.from(new Uint8Array(sineWav())),
+
+  // Real AudioContext: decode, play, count voices, stop, dispose.
+  async realContext(bytes) {
+    const ctx = new AudioContext();
+    const eng = new AudioEngine(ctx);
+    const data = new Uint8Array(bytes).buffer;
+    const buf = await eng.load("tone", data);
+    const out = { duration: buf.duration, channels: buf.numberOfChannels, sampleRate: buf.sampleRate, state: ctx.state };
+    const v1 = eng.play("tone", { volume: 0.5 });
+    out.afterPlayVoices = eng.activeVoices;
+    eng.play("tone", { loop: true, rate: 1.5 });
+    out.afterTwoVoices = eng.activeVoices;
+    eng.stopAll();
+    out.afterStopAll = eng.activeVoices;
+    eng.setVolume(2);
+    out.masterClamped = eng.masterVolume;
+    eng.dispose();
+    out.disposed = eng.isDisposed;
+    eng.dispose();   // second call is a no-op
+    try { eng.play("tone"); out.playAfterDispose = "no error"; } catch (e) { out.playAfterDispose = e.message; }
+    out.contextState = ctx.state;
+    return out;
+  },
+
+  // OfflineAudioContext: the same graph, rendered to samples. Measures the real output level.
+  async render(bytes, options) {
+    const off = new OfflineAudioContext(1, 44100, 44100);
+    const eng = new AudioEngine(off);
+    await eng.load("tone", new Uint8Array(bytes).buffer);
+    eng.play("tone", options);
+    const out = await off.startRendering();
+    const ch = out.getChannelData(0);
+    eng.dispose();
+    return { rms: rms(ch), peak: Math.max(...ch.map(Math.abs)), length: ch.length };
+  },
+
+  // Validation and error paths on a real context.
+  async validation(bytes) {
+    const ctx = new AudioContext();
+    const eng = new AudioEngine(ctx);
+    const r = {};
+    try { await eng.load("bad", new ArrayBuffer(16)); r.badDecode = "no error"; } catch (e) { r.badDecode = e.message; }
+    try { await eng.load("empty", new ArrayBuffer(0)); r.empty = "no error"; } catch (e) { r.empty = e.name + ": " + e.message; }
+    await eng.load("tone", new Uint8Array(bytes).buffer);
+    for (const [k, opt] of [["nanVolume", { volume: NaN }], ["negVolume", { volume: -1 }], ["zeroRate", { rate: 0 }], ["nanRate", { rate: NaN }]]) {
+      try { eng.play("tone", opt); r[k] = "no error"; } catch (e) { r[k] = e.name + ": " + e.message; }
+    }
+    try { eng.setVolume(Infinity); r.infMaster = "no error"; } catch (e) { r.infMaster = e.name; }
+    try { eng.play("missing"); r.missing = "no error"; } catch (e) { r.missing = e.message; }
+    eng.dispose();
+    return r;
+  },
+
+  // Many engines created and disposed: each releases its context.
+  async cycles(n) {
+    let closed = 0;
+    for (let i = 0; i < n; i++) {
+      const ctx = new AudioContext();
+      const eng = new AudioEngine(ctx);
+      eng.dispose();
+      if (ctx.state === "closed" || ctx.state === "closing") closed++;
+      await new Promise(r => setTimeout(r, 0));
+    }
+    return { created: n, closed };
+  },
+};
+window.winterReady = true;
+</script>

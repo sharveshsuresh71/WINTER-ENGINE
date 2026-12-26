@@ -1,0 +1,7 @@
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./CHECKSUMS.sha256
+276f33c42c4a3274b5748e7d106ca5ff37079f51212d74f294188185723e4f84  ./docs/WINTER_PROBLEMS_TO_FIX.md
+21e41357a3b74f96996946481a847578f640772f7930d96bf637c403a707f793  ./src/game/runtime/audio.ts
+3c13aa910d6c47375629780c5d22d801af2cbfb251ee9de44928e9099b33fb8e  ./src/physics/world3d.ts
+56bf4730396d3565b60266de63e58ecc297bb54b214282beb6d428b5f8822bb8  ./test/audio.browser.test.mjs
+be426352faa3b556cb066a54733721360a65109bc69e3daca27c44c327b5eede  ./test/fixtures/audio/index.html
+b089e43c486faec6d1809ec1339c369e6dcef0b7aa52469fe5babbedded8636e  ./test/phase3-event-queue.test.js
