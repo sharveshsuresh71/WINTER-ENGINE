@@ -33,7 +33,7 @@ async function launchBrowser() {
     return puppeteer.launch({
       executablePath: process.env.CHROME_PATH,
       headless: true,
-      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
+      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
     });
   }
   const chromium = (await import("@sparticuz/chromium")).default;

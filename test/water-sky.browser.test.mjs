@@ -29,7 +29,7 @@ function serve() {
 async function launchBrowser() {
   if (process.env.CHROME_PATH) {
     return puppeteer.launch({ executablePath: process.env.CHROME_PATH, headless: true,
-      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
   }
   const chromium = (await import("@sparticuz/chromium")).default;
   return puppeteer.launch({ executablePath: await chromium.executablePath(), headless: true,
