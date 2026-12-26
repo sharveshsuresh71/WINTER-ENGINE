@@ -47,6 +47,16 @@
     window.addEventListener("blur", () => keys.clear());
 
     let yaw = 0;
+    // Gameplay events from the physics world, read every fixed step. The hero's landings, takeoffs
+    // and contacts are counted here; the page shows them and the browser test checks them.
+    const gameplay = { landed: 0, leftGround: 0, contacts: 0, lastContactBody: null };
+    engine.onFixedUpdate(() => {
+      for (const e of physics.drainEvents()) {
+        if (e.type === "characterLanded" && e.character === hero.handle) gameplay.landed++;
+        else if (e.type === "characterLeftGround" && e.character === hero.handle) gameplay.leftGround++;
+        else if (e.type === "characterContact" && e.character === hero.handle) { gameplay.contacts++; gameplay.lastContactBody = e.body ?? null; }
+      }
+    });
     // Input and movement run in the engine's fixed update, before the physics step.
     engine.onFixedUpdate(() => {
       // Input in world space: W is -z, S is +z, A is -x, D is +x.
@@ -72,6 +82,8 @@
       stats: () => scene.stats(),
       frameStats: () => scene.frameStats({ position: hero.getPosition(), yaw }, 0),
       cameraPosition: () => [...scene.camera.position],
+      // Counts of gameplay events the hero produced so far.
+      events: () => ({ ...gameplay }),
       keys,
     };
     canvas.focus();

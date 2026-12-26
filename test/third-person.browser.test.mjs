@@ -67,6 +67,20 @@ test("third-person demo: character stands on terrain, camera follows, input move
   assert.ok(Math.abs(after.feetY - groundHere) < 0.3,
     `feet ${after.feetY} vs terrain ${groundHere} at hero position`);
 
+  // 2b. Gameplay events: the hero's landing and takeoff are reported to the sample through the
+  // physics world's event queue (characterLanded / characterLeftGround), and walking on the terrain
+  // reports contacts with a body.
+  const ev0 = await page.evaluate(() => window.thirdPerson.events());
+  assert.ok(ev0.landed >= 1, `landing reported after settling, got ${ev0.landed}`);
+  await page.keyboard.down("Space");
+  await new Promise(r => setTimeout(r, 60));
+  await page.keyboard.up("Space");
+  await new Promise(r => setTimeout(r, 1200));
+  const ev1 = await page.evaluate(() => window.thirdPerson.events());
+  assert.ok(ev1.leftGround > ev0.leftGround, `takeoff reported after jump (${ev0.leftGround} -> ${ev1.leftGround})`);
+  assert.ok(ev1.landed > ev0.landed, `landing reported after the jump (${ev0.landed} -> ${ev1.landed})`);
+  assert.ok(ev1.contacts >= 1, `contact events reported, got ${ev1.contacts}`);
+
   // 3. Scene stats: grass placed and drawn, camera sits behind the hero (positive z offset from -z motion).
   const stats = await page.evaluate(() => window.thirdPerson.stats());
   assert.ok(stats.grass > 1000, `grass instances ${stats.grass}`);

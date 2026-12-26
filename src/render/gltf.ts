@@ -298,6 +298,9 @@ export function parseGltf(input: ArrayBuffer | Uint8Array, opts: ParseOptions = 
       for (let k = 0; k < joints.length; k++) ibm.set(IDENTITY_MATRIX, k * 16);
     }
     const { skeleton, clips, rootTransform } = readSkinSkeleton(json, i, readAccessor);
+    // The generic palette (buildSkinPalette) reads the inverse bind matrices from the skeleton.
+    // Without them every palette entry is missing the bind offset, and the mesh deforms wrongly.
+    skeleton.inverseBindMatrices = Array.from({ length: joints.length }, (_, k) => ibm.subarray(k * 16, k * 16 + 16));
     return { name: sk.name ?? `skin${i}`, joints, inverseBindMatrices: ibm, skeleton, clips, rootTransform };
   });
   return { primitives, min: bmin, max: bmax, skins };

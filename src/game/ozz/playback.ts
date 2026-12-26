@@ -2,8 +2,8 @@
 // the clock (play, pause, stop, seek, speed, loop) and a reused flat palette for the renderer.
 import type { OzzAnimator } from "./animator.js";
 
-/** Must match the renderer's skin palette size (uBones[48] in the WebGL2 shader). */
-export const MAX_SKIN_JOINTS = 48;
+/** Must match the renderer's skin palette size (uBones[64] in the WebGL2 shader). */
+export const MAX_SKIN_JOINTS = 64;
 
 export class CharacterPlayer {
   /** Current clip time in seconds. */

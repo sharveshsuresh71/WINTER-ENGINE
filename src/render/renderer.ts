@@ -43,7 +43,7 @@ layout(location = 6) in vec4 aInst0;
 layout(location = 7) in vec4 aInst1;
 layout(location = 8) in vec4 aInst2;
 layout(location = 9) in vec4 aInst3;
-uniform bool uUseSkin; uniform mat4 uBones[48];
+uniform bool uUseSkin; uniform mat4 uBones[64];
 uniform bool uInstanced;
 uniform mat4 uModel;
 uniform mat4 uViewProjection;
@@ -57,7 +57,7 @@ uniform mat4 uLightViewProjection;
 void main() {
   mat4 model = uInstanced ? mat4(aInst0, aInst1, aInst2, aInst3) : uModel;
   mat4 skin = mat4(1.0);
-  if (uUseSkin) { skin = mat4(0.0); float totalWeight=0.0; for (int i=0;i<4;i++) { uint j=min(aJoints[i],47u); skin += uBones[int(j)] * aWeights[i]; totalWeight += aWeights[i]; } skin = totalWeight>0.0001 ? skin/totalWeight : mat4(1.0); }
+  if (uUseSkin) { skin = mat4(0.0); float totalWeight=0.0; for (int i=0;i<4;i++) { uint j=min(aJoints[i],63u); skin += uBones[int(j)] * aWeights[i]; totalWeight += aWeights[i]; } skin = totalWeight>0.0001 ? skin/totalWeight : mat4(1.0); }
   vec4 localPosition = uUseSkin ? skin * vec4(aPosition,1.0) : vec4(aPosition,1.0);
   vec3 localNormal = uUseSkin ? mat3(skin) * aNormal : aNormal;
   vNormal = mat3(model) * localNormal;
@@ -276,7 +276,7 @@ export class Renderer {
     gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
     this.applyMaterial(material);
     const bones = material.boneMatrices;
-    if (bones && (bones.length % 16 !== 0 || bones.length > 48 * 16)) throw new RangeError("Skin palette must contain at most 48 mat4 values");
+    if (bones && (bones.length % 16 !== 0 || bones.length > 64 * 16)) throw new RangeError("Skin palette must contain at most 64 mat4 values");
     gl.uniform1i(this.uniforms.uUseSkin, bones && bones.length ? 1 : 0);
     if (bones && bones.length) gl.uniformMatrix4fv(this.uniforms.uBones, false, bones);
     gl.bindVertexArray(mesh.vao);

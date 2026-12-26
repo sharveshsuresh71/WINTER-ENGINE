@@ -100,7 +100,25 @@ export interface CharacterControllerOptions {
   pushDynamicBodies?: boolean;
 }
 
+/**
+ * Plain-data snapshot of one controller: JSON-serialisable, versioned, and free of Jolt objects.
+ * Restoring a snapshot puts the controller back at the same place and speed; it does not carry
+ * the internal contact cache, which the physics step rebuilds on its own.
+ */
+export interface CharacterSnapshot {
+  version: 1;
+  position: Vec3;
+  rotation: Quat;
+  velocity: Vec3;
+  gravity: Vec3;
+  enabled: boolean;
+}
+
 export interface CharacterController {
+  /** Captures position, rotation, velocity, gravity and enabled state as plain data. */
+  saveState(): CharacterSnapshot;
+  /** Restores a snapshot from saveState (or from JSON). Invalid data is rejected, nothing is changed. */
+  restoreState(snapshot: CharacterSnapshot): void;
   readonly handle: Handle;
   /** Horizontal move direction [x, z] (normalised internally) at `speed` m/s. Vertical velocity is kept. */
   move(direction: [number, number], speed: number): void;
@@ -542,6 +560,33 @@ export async function createWorld3D({
         jolt.destroy(jv);
       },
       getVelocity() { live(rec); return readVec(cv.GetLinearVelocity()); },
+      saveState(): CharacterSnapshot {
+        live(rec);
+        const r = cv.GetRotation();
+        return {
+          version: 1,
+          position: readVec(cv.GetPosition()),
+          rotation: [r.GetX(), r.GetY(), r.GetZ(), r.GetW()],
+          velocity: readVec(cv.GetLinearVelocity()),
+          gravity: [...rec.gravity] as Vec3,
+          enabled: rec.enabled,
+        };
+      },
+      restoreState(snap: CharacterSnapshot) {
+        live(rec);
+        validateSnapshot(snap);
+        // Validate everything first, so a bad snapshot changes nothing.
+        const jp = new jolt.RVec3(...snap.position);
+        cv.SetPosition(jp); jolt.destroy(jp);
+        const jq = new jolt.Quat(...snap.rotation);
+        cv.SetRotation(jq); jolt.destroy(jq);
+        const jv = new jolt.Vec3(...snap.velocity);
+        cv.SetLinearVelocity(jv); jolt.destroy(jv);
+        jolt.destroy(rec.gravityVec);
+        rec.gravity = [...snap.gravity] as Vec3;
+        rec.gravityVec = new jolt.Vec3(...snap.gravity);
+        rec.enabled = snap.enabled;
+      },
       setGravity(gv) {
         live(rec);
         requireVec("gravity", gv, 3);
@@ -588,6 +633,23 @@ export async function createWorld3D({
       isDisposed() { return rec.disposed; },
       dispose() { disposeController(rec); },
     };
+  }
+
+  function validateSnapshot(snap: unknown): asserts snap is CharacterSnapshot {
+    if (typeof snap !== "object" || snap === null) throw new TypeError("snapshot must be an object");
+    const s = snap as Record<string, unknown>;
+    if (s.version !== 1) throw new RangeError(`unsupported snapshot version ${String(s.version)}`);
+    const vec = (name: string, n: number) => {
+      const v = s[name];
+      if (!Array.isArray(v) || v.length !== n || !v.every((x) => typeof x === "number" && Number.isFinite(x))) {
+        throw new RangeError(`snapshot.${name} must be ${n} finite numbers`);
+      }
+    };
+    vec("position", 3); vec("velocity", 3); vec("gravity", 3); vec("rotation", 4);
+    const q = s.rotation as number[];
+    const ql = Math.hypot(q[0], q[1], q[2], q[3]);
+    if (Math.abs(ql - 1) > 1e-4) throw new RangeError(`snapshot.rotation must be a unit quaternion, length ${ql}`);
+    if (typeof s.enabled !== "boolean") throw new TypeError("snapshot.enabled must be a boolean");
   }
 
   function isGroundedRec(rec: ControllerRecord): boolean {
