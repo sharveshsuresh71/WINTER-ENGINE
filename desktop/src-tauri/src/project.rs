@@ -1189,8 +1189,9 @@ pub async fn test_ai_connection(config: &AiModelConfig) -> Result<String, String
         .map_err(|e| format!("Connection failed: {e}"))?;
 
     if !res.status().is_success() {
+        let status = res.status();
         let raw = res.text().await.unwrap_or_default();
-        return Err(format!("Provider returned HTTP {}: {}", res.status(), raw.slice(0..200.min(raw.len()))));
+        return Err(format!("Provider returned HTTP {}: {}", status, raw.chars().take(200).collect::<String>()));
     }
 
     let body = res.text().await.map_err(|e| format!("Failed to read response: {e}"))?;
@@ -1227,8 +1228,9 @@ pub async fn chat_with_provider(config: &AiModelConfig, messages: Vec<ChatMessag
         .map_err(|e| format!("Provider request failed: {e}"))?;
 
     if !res.status().is_success() {
+        let status = res.status();
         let raw = res.text().await.unwrap_or_default();
-        return Err(format!("Provider returned HTTP {}: {}", res.status(), raw.slice(0..500.min(raw.len()))));
+        return Err(format!("Provider returned HTTP {}: {}", status, raw.chars().take(500).collect::<String>()));
     }
 
     let body = res.text().await.map_err(|e| format!("Failed to read response: {e}"))?;
@@ -1500,7 +1502,7 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
 }
 
 /// Permission level for tool execution.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolPermission {
     /// Read-only: inspect project, scene, logs, diagnostics, asset metadata.
@@ -1558,7 +1560,7 @@ impl ExecutionRecord {
 }
 
 /// Classify a tool by name into its permission level.
-fn tool_permission(tool_name: &str) -> ToolPermission {
+pub fn tool_permission(tool_name: &str) -> ToolPermission {
     match tool_name {
         // Read-only tools
         "inspect_project" | "list_scenes" | "read_project_file" | "inspect_scene"
@@ -1654,7 +1656,7 @@ pub async fn execute_tool(
                 ok: false,
                 tool: tool_name.clone(),
                 result: serde_json::json!({}),
-                error: Some(err),
+                error: Some(err.to_string()),
                 permission,
             })
         }
@@ -1698,7 +1700,7 @@ async fn execute_tool_inner(
         }
         "read_project_file" => {
             let path = arguments.get("path").and_then(|v| v.as_str())
-                .ok_or_else(|| "path is required".into())?;
+                .ok_or_else(|| "path is required".to_string())?;
             // Use safe path resolution - reject absolute paths and `..` escapes
             if path.is_empty() || path.starts_with('/') || path.contains("..") {
                 return Err(format!("Invalid or unsafe path: {path}"));
@@ -1743,7 +1745,7 @@ async fn execute_tool_inner(
             let name_filter = arguments.get("name").and_then(|v| v.as_str());
             let entities = scene.get("entities")
                 .and_then(|v| v.as_array())
-                .unwrap_or(&serde_json::Value::Array(vec![]));
+                .cloned().unwrap_or_default();
             let found: Vec<serde_json::Value> = entities.iter()
                 .filter(|e| {
                     if let Some(filter) = name_filter {
@@ -1761,14 +1763,14 @@ async fn execute_tool_inner(
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let target = PathBuf::from(project_root).join(scene_path);
             let content = fs::read_to_string(&target)
                 .map_err(|e| format!("Failed to read scene: {e}"))?;
             let scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let entities = scene.get("entities").and_then(|v| v.as_array())
-                .ok_or_else(|| "Scene has no entities".into())?;
+                .ok_or_else(|| "Scene has no entities".to_string())?;
             let entity = entities.iter()
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
@@ -1776,7 +1778,7 @@ async fn execute_tool_inner(
         }
         "create_entity" => {
             let name = arguments.get("name").and_then(|v| v.as_str())
-                .ok_or_else(|| "name is required".into())?;
+                .ok_or_else(|| "name is required".to_string())?;
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -1786,13 +1788,13 @@ async fn execute_tool_inner(
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let next_id = scene.get("nextId").and_then(|v| v.as_u64()).unwrap_or(1);
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let new_entity = serde_json::json!({
                 "id": next_id,
                 "name": name,
-                "parent": nullptr,
+                "parent": null,
                 "transform": { "position": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0] },
-                "mesh": nullptr
+                "mesh": null
             });
             entities.push(new_entity);
             scene["nextId"] = serde_json::Value::Number((next_id + 1).into());
@@ -1803,7 +1805,7 @@ async fn execute_tool_inner(
         }
         "delete_entity" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -1812,7 +1814,7 @@ async fn execute_tool_inner(
             let mut scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let len_before = entities.len();
             entities.retain(|e| e.get("id").and_then(|id| id.as_u64()) != Some(entity_id));
             if entities.len() == len_before {
@@ -1825,7 +1827,7 @@ async fn execute_tool_inner(
         }
         "set_transform" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -1834,11 +1836,11 @@ async fn execute_tool_inner(
             let mut scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let entity = entities.iter_mut()
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
-            let transform = entity.get_mut("transform").ok_or_else(|| "Entity has no transform".into())?;
+            let transform = entity.get_mut("transform").ok_or_else(|| "Entity has no transform".to_string())?;
             if let Some(pos) = arguments.get("position") {
                 transform["position"] = pos.clone();
             }
@@ -1855,10 +1857,10 @@ async fn execute_tool_inner(
         }
         "set_component" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let component_type = arguments.get("component").and_then(|v| v.as_str())
-                .ok_or_else(|| "component is required".into())?;
-            let component_data = arguments.get("data").ok_or_else(|| "data is required".into())?;
+                .ok_or_else(|| "component is required".to_string())?;
+            let component_data = arguments.get("data").ok_or_else(|| "data is required".to_string())?;
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -1867,7 +1869,7 @@ async fn execute_tool_inner(
             let mut scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let entity = entities.iter_mut()
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
@@ -1880,7 +1882,7 @@ async fn execute_tool_inner(
         "save_scene" => {
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
-            let data = arguments.get("data").ok_or_else(|| "data is required".into())?;
+            let data = arguments.get("data").ok_or_else(|| "data is required".to_string())?;
             let target = PathBuf::from(project_root).join(scene_path);
             let written = serde_json::to_string_pretty(data)
                 .map_err(|e| format!("Failed to serialize scene: {e}"))?;
@@ -1889,12 +1891,12 @@ async fn execute_tool_inner(
         }
         "write_project_file" => {
             let path = arguments.get("path").and_then(|v| v.as_str())
-                .ok_or_else(|| "path is required".into())?;
+                .ok_or_else(|| "path is required".to_string())?;
             if path.is_empty() || path.starts_with('/') || path.contains("..") {
                 return Err(format!("Invalid or unsafe path: {path}"));
             }
             let content = arguments.get("content").and_then(|v| v.as_str())
-                .ok_or_else(|| "content is required".into())?;
+                .ok_or_else(|| "content is required".to_string())?;
             let target = PathBuf::from(project_root).join(path);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
@@ -1904,9 +1906,9 @@ async fn execute_tool_inner(
         }
         "rename_entity" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let new_name = arguments.get("name").and_then(|v| v.as_str())
-                .ok_or_else(|| "name is required".into())?;
+                .ok_or_else(|| "name is required".to_string())?;
             if new_name.is_empty() {
                 return Err("Entity name cannot be empty".into());
             }
@@ -1918,7 +1920,7 @@ async fn execute_tool_inner(
             let mut scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let entity = entities.iter_mut()
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
@@ -1930,9 +1932,9 @@ async fn execute_tool_inner(
         }
         "duplicate_entity" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
-                .ok_or_else(|| "id is required".into())?;
+                .ok_or_else(|| "id is required".to_string())?;
             let new_name = arguments.get("new_name").and_then(|v| v.as_str())
-                .ok_or_else(|| "new_name is required".into())?;
+                .ok_or_else(|| "new_name is required".to_string())?;
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -1942,7 +1944,7 @@ async fn execute_tool_inner(
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let next_id = scene.get("nextId").and_then(|v| v.as_u64()).unwrap_or(1);
             let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
-                .ok_or_else(|| "Scene has no entities array".into())?;
+                .ok_or_else(|| "Scene has no entities array".to_string())?;
             let source = entities.iter()
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
@@ -1976,16 +1978,16 @@ async fn execute_tool_inner(
                 .map_err(|e| format!("Failed to read scene: {e}"))?;
             let scene: serde_json::Value = serde_json::from_str(&content)
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
-            let mut issues = vec![];
-            let mut recommendations = vec![];
+            let mut issues: Vec<String> = vec![];
+            let mut recommendations: Vec<String> = vec![];
             let entities = scene.get("entities").and_then(|v| v.as_array())
-                .unwrap_or(&serde_json::Value::Array(vec![]));
-            for e in entities {
+                .cloned().unwrap_or_default();
+            for e in &entities {
                 let id = e.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
                 let name = e.get("name").and_then(|v| v.as_str()).unwrap_or("unnamed");
                 // Check for physics entities with parents
                 if e.get("body").is_some() || e.get("character").is_some() {
-                    if e.get("parent").is_some() && e.get("parent").and_then(|v| !v.is_null()).unwrap_or(false) {
+                    if e.get("parent").is_some() && e.get("parent").map(|v| !v.is_null()).unwrap_or(false) {
                         issues.push(format!("Entity '{name}' (id:{id}) is a physics entity with a parent; physics entities must be at root"));
                     }
                 }
@@ -2038,7 +2040,7 @@ async fn execute_tool_inner(
                 .map_err(|e| format!("Failed to parse scene: {e}"))?;
             let mut missing = vec![];
             let entities = scene.get("entities").and_then(|v| v.as_array())
-                .unwrap_or(&serde_json::Value::Array(vec![]));
+                .cloned().unwrap_or_default();
             for e in entities {
                 if let Some(mesh) = e.get("mesh").and_then(|v| v.as_str()) {
                     let mesh_path = PathBuf::from(project_root).join(mesh);

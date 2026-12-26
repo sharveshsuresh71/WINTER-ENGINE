@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod editor_docs;
 mod project;
 
 use project::{ProjectManifest, Scene, AiModelConfig, AiProvider, tool_registry, tool_definition, execute_tool, list_tools, ExecutionRecord, store_api_key, load_api_key, remove_api_key, list_stored_keys, chat_with_provider, test_ai_connection};
@@ -8,6 +9,73 @@ use std::path::{Path, PathBuf};
 
 fn root(path: &str) -> PathBuf {
     PathBuf::from(path)
+}
+
+// ============================================================
+// Project commands (thin wrappers over project.rs and assets.rs)
+// ============================================================
+
+#[tauri::command]
+fn project_create(path: String, name: String) -> Result<ProjectManifest, String> {
+    project::create_project(&root(&path), &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn project_open(path: String) -> Result<ProjectManifest, String> {
+    project::open_project(&root(&path)).map_err(|e| e.to_string())
+}
+
+/// Three.js projects are served by a Vite preview in the Summer toolchain. That launcher is not
+/// part of this build, so the command reports it instead of pretending to start a server.
+#[tauri::command]
+fn project_threejs_launch(path: String) -> Result<String, String> {
+    let _ = path;
+    Err("Three.js project preview is not available in this build".into())
+}
+
+#[tauri::command]
+fn scene_load(path: String, scene: String) -> Result<Scene, String> {
+    project::load_scene(&root(&path), &scene).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn scene_save(path: String, scene: String, data: Scene) -> Result<(), String> {
+    project::save_scene(&root(&path), &scene, &data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn scene_missing_assets(path: String, scene: String) -> Result<Vec<String>, String> {
+    let s = project::load_scene(&root(&path), &scene).map_err(|e| e.to_string())?;
+    Ok(project::missing_assets(&root(&path), &s))
+}
+
+#[tauri::command]
+fn asset_import(path: String, source: String) -> Result<String, String> {
+    assets::import_asset(&root(&path), Path::new(&source)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn asset_list(path: String) -> Result<Vec<String>, String> {
+    assets::list_assets(&root(&path)).map_err(|e| e.to_string())
+}
+
+// ============================================================
+// Editor document commands (Babylon node editors saved into the project)
+// ============================================================
+
+#[tauri::command]
+fn editor_doc_save(path: String, kind: String, name: String, data: String) -> Result<String, String> {
+    editor_docs::save(&root(&path), &kind, &name, &data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn editor_doc_load(path: String, kind: String, name: String) -> Result<String, String> {
+    editor_docs::load(&root(&path), &kind, &name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn editor_doc_list(path: String, kind: String) -> Result<Vec<String>, String> {
+    editor_docs::list(&root(&path), &kind).map_err(|e| e.to_string())
 }
 
 /// Returns the asset bytes as a raw binary IPC response, not as a JSON array.
@@ -187,6 +255,9 @@ fn main() {
             project_threejs_launch,
             scene_load,
             scene_save,
+            editor_doc_save,
+            editor_doc_load,
+            editor_doc_list,
             scene_missing_assets,
             asset_import,
             asset_list,

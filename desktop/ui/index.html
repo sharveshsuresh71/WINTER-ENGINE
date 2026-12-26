@@ -64,6 +64,7 @@
     <span class="sep"></span>
     <button id="btnUndo" disabled title="Undo last edit (Ctrl+Z)">↩ Undo</button>
     <button id="btnRedo" disabled title="Redo last edit (Ctrl+Y)">↪ Redo</button>
+    <button id="btnEditors" title="Open the Babylon node editors">Editors</button>
   </div>
 
   <section id="hierarchy" class="panel">
@@ -163,5 +164,23 @@
   </section>
 </div>
 <script type="module" src="app.js"></script>
+<div id="editorOverlay" style="display:none; position:fixed; inset:0; z-index:1000; background:rgba(10,12,16,0.92); flex-direction:column; padding:10px; gap:8px;">
+  <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+    <strong style="margin-right:8px;">Babylon editors</strong>
+    <button data-editor="nodeMaterial">Node material</button>
+    <button data-editor="geometry">Geometry</button>
+    <button data-editor="particles">Particles</button>
+    <button data-editor="renderGraph">Render graph</button>
+    <button data-editor="gui">GUI</button>
+    <input id="editorDocName" placeholder="document name" style="margin-left:12px; width:160px;">
+    <button id="editorSave">Save to project</button>
+    <select id="editorDocList" style="min-width:160px;"></select>
+    <button id="editorLoad">Load</button>
+    <span id="editorStatus" style="font-size:12px; color:var(--muted); margin-left:8px;"></span>
+    <button id="editorClose" style="margin-left:auto; background:var(--bad);">Close (Esc)</button>
+  </div>
+  <div id="editorHost" style="flex:1; min-height:0; background:#181c23; border:1px solid var(--line); overflow:hidden;"></div>
+</div>
+<script type="module" src="editors.js"></script>
 </body>
 </html>

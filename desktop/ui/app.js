@@ -582,6 +582,8 @@ function closeProject() {
   resetHistory();
 }
 
+window.winterProjectRoot = () => (state.root || null);
+
 function requireProject() {
   if (!state.scene) throw new Error("open or create a project first");
 }
@@ -592,7 +594,7 @@ function confirmDiscard() {
 
 function isThreejsProject(manifest) {
   // A Three.js summer project has defaultScene "index.html" and engine "summer".
-  return manifest.defaultScene === "index.html" && manifest.engine_version === "summer";
+  return manifest.defaultScene === "index.html" && manifest.engineVersion === "summer";
 }
 
 async function openRoot(path) {
