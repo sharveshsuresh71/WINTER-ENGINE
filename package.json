@@ -98,8 +98,8 @@
     "build:tools": "npm run build -w @dev/build-tools && npm run build -w eslint-plugin-babylonjs && npm run build:snippet-loader",
     "build:test-tools": "npm run build -w @tools/test-tools",
     "build:snippet-loader": "npm run build -w @tools/snippet-loader",
-    "test": "vitest run --project=unit",
-    "test:unit": "npm run build:assets:smart-filters && vitest run --project=unit",
+    "test": "node scripts/run-engine-tests.mjs",
+    "test:unit": "npm run test",
     "test:visualization": "playwright test -c ./playwright.config.ts",
     "test:visualization:ui": "playwright test -c ./playwright.config.ts --ui",
     "test:integration": "playwright test -c ./playwright.config.ts --project=integration && npm run test -w @tools/memory-leak-tests",
@@ -162,7 +162,9 @@
     "build:winter": "tsc -p scripts/winter.tsconfig.build.json",
     "build": "npm run build:winter",
     "sync:editor-vendor": "node scripts/sync-editor-vendor.mjs",
-    "build:babylon-editors": "npm run sync:editor-vendor"
+    "build:babylon-editors": "npm run sync:editor-vendor",
+    "desktop:ui": "node scripts/build-desktop-ui.mjs",
+    "test:render": "node --test test/render.browser.test.mjs"
   },
   "engines": {
     "node": ">=22.22.2 <23.0.0 || >=24.16.0 <25.0.0",
