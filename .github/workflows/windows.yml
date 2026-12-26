@@ -1,4 +1,4 @@
-# Runs the full Winter test suite on Windows, including the real WebGL 2 browser test.
+# Runs the full Winter test suite on Windows, including every browser integration test (which includes the WebGL 2 render test).
 name: windows
 on:
   push:
@@ -21,10 +21,10 @@ jobs:
       - run: npm ci
       - name: Unit and engine tests
         run: npm test
-      - name: WebGL 2 browser test
+      - name: All browser integration tests
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-        run: npm run test:render
+        run: node --test test/*.browser.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

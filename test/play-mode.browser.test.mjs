@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { launchChrome } from "./harness/launch-browser.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = join(root, "desktop", "ui");
@@ -62,12 +63,7 @@ function serve() {
 }
 
 async function launchBrowser() {
-  const chromium = (await import("@sparticuz/chromium")).default;
-  return puppeteer.launch({
-    executablePath: await chromium.executablePath(),
-    headless: true,
-    args: [...chromium.args, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-  });
+  return launchChrome(puppeteer);
 }
 
 test("desktop Play mode runs the engine session: physics, walking, jumping, clean stop", { timeout: 300000 }, async (t) => {

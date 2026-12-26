@@ -11,6 +11,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
+import { launchChrome } from "./harness/launch-browser.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json" };
@@ -32,19 +33,7 @@ function serve() {
 }
 
 async function launchBrowser() {
-  if (process.env.CHROME_PATH) {
-    return puppeteer.launch({
-      executablePath: process.env.CHROME_PATH,
-      headless: true,
-      args: [...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"],
-    });
-  }
-  const chromium = (await import("@sparticuz/chromium")).default;
-  return puppeteer.launch({
-    executablePath: await chromium.executablePath(),
-    headless: true,
-    args: [...chromium.args, "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-  });
+  return launchChrome(puppeteer);
 }
 
 test("WebGL 2 renderer draws a lit scene with culling and texture cache", { timeout: 300000 }, async (t) => {

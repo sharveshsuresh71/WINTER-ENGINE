@@ -106,6 +106,41 @@ pub struct Entity {
     /// Enemy that patrols, chases and attacks the player character during Play.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enemy: Option<EnemyDef>,
+    /// Heightfield terrain. Stored as parameters only; heights are generated from `seed` when the
+    /// engine builds the mesh, so the scene file stays small.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<TerrainDef>,
+}
+
+impl Entity {
+    /// An entity with no components, at the origin, with no parent.
+    pub fn blank(id: u64, name: &str) -> Self {
+        Entity {
+            id,
+            name: name.to_string(),
+            parent: None,
+            transform: Transform::default(),
+            mesh: None,
+            body: None,
+            character: None,
+            audio: None,
+            animation: None,
+            enemy: None,
+            terrain: None,
+        }
+    }
+}
+
+/// Heightfield terrain: `size` in metres [x, z], `resolution` samples per side (2 to 256),
+/// `height` is the maximum height in metres, and `seed` selects the generated relief.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerrainDef {
+    pub size: [f64; 2],
+    pub resolution: u32,
+    pub height: f64,
+    #[serde(default)]
+    pub seed: u64,
 }
 
 /// Enemy behaviour (see src/game/gameplay/enemy-3d.ts). Distances are metres, times seconds.
@@ -139,6 +174,39 @@ pub struct AudioDef {
     pub volume: f64,
     #[serde(default)]
     pub looped: bool,
+}
+
+/// Checks a terrain component: finite sizes within limits and a resolution the engine can build.
+pub fn validate_terrain(e: &Entity) -> Result<(), ProjectError> {
+    let Some(t) = &e.terrain else { return Ok(()) };
+    let bad = |m: &str| Err(ProjectError::Invalid(format!("entity {} terrain: {m}", e.id)));
+    if !t.size.iter().all(|v| v.is_finite() && *v > 0.0 && *v <= 10_000.0) {
+        return bad("size must be two finite values above 0 and at most 10000 metres");
+    }
+    if !(2..=256).contains(&t.resolution) {
+        return bad("resolution must be between 2 and 256");
+    }
+    if !t.height.is_finite() || t.height <= 0.0 || t.height > 1_000.0 {
+        return bad("height must be above 0 and at most 1000 metres");
+    }
+    Ok(())
+}
+
+/// Checks an Ozz animation component: it needs a mesh to pose, and both paths must be project
+/// assets under assets/ with the .ozz extension.
+pub fn validate_animation(e: &Entity) -> Result<(), ProjectError> {
+    let Some(a) = &e.animation else { return Ok(()) };
+    let bad = |m: &str| Err(ProjectError::Invalid(format!("entity {} animation: {m}", e.id)));
+    if e.mesh.is_none() {
+        return bad("an animation needs a mesh on the same entity");
+    }
+    for path in [&a.skeleton, &a.clip] {
+        safe_relative(path)?;
+        if !path.starts_with("assets/") || !path.to_ascii_lowercase().ends_with(".ozz") {
+            return bad("skeleton and clip must be .ozz files under assets/");
+        }
+    }
+    Ok(())
 }
 
 /// Checks the physics components of one entity. Called from validate_scene.
@@ -329,6 +397,8 @@ pub fn validate_scene(scene: &Scene) -> Result<(), ProjectError> {
             return Err(ProjectError::Invalid(format!("entity id {} is not below next_id {}", e.id, scene.next_id)));
         }
         validate_physics(e)?;
+        validate_terrain(e)?;
+        validate_animation(e)?;
         if e.name.trim().is_empty() || e.name.len() > 128 {
             return Err(ProjectError::Invalid(format!("entity {} has an invalid name", e.id)));
         }
@@ -428,6 +498,21 @@ pub fn load_scene(root: &Path, rel: &str) -> Result<Scene, ProjectError> {
     parse_scene(&text)
 }
 
+/// Applies `edit` to the scene JSON at `rel`, checks the result with the same parser the app uses,
+/// and writes it atomically. If the edit or the check fails, the file is left unchanged.
+pub fn edit_scene_json<F>(root: &Path, rel: &str, edit: F) -> Result<(), ProjectError>
+where
+    F: FnOnce(&mut serde_json::Value) -> Result<(), ProjectError>,
+{
+    let path = resolve_in_project(root, rel)?;
+    let text = fs::read_to_string(&path).map_err(io)?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| ProjectError::Parse(e.to_string()))?;
+    edit(&mut value)?;
+    let written = serde_json::to_string_pretty(&value).map_err(|e| ProjectError::Parse(e.to_string()))?;
+    parse_scene(&written)?;
+    atomic_write(&path, &written)
+}
+
 pub fn save_scene(root: &Path, rel: &str, scene: &Scene) -> Result<(), ProjectError> {
     let path = resolve_in_project(root, rel)?;
     atomic_write(&path, &serialize_scene(scene)?)
@@ -460,7 +545,9 @@ mod tests {
     }
 
     fn ent(id: u64, parent: Option<u64>) -> Entity {
-        Entity { id, name: format!("e{id}"), parent, transform: Transform::default(), mesh: None, body: None, character: None, audio: None, animation: None, enemy: None }
+        let mut e = Entity::blank(id, &format!("e{id}"));
+        e.parent = parent;
+        e
     }
 
     fn scene(entities: Vec<Entity>) -> Scene {
@@ -611,6 +698,83 @@ mod tests {
         create_project(&root, "A").unwrap();
         assert!(matches!(create_project(&root, "B"), Err(ProjectError::Invalid(_))));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn terrain_round_trips_and_rejects_bad_values() {
+        let mut e = ent(1, None);
+        e.terrain = Some(TerrainDef { size: [100.0, 50.0], resolution: 64, height: 12.0, seed: 7 });
+        let s = scene(vec![e.clone()]);
+        let text = serialize_scene(&s).unwrap();
+        assert_eq!(parse_scene(&text).unwrap().entities[0].terrain, e.terrain);
+        for bad in [
+            TerrainDef { size: [0.0, 1.0], resolution: 8, height: 1.0, seed: 0 },
+            TerrainDef { size: [f64::NAN, 1.0], resolution: 8, height: 1.0, seed: 0 },
+            TerrainDef { size: [1.0, 1.0], resolution: 1, height: 1.0, seed: 0 },
+            TerrainDef { size: [1.0, 1.0], resolution: 257, height: 1.0, seed: 0 },
+            TerrainDef { size: [1.0, 1.0], resolution: 8, height: 0.0, seed: 0 },
+        ] {
+            let mut b = ent(1, None);
+            b.terrain = Some(bad.clone());
+            assert!(validate_scene(&scene(vec![b])).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn animation_needs_mesh_and_ozz_assets() {
+        let mut ok = ent(1, None);
+        ok.mesh = Some("assets/hero.glb".into());
+        ok.animation = Some(AnimationDef { skeleton: "assets/rig.ozz".into(), clip: "assets/walk.ozz".into() });
+        assert!(validate_scene(&scene(vec![ok.clone()])).is_ok());
+        let mut no_mesh = ok.clone();
+        no_mesh.mesh = None;
+        assert!(validate_scene(&scene(vec![no_mesh])).is_err());
+        let mut wrong_ext = ok.clone();
+        wrong_ext.animation = Some(AnimationDef { skeleton: "assets/rig.glb".into(), clip: "assets/walk.ozz".into() });
+        assert!(validate_scene(&scene(vec![wrong_ext])).is_err());
+        let mut escape = ok;
+        escape.animation = Some(AnimationDef { skeleton: "../rig.ozz".into(), clip: "assets/walk.ozz".into() });
+        assert!(validate_scene(&scene(vec![escape])).is_err());
+    }
+
+    #[test]
+    fn edit_scene_json_writes_valid_scene_and_refuses_invalid_edit() {
+        let root = temp_dir("edit-json");
+        create_project(&root, "edit").unwrap();
+        let before = fs::read_to_string(root.join("scenes/main.scene.json")).unwrap();
+        // An invalid terrain must not touch the file.
+        let bad = edit_scene_json(&root, "scenes/main.scene.json", |v| {
+            v["nextId"] = serde_json::json!(2);
+            v["entities"] = serde_json::json!([{ "id": 1, "name": "T", "terrain": { "size": [1.0, 1.0], "resolution": 1, "height": 1.0 } }]);
+            Ok(())
+        });
+        assert!(bad.is_err());
+        assert_eq!(fs::read_to_string(root.join("scenes/main.scene.json")).unwrap(), before);
+        // A valid terrain is written.
+        edit_scene_json(&root, "scenes/main.scene.json", |v| {
+            v["entities"] = serde_json::json!([{ "id": 1, "name": "T", "terrain": { "size": [64.0, 64.0], "resolution": 32, "height": 8.0 } }]);
+            v["nextId"] = serde_json::json!(2);
+            Ok(())
+        }).unwrap();
+        let loaded = load_scene(&root, "scenes/main.scene.json").unwrap();
+        assert!(loaded.entities[0].terrain.is_some());
+    }
+
+    #[test]
+    fn every_advertised_tool_dispatches() {
+        for def in tool_registry() {
+            let result = tauri::async_runtime::block_on(execute_tool_inner("/nonexistent-winter-root", &def.name, &serde_json::json!({})));
+            if let Err(e) = result {
+                assert!(!e.starts_with("Unknown tool"), "{} has no execution code", def.name);
+            }
+        }
+    }
+
+    #[test]
+    fn diagnose_names_known_causes_and_admits_unknown_ones() {
+        assert!(diagnose("entity 4 has missing parent 9").0.contains("parent"));
+        assert!(diagnose("terrain resolution must be between 2 and 256").1.contains("2 to 256"));
+        assert!(diagnose("something entirely new").0.starts_with("No known cause"));
     }
 
     #[test]
@@ -1365,29 +1529,45 @@ pub fn tool_registry() -> Vec<ToolDefinition> {
             }
         }),
     },
-    // RENDERING TOOLS
     ToolDefinition {
-        name: "configure_material".to_string(),
-        description: "Configure a PBR material for the selected entity.".to_string(),
+        name: "add_terrain".to_string(),
+        description: "Add a heightfield terrain entity to the scene. Heights are generated from the seed when the engine builds it.".to_string(),
         input_schema: serde_json::json!({
-            "type":"object",
+            "type": "object",
             "properties": {
-                "name": serde_json::json!({"type":"string"}),
-                "metallic": serde_json::json!({"type":"number","minimum":0,"maximum":1}),
-                "roughness": serde_json::json!({"type":"number","minimum":0,"maximum":1}),
-                "albedo": serde_json::json!({"type":"string","description":"Hex color or texture path"}),
-                "normal": serde_json::json!({"type":"string","description":"Normal map path, optional"}),
-                "ao": serde_json::json!({"type":"string","description":"AO map path, optional"})
-            }
+                "name": serde_json::json!({"type":"string","description":"Entity name, default Terrain"}),
+                "size": serde_json::json!({"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"Width and depth in metres, each above 0 and at most 10000"}),
+                "resolution": serde_json::json!({"type":"integer","minimum":2,"maximum":256,"description":"Samples per side"}),
+                "height": serde_json::json!({"type":"number","description":"Maximum height in metres, above 0 and at most 1000"}),
+                "seed": serde_json::json!({"type":"integer","minimum":0,"description":"Seed for the generated relief"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path, default scenes/main.scene.json"})
+            },
+            "required": ["size", "resolution", "height"]
         }),
         output_schema: serde_json::json!({
-            "type":"object",
-            "properties": {
-                "success": serde_json::json!({"type":"boolean"}),
-                "material_id": serde_json::json!({"type":"string"})
-            }
+            "type": "object",
+            "properties": { "entity_id": serde_json::json!({"type":"integer"}) }
         }),
     },
+    ToolDefinition {
+        name: "configure_animation".to_string(),
+        description: "Attach an Ozz skeleton and clip to an entity that has a mesh. Both must be .ozz files under assets/.".to_string(),
+        input_schema: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID"}),
+                "skeleton": serde_json::json!({"type":"string","description":"Project-relative path such as assets/rig.ozz"}),
+                "clip": serde_json::json!({"type":"string","description":"Project-relative path such as assets/walk.ozz"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path, default scenes/main.scene.json"})
+            },
+            "required": ["id", "skeleton", "clip"]
+        }),
+        output_schema: serde_json::json!({
+            "type": "object",
+            "properties": { "success": serde_json::json!({"type":"boolean"}) }
+        }),
+    },
+    // RENDERING TOOLS
     // DEBUGGING TOOLS
     ToolDefinition {
         name: "diagnose_error".to_string(),
@@ -1664,6 +1844,55 @@ pub async fn execute_tool(
 }
 
 /// Inner tool execution logic.
+/// Matches a validation or tool error message against known causes. Rule-based: it names the most
+/// likely cause and a fix, and says so when nothing matches.
+fn diagnose(message: &str) -> (&'static str, &'static str) {
+    let m = message.to_lowercase();
+    let rules: [(&str, &str, &str); 9] = [
+        ("unsafe path", "A path is absolute or contains '..'.", "Use a path relative to the project root with no '..' parts."),
+        ("symlink", "A path goes through a symbolic link.", "Replace the symlink with a real folder or file inside the project."),
+        ("missing parent", "An entity points at a parent ID that does not exist.", "Set the parent to null or pick an existing entity."),
+        ("parent cycle", "Entities are parents of each other.", "Clear the parent on one entity in the cycle."),
+        ("duplicate entity id", "Two entities share an ID.", "Give each entity a unique ID below next_id."),
+        ("non-finite", "A transform value is NaN or infinite.", "Replace it with a finite number."),
+        ("terrain", "A terrain value is outside its allowed range.", "Keep size within 0 to 10000 m, resolution 2 to 256, height 0 to 1000 m."),
+        ("animation", "An animation needs a mesh and .ozz files under assets/.", "Add a mesh to the entity and use assets/*.ozz paths."),
+        ("not found", "The entity, scene, or file does not exist.", "Check the ID or path with inspect_scene or search_project_files."),
+    ];
+    for (needle, cause, fix) in rules {
+        if m.contains(needle) {
+            return (cause, fix);
+        }
+    }
+    ("No known cause for this message.", "Run validate_project and inspect the scene file.")
+}
+
+/// Walks the project for file names containing `query`. Skips build output, VCS folders, and symlinks.
+fn search_files(root: &Path, rel: &Path, query: &str, out: &mut Vec<String>, depth: usize) -> Result<(), String> {
+    if depth > 12 || out.len() >= 1000 {
+        return Ok(());
+    }
+    let dir = root.join(rel);
+    let entries = fs::read_dir(&dir).map_err(|e| format!("Failed to list {}: {e}", rel.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let child_rel = rel.join(&name);
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if matches!(name.as_str(), ".git" | "node_modules" | "target" | "dist" | "test-output") {
+                continue;
+            }
+            search_files(root, &child_rel, query, out, depth + 1)?;
+        } else if name.to_lowercase().contains(query) {
+            out.push(child_rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
 async fn execute_tool_inner(
     project_root: &str,
     tool_name: &str,
@@ -1903,6 +2132,101 @@ async fn execute_tool_inner(
             }
             fs::write(&target, content).map_err(|e| format!("Failed to write file: {e}"))?;
             Ok(serde_json::json!({ "success": true, "message": format!("Wrote {path}") }))
+        }
+        "add_game_object" => {
+            let created = Box::pin(execute_tool_inner(project_root, "create_entity", arguments)).await?;
+            if let Some(comp) = arguments.get("component") {
+                let kind = comp.get("type").and_then(|v| v.as_str())
+                    .ok_or_else(|| "component.type is required".to_string())?;
+                let id = created.get("entity_id").and_then(|v| v.as_u64())
+                    .ok_or_else(|| "entity was not created".to_string())?;
+                let mut args = serde_json::json!({ "id": id, "component": kind, "data": comp.get("data").cloned().unwrap_or(serde_json::json!({})) });
+                if let Some(scene) = arguments.get("scene") {
+                    args["scene"] = scene.clone();
+                }
+                Box::pin(execute_tool_inner(project_root, "set_component", &args)).await?;
+            }
+            Ok(created)
+        }
+        "search_project_files" => {
+            let query = arguments.get("query").and_then(|v| v.as_str())
+                .ok_or_else(|| "query is required".to_string())?.to_lowercase();
+            if query.trim().is_empty() {
+                return Err("query cannot be empty".into());
+            }
+            let mut matches = Vec::new();
+            search_files(Path::new(project_root), Path::new(""), &query, &mut matches, 0)?;
+            matches.sort();
+            matches.truncate(200);
+            Ok(serde_json::json!({ "matches": matches }))
+        }
+        "validate_project" => {
+            let root = Path::new(project_root);
+            let manifest = open_project(root).map_err(|e| e.to_string())?;
+            let scene = load_scene(root, &manifest.default_scene).map_err(|e| e.to_string())?;
+            let missing = missing_assets(root, &scene);
+            Ok(serde_json::json!({
+                "ok": missing.is_empty(),
+                "project": manifest.name,
+                "scene": manifest.default_scene,
+                "entities": scene.entities.len(),
+                "missing_assets": missing
+            }))
+        }
+        "diagnose_error" => {
+            let message = arguments.get("message").and_then(|v| v.as_str())
+                .ok_or_else(|| "message is required".to_string())?;
+            let (cause, fix) = diagnose(message);
+            Ok(serde_json::json!({ "cause": cause, "suggestion": fix }))
+        }
+        "add_terrain" => {
+            let size = arguments.get("size").and_then(|v| v.as_array())
+                .filter(|a| a.len() == 2)
+                .ok_or_else(|| "size must be [width, depth]".to_string())?;
+            let size = [
+                size[0].as_f64().ok_or_else(|| "size values must be numbers".to_string())?,
+                size[1].as_f64().ok_or_else(|| "size values must be numbers".to_string())?,
+            ];
+            let resolution = arguments.get("resolution").and_then(|v| v.as_u64())
+                .ok_or_else(|| "resolution is required".to_string())? as u32;
+            let height = arguments.get("height").and_then(|v| v.as_f64())
+                .ok_or_else(|| "height is required".to_string())?;
+            let seed = arguments.get("seed").and_then(|v| v.as_u64()).unwrap_or(0);
+            let name = arguments.get("name").and_then(|v| v.as_str()).unwrap_or("Terrain").to_string();
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str()).unwrap_or("scenes/main.scene.json").to_string();
+            let mut new_id = 0u64;
+            edit_scene_json(Path::new(project_root), &scene_path, |scene| {
+                let next_id = scene.get("nextId").and_then(|v| v.as_u64()).ok_or_else(|| ProjectError::Invalid("scene has no nextId".into()))?;
+                let mut entity = Entity::blank(next_id, &name);
+                entity.terrain = Some(TerrainDef { size, resolution, height, seed });
+                let value = serde_json::to_value(&entity).map_err(|e| ProjectError::Parse(e.to_string()))?;
+                scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                    .ok_or_else(|| ProjectError::Invalid("scene has no entities array".into()))?
+                    .push(value);
+                scene["nextId"] = serde_json::json!(next_id + 1);
+                new_id = next_id;
+                Ok(())
+            }).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "entity_id": new_id, "success": true }))
+        }
+        "configure_animation" => {
+            let entity_id = arguments.get("id").and_then(|v| v.as_u64())
+                .ok_or_else(|| "id is required".to_string())?;
+            let skeleton = arguments.get("skeleton").and_then(|v| v.as_str())
+                .ok_or_else(|| "skeleton is required".to_string())?.to_string();
+            let clip = arguments.get("clip").and_then(|v| v.as_str())
+                .ok_or_else(|| "clip is required".to_string())?.to_string();
+            let scene_path = arguments.get("scene").and_then(|v| v.as_str()).unwrap_or("scenes/main.scene.json").to_string();
+            edit_scene_json(Path::new(project_root), &scene_path, |scene| {
+                let entities = scene.get_mut("entities").and_then(|v| v.as_array_mut())
+                    .ok_or_else(|| ProjectError::Invalid("scene has no entities array".into()))?;
+                let entity = entities.iter_mut()
+                    .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
+                    .ok_or_else(|| ProjectError::Invalid(format!("entity {entity_id} not found")))?;
+                entity["animation"] = serde_json::json!({ "skeleton": skeleton, "clip": clip });
+                Ok(())
+            }).map_err(|e| e.to_string())?;
+            Ok(serde_json::json!({ "success": true }))
         }
         "rename_entity" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())

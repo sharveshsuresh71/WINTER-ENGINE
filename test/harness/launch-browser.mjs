@@ -1,0 +1,55 @@
+// One place that finds a Chrome executable and launches it for the browser tests.
+// Order: CHROME_PATH, then PUPPETEER_EXECUTABLE_PATH, then a standard Chrome install on Windows,
+// then the bundled @sparticuz/chromium binary on Linux. Chrome is the only browser accepted;
+// Edge is not used because it has not been verified for these tests.
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { platform } from "node:os";
+
+function windowsChromeCandidates() {
+  return [
+    join(process.env.PROGRAMFILES ?? "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+    join(process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe"),
+    join(process.env.LOCALAPPDATA ?? "", "Google", "Chrome", "Application", "chrome.exe"),
+  ];
+}
+
+export async function resolveChromeExecutable() {
+  for (const name of ["CHROME_PATH", "PUPPETEER_EXECUTABLE_PATH"]) {
+    const p = process.env[name];
+    if (p) {
+      if (!existsSync(p)) throw new Error(`${name} is set to "${p}", which does not exist`);
+      return p;
+    }
+  }
+  if (platform() === "win32") {
+    const found = windowsChromeCandidates().find(p => existsSync(p));
+    if (found) return found;
+    throw new Error("Google Chrome was not found in its standard install location. Install Chrome or set CHROME_PATH to chrome.exe.");
+  }
+  if (platform() === "linux") {
+    const chromium = (await import("@sparticuz/chromium")).default;
+    return chromium.executablePath();
+  }
+  throw new Error(`No Chrome launcher for ${platform()}. Set CHROME_PATH to a Chrome executable.`);
+}
+
+export async function launchChrome(puppeteer) {
+  const executablePath = await resolveChromeExecutable();
+  const usingBundled = platform() === "linux" && !process.env.CHROME_PATH && !process.env.PUPPETEER_EXECUTABLE_PATH;
+  const bundledArgs = usingBundled ? (await import("@sparticuz/chromium")).default.args : [];
+  // Chrome refuses to start as root without --no-sandbox. CI runners and normal users are not root.
+  const root = typeof process.getuid === "function" && process.getuid() === 0;
+  const args = [
+    ...bundledArgs,
+    ...(root ? ["--no-sandbox"] : []),
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+  ];
+  try {
+    return await puppeteer.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });
+  } catch (err) {
+    throw new Error(`Chrome failed to start from ${executablePath}: ${err.message}`);
+  }
+}

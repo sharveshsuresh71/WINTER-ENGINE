@@ -119,3 +119,11 @@ This document records what is intentionally not implemented, what is pending, an
 - [x] Documented limitation (acknowledged)
 
 This file is updated at each phase transition to track progress and ensure transparency about what has been verified vs. what remains.
+## Rendering (verified by test/render-pixels.browser.test.mjs)
+
+- Ambient light is a constant term. There is no HDR environment map and no image-based lighting (IBL). The ambient test measures a real but small effect (mean +4 of 255 on a sphere, ambient 0.6 vs 0).
+- PBR roughness and metallic response is verified by the highlight test (smooth metal peak 251, rough peak 82). Base color, normal, metallic-roughness and emissive textures are not verified by pixel tests.
+- Shadows: one directional shadow map. The floor mean drops from 125 to 92 when a box casts a shadow. Shadow acne, filtering quality and cascades are not verified.
+- Bloom: verified by an emissive sphere (frame mean 13.7 to 22.7, about 6,000 pixels changed).
+- SSAO: verified to change pixels where a box meets the floor (about 4,700 pixels changed), but the mean change is small (165.7 to 165.3).
+- Not implemented: occlusion culling, GPU instancing tests with pixels, LOD switching, texture streaming.
