@@ -1,6 +1,7 @@
-// Gameplay character controller: turns player intent into motion through CharacterMotor.
-// Pure functions over plain state, so the same code runs in tests and in the engine loop.
-import { CharacterMotor, type CharacterMotorOptions, type MotorQuery, type MotorVec3 } from '../runtime/character-motor.js';
+// Gameplay character controller: turns player intent into motion on the authoritative Jolt
+// CharacterVirtual (src/physics/world3d.ts). The legacy CharacterMotor is removed; collision,
+// ground, slopes and steps are all handled by the physics world.
+import type { CharacterController, Vec3 } from '../../physics/world3d.js';
 import { profiler } from '../../engine/profiler.js';
 
 export interface ControllerInput {
@@ -15,22 +16,13 @@ export interface ControllerInput {
 export interface ControllerConfig {
   walkSpeed: number;
   sprintSpeed: number;
-  jumpSpeed: number;
-  gravity: number;
-  terminalSpeed: number;
-  motor: CharacterMotorOptions;
 }
 
+/** Snapshot of a controller, the shape the locomotion state machine reads. */
 export interface ControllerState {
-  position: MotorVec3;
-  velocity: MotorVec3;
+  position: Vec3;
+  velocity: Vec3;
   grounded: boolean;
-  groundNormal: MotorVec3;
-  blocked: boolean;
-}
-
-export function createControllerState(position: MotorVec3): ControllerState {
-  return { position: [...position] as MotorVec3, velocity: [0, 0, 0], grounded: false, groundNormal: [0, 1, 0], blocked: false };
 }
 
 /**
@@ -46,45 +38,30 @@ export function moveDirection(input: Pick<ControllerInput, 'moveX' | 'moveZ'>, y
   return [rx * x + fx * z, rz * x + fz * z];
 }
 
-/** Advance the controller by dt seconds. Ground and walls are resolved by CharacterMotor. */
-export function stepController(
-  state: ControllerState,
+/**
+ * Apply one frame of player intent to a Jolt controller. Call once per frame before the world
+ * steps. Speed comes from `sprint`, the direction from `yaw`, and a jump request is honoured only
+ * while grounded (the controller enforces that).
+ */
+export function applyControllerInput(
+  controller: CharacterController,
   input: ControllerInput,
   yaw: number,
-  dt: number,
-  query: MotorQuery,
   config: ControllerConfig,
-): ControllerState {
-  if (!(dt > 0)) return state;
-  profiler.begin("character_step");
-  const motor = new CharacterMotor(config.motor);
+): void {
+  profiler.begin('character_input');
   const speed = input.sprint ? config.sprintSpeed : config.walkSpeed;
   const [dx, dz] = moveDirection(input, yaw);
+  controller.move([dx, dz], speed);
+  if (input.jump) controller.jump();
+  profiler.end('character_input');
+}
 
-  let vy = state.velocity[1];
-  if (input.jump && state.grounded && vy <= 0) vy = config.jumpSpeed;
-  vy = Math.max(-config.terminalSpeed, vy - config.gravity * dt);
-
-  const displacement: MotorVec3 = [dx * speed * dt, vy * dt, dz * speed * dt];
-  // While rising, do not snap to the floor: that would cancel the jump in the same frame.
-  const result = motor.move(state.position, displacement, query, vy <= 0);
-
-  // Grounded and falling: clear vertical velocity so gravity does not build up on the floor.
-  if (result.grounded && vy <= 0) vy = 0;
-  // Vertical velocity is the integrated value, not the snapped position delta: a floor snap
-  // would otherwise look like a huge fall speed and be fed back into the next frame.
-  const inv = 1 / dt;
-  const resultState: ControllerState = {
-    position: result.position,
-    velocity: [
-      (result.position[0] - state.position[0]) * inv,
-      result.grounded ? 0 : vy,
-      (result.position[2] - state.position[2]) * inv,
-    ],
-    grounded: result.grounded,
-    groundNormal: result.groundNormal,
-    blocked: result.blocked,
+/** Read the controller's state for gameplay code. No physics happens here. */
+export function controllerState(controller: CharacterController): ControllerState {
+  return {
+    position: controller.getPosition(),
+    velocity: controller.getVelocity(),
+    grounded: controller.isGrounded(),
   };
-  profiler.end("character_step");
-  return resultState;
 }

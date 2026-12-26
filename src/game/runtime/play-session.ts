@@ -60,6 +60,17 @@ export interface PlayStartOptions {
 
 export const MAX_STEP_SECONDS = 0.05;
 
+/**
+ * Gameplay events, addressed by stable entity id (the id from the scene), never by a physics
+ * handle. Physics handles are an implementation detail of the session.
+ */
+export type PlayEvent =
+  | { type: 'characterLanded'; entityId: string }
+  | { type: 'characterLeftGround'; entityId: string }
+  | { type: 'characterContact'; entityId: string; otherId: string | null };
+
+export type PlayEventListener = (event: PlayEvent) => void;
+
 function maxAbs(v: Vec3): number {
   return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
 }
@@ -77,6 +88,11 @@ export function cameraRelativeDirection(forward: number, right: number, yaw: num
 export class PlaySession {
   private worldRef: World3D | null;
   private bodies = new Map<string, Handle>();
+  // Physics handle -> entity id. Lets world events be reported under the scene's stable ids.
+  private idByHandle = new Map<Handle, string>();
+  private listeners = new Set<PlayEventListener>();
+  /** Listener calls that threw. The simulation keeps running; the count is kept for diagnosis. */
+  listenerErrors = 0;
   private scales = new Map<string, Vec3>();
   private motions = new Map<string, Motion>();
   private controller: CharacterController | null = null;
@@ -130,7 +146,9 @@ export class PlaySession {
         desc.halfHeight = (b.halfHeight ?? 0.5) * s[1];
       }
       if (b.mass != null) desc.mass = b.mass;
-      this.bodies.set(e.id, world.addBody(desc as BodyDesc));
+      const handle = world.addBody(desc as BodyDesc);
+      this.bodies.set(e.id, handle);
+      this.idByHandle.set(handle, e.id);
     } else if (e.character) {
       const c = e.character;
       this.controller = world.createCharacterController({
@@ -139,6 +157,7 @@ export class PlaySession {
         halfHeight: c.halfHeight * s[1],
         jumpSpeed: c.jumpSpeed,
       });
+      this.idByHandle.set(this.controller.handle, e.id);
       this.characterId = e.id;
       this.moveSpeed = c.moveSpeed;
       // Start facing where the entity was authored (yaw about the Y axis).
@@ -153,6 +172,38 @@ export class PlaySession {
   /** Simulated poses for this frame, keyed by entity id. Static bodies are not included. */
   get overrides(): ReadonlyMap<string, PlayPose> { return this._overrides; }
   get bodyCount(): number { return this.bodies.size; }
+
+  /**
+   * Subscribes to gameplay events. Returns an unsubscribe function. Every listener is removed by
+   * stop(), so a stopped session keeps no references to game code.
+   */
+  onEvent(listener: PlayEventListener): () => void {
+    if (typeof listener !== 'function') throw new TypeError('onEvent expects a function');
+    if (!this.worldRef) throw new Error('Play session is not active');
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private dispatch(): void {
+    const world = this.worldRef;
+    if (!world || this.listeners.size === 0) { if (world) world.drainEvents(); return; }
+    for (const raw of world.drainEvents()) {
+      let event: PlayEvent | null = null;
+      if (raw.type === 'characterLanded' || raw.type === 'characterLeftGround') {
+        const entityId = this.idByHandle.get(raw.character);
+        if (entityId !== undefined) event = { type: raw.type, entityId };
+      } else if (raw.type === 'characterContact') {
+        const entityId = this.idByHandle.get(raw.character);
+        if (entityId !== undefined) {
+          event = { type: 'characterContact', entityId, otherId: raw.body !== undefined ? (this.idByHandle.get(raw.body) ?? null) : null };
+        }
+      }
+      if (!event) continue;
+      for (const l of [...this.listeners]) {
+        try { l(event); } catch { this.listenerErrors++; }
+      }
+    }
+  }
 
   /** Advances the simulation by `dt` seconds (clamped to MAX_STEP_SECONDS). */
   step(dt: number, input: PlayInput = {}): void {
@@ -169,6 +220,7 @@ export class PlaySession {
       if (Math.hypot(dir[0], dir[1]) > 1e-6) this.heading = Math.atan2(dir[0], dir[1]);
     }
     world.step(step);
+    this.dispatch();
     for (const [id, handle] of this.bodies) {
       if (this.motions.get(id) === 'static') continue;
       const pose = world.getPose(handle);
@@ -202,6 +254,8 @@ export class PlaySession {
     this._grounded = false;
     this._overrides = new Map();
     this.motions = new Map();
+    this.idByHandle = new Map();
+    this.listeners.clear();
     this.heading = 0;
   }
 }

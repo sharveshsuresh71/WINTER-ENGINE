@@ -26,14 +26,7 @@ test('CPU skinning blends four joint matrices and normalizes weights',async()=>{
  const out=skinPositions({positions:new Float32Array([1,0,0]),joints:new Uint16Array([0,1,0,0]),weights:new Float32Array([0.25,0.25,0,0])},[identity,shifted]);
  assert.equal(out[0],2);
 });
-test('character motor walks on a walkable slope and steps onto a low ledge',async()=>{
- const {CharacterMotor}=await import('../dist/game/runtime/character-motor.js');
- const motor=new CharacterMotor({radius:.3,height:1.8,maxSlopeDegrees:45,stepHeight:.4,snapDistance:.2});
- const slope=motor.move([0,0,0],[1,0,0],{sweep:()=>null,ground:()=>({point:[1,.1,0],normal:[0,.98,.2],distance:.1})});
- assert.equal(slope.grounded,true);assert.equal(slope.position[1],.1);
- let calls=0;const step=motor.move([0,0,0],[1,0,0],{sweep:(from,to)=>{calls++;if(from[1]===0&&to[1]===0)return{fraction:.4,normal:[-1,0,0]};return null;},ground:()=>({point:[1,.3,0],normal:[0,1,0],distance:.1})});
- assert.equal(calls,3);assert.equal(step.blocked,false);assert.equal(step.position[1],.3);
-});
+// character motor slope/step test: replaced by phase4-jolt-controller.test.js (real Jolt)
 test('editor command history supports undo, redo and redo invalidation',async()=>{
  const {CommandHistory,ValueCommand}=await import('../dist/game/runtime/editor.js');let value=1;const history=new CommandHistory(3);history.execute(new ValueCommand('set value',()=>value,v=>value=v,4));assert.equal(value,4);assert.equal(history.undo(),true);assert.equal(value,1);assert.equal(history.redo(),true);assert.equal(value,4);history.undo();history.execute(new ValueCommand('new value',()=>value,v=>value=v,8));assert.equal(history.canRedo,false);assert.equal(value,8);
 });

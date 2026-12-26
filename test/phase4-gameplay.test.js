@@ -1,10 +1,10 @@
 // Phase 4 gameplay tests (Node, no browser). They cover logic only: nothing here measures real
-// input latency, frame time, or what the player hears. The controller runs the real CharacterMotor
-// against a flat floor and an optional wall; no physics engine is involved.
+// input latency, frame time, or what the player hears. Controller physics is tested in
+// phase4-jolt-controller.test.js against the real Jolt controller.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  stepController, createControllerState, moveDirection,
+  moveDirection,
   LocomotionMachine,
   EnemyAI,
   Health, Cooldown, meleeHit, knockback,
@@ -47,6 +47,7 @@ const IDLE = { moveX: 0, moveZ: 0, jump: false, sprint: false };
 const FWD = { moveX: 0, moveZ: 1, jump: false, sprint: false };
 
 // ---------- character controller ----------
+// Controller behaviour now lives in test/phase4-jolt-controller.test.js (real Jolt, no motor).
 
 test('moveDirection: yaw 0 faces -Z, yaw pi/2 faces +X, and diagonals are normalised', () => {
   const [fx, fz] = moveDirection({ moveX: 0, moveZ: 1 }, 0);
@@ -55,61 +56,6 @@ test('moveDirection: yaw 0 faces -Z, yaw pi/2 faces +X, and diagonals are normal
   assert.ok(Math.abs(px - 1) < 1e-9 && Math.abs(pz) < 1e-9);
   const [dx, dz] = moveDirection({ moveX: 1, moveZ: 1 }, 0);
   assert.ok(Math.hypot(dx, dz) <= 1 + 1e-9);
-});
-
-test('controller walks on the floor at walk speed and sprints faster', () => {
-  const q = world();
-  const start = createControllerState([0, 0, 0]);
-  const walked = run(start, FWD, 1, q);
-  assert.ok(walked.grounded, 'stays grounded');
-  assert.ok(Math.abs(-walked.position[2] - CONFIG.walkSpeed) < 0.05, `walk distance ${-walked.position[2]}`);
-  const sprinted = run(start, { ...FWD, sprint: true }, 1, q);
-  assert.ok(-sprinted.position[2] > -walked.position[2] * 1.9, 'sprint is about twice walk speed');
-});
-
-test('controller falls to the floor and lands with zero vertical velocity', () => {
-  const q = world();
-  const high = createControllerState([0, 3, 0]);
-  const landed = run(high, IDLE, 1, q);
-  assert.ok(landed.grounded);
-  assert.ok(Math.abs(landed.position[1]) < 0.3, `y ${landed.position[1]}`);
-  assert.equal(landed.velocity[1], 0);
-});
-
-test('jump rises from the ground, peaks, and lands again', () => {
-  const q = world();
-  let s = run(createControllerState([0, 0, 0]), IDLE, 0.2, q);
-  assert.ok(s.grounded);
-  s = stepController(s, { ...IDLE, jump: true }, 0, DT, q, CONFIG);
-  assert.ok(s.velocity[1] > 0, 'upward after jump');
-  assert.ok(!s.grounded);
-  let peak = s.position[1];
-  for (let i = 0; i < 120 && !s.grounded; i++) {
-    s = stepController(s, IDLE, 0, DT, q, CONFIG);
-    peak = Math.max(peak, s.position[1]);
-  }
-  assert.ok(peak > 0.5, `peak ${peak}`);
-  assert.ok(s.grounded, 'lands again');
-});
-
-test('holding jump in the air does not jump again (no air jumps)', () => {
-  const q = world();
-  let s = run(createControllerState([0, 0, 0]), IDLE, 0.2, q);
-  s = stepController(s, { ...IDLE, jump: true }, 0, DT, q, CONFIG);
-  s = run(s, { ...IDLE, jump: true }, 0.05, q);
-  assert.ok(s.position[1] < 1.0 && s.velocity[1] < CONFIG.jumpSpeed);
-});
-
-test('a wall stops horizontal movement and reports blocked', () => {
-  const q = world({ wallX: 1 });
-  const s = run(createControllerState([0, 0, 0]), { moveX: 1, moveZ: 0, jump: false, sprint: false }, 1, q, 0);
-  assert.ok(s.blocked, 'blocked');
-  assert.ok(s.position[0] <= 1 - RADIUS + 1e-6, `x ${s.position[0]} past wall`);
-});
-
-test('zero or negative dt leaves the state unchanged', () => {
-  const s0 = createControllerState([1, 0, 2]);
-  assert.equal(stepController(s0, FWD, 0, 0, world(), CONFIG), s0);
 });
 
 // ---------- locomotion state machine ----------
@@ -333,15 +279,4 @@ test('audio: landing volume scales with impact and is capped at 1', () => {
   assert.equal(s.calls[1].opts.volume, 1);
 });
 
-// ---------- motor snap flag (used by the controller while rising) ----------
-
-test('motor: allowSnap=false leaves the character airborne above the floor', async () => {
-  const { CharacterMotor } = await import('../dist/game/runtime/character-motor.js');
-  const m = new CharacterMotor({ radius: RADIUS, height: HEIGHT });
-  const q = world();
-  const snapped = m.move([0, 0.1, 0], [0, 0, 0], q, true);
-  const free = m.move([0, 0.1, 0], [0, 0, 0], q, false);
-  assert.equal(snapped.grounded, true);
-  assert.equal(free.grounded, false);
-  assert.ok(Math.abs(free.position[1] - 0.1) < 1e-9, 'no snap applied');
-});
+// (motor snap flag test: replaced by 'a rising character is not snapped' in phase4-jolt-controller.test.js)

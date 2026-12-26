@@ -56,6 +56,32 @@ export interface ContactEvent {
   b: Handle | undefined;
 }
 
+/** A character controller changed ground state. Emitted once per transition, never repeated. */
+export interface CharacterEvent {
+  type: "characterLanded" | "characterLeftGround";
+  character: Handle;
+}
+
+/** A character started touching a rigid body (floor, wall, platform, pushable box). Once per contact start. */
+export interface CharacterContactEvent {
+  type: "characterContact";
+  character: Handle;
+  body: Handle | undefined;
+}
+
+export type WorldEvent = ContactEvent | CharacterEvent | CharacterContactEvent;
+
+/** Debug view of one character controller. `segments` are world-space polylines of its capsule. */
+export interface CharacterDebug {
+  handle: Handle;
+  center: Vec3;
+  radius: number;
+  halfHeight: number;
+  grounded: boolean;
+  velocity: Vec3;
+  segments: Vec3[][];
+}
+
 export interface CharacterControllerOptions {
   position?: Vec3;
   rotation?: Quat;
@@ -67,6 +93,11 @@ export interface CharacterControllerOptions {
   snapDistance?: number;    // how far it sticks to the floor going down, metres (>= 0)
   jumpSpeed?: number;       // upward speed when jumping, m/s (> 0)
   gravity?: Vec3;           // per-controller gravity; defaults to the world gravity
+  /**
+   * When true, the controller shoves dynamic rigid bodies it walks into (it gives them its
+   * horizontal velocity while they touch it). Default false: a rigid body is then an obstacle.
+   */
+  pushDynamicBodies?: boolean;
 }
 
 export interface CharacterController {
@@ -121,7 +152,7 @@ export interface World3D {
   raycast(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null;
   /** Advances by `dt` seconds in fixed steps. Returns the number of fixed steps run. */
   step(dt: number, substeps?: number): number;
-  drainEvents(): ContactEvent[];
+  drainEvents(): WorldEvent[];
   destroy(): void;
   /** Rigid bodies plus character controllers. */
   bodyCount(): number;
@@ -130,6 +161,10 @@ export interface World3D {
   addCharacter(opts?: CharacterControllerOptions): Handle;
   moveCharacter(handle: Handle, opts?: MoveOptions): void;
   characterState(handle: Handle): CharacterState;
+  /** Debug geometry for one controller: its capsule as line segments, plus its state. */
+  debugCharacter(handle: Handle): CharacterDebug;
+  /** Debug geometry for every live controller. */
+  debugCharacters(): CharacterDebug[];
   addHeightField(desc: HeightFieldDesc): Handle;
 }
 
@@ -203,7 +238,7 @@ export async function createWorld3D({
   const tempAllocator = ji.GetTempAllocator();
 
   // Collision events for rigid bodies: Jolt calls these during Step; we queue them for the game.
-  const events: ContactEvent[] = [];
+  const events: WorldEvent[] = [];
   const listener = new jolt.ContactListenerJS();
   listener.OnContactValidate = () => jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
   listener.OnContactPersisted = () => {};
@@ -391,6 +426,9 @@ export async function createWorld3D({
     jumpSpeed: number;
     enabled: boolean;
     disposed: boolean;
+    wasGrounded?: boolean;   // last known ground state, for transition events; undefined before the first step
+    touching: Set<number>;   // Jolt body indices the controller touched on the previous step
+    pushDynamicBodies: boolean;
   }
   const controllers = new Map<Handle, ControllerRecord>();
 
@@ -416,7 +454,9 @@ export async function createWorld3D({
     const {
       position = [0, 1, 0], rotation = [0, 0, 0, 1], radius = 0.3, halfHeight = 0.6, mass = 70,
       maxSlopeDegrees = 45, stepHeight = 0.3, snapDistance = 0.3, jumpSpeed = 5, gravity: g,
+      pushDynamicBodies = false,
     } = opts;
+    if (typeof pushDynamicBodies !== "boolean") throw new TypeError("pushDynamicBodies must be a boolean");
     requireVec("position", position, 3);
     requireVec("rotation", rotation, 4);
     const qlen = Math.hypot(...rotation);
@@ -458,7 +498,7 @@ export async function createWorld3D({
     const handle = nextHandle++;
     const rec: ControllerRecord = {
       handle, cv, extSettings, gravity: gravityArr, gravityVec: new jolt.Vec3(...gravityArr),
-      halfHeight, radius, jumpSpeed, enabled: true, disposed: false,
+      halfHeight, radius, jumpSpeed, enabled: true, disposed: false, wasGrounded: undefined, touching: new Set(), pushDynamicBodies,
     };
     setExtSettings(rec, stepHeight, snapDistance);
     controllers.set(handle, rec);
@@ -595,6 +635,63 @@ export async function createWorld3D({
     };
   }
 
+  // Capsule wireframe: two horizontal rings (top and bottom of the cylinder) and two vertical
+  // half-circles, built from the controller's current centre, radius and half height. Pure
+  // geometry: no Jolt objects are created or kept.
+  const RING_POINTS = 16;
+  function capsuleSegments(c: Vec3, r: number, h: number): Vec3[][] {
+    const out: Vec3[][] = [];
+    const ring = (y: number) => {
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= RING_POINTS; i++) {
+        const a = (i / RING_POINTS) * Math.PI * 2;
+        pts.push([c[0] + Math.cos(a) * r, y, c[2] + Math.sin(a) * r]);
+      }
+      return pts;
+    };
+    out.push(ring(c[1] + h), ring(c[1] - h));
+    // Vertical half-circles in the xy and zy planes, closing the capsule ends.
+    for (const plane of ["xy", "zy"] as const) {
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= RING_POINTS; i++) {
+        const a = -Math.PI / 2 + (i / RING_POINTS) * Math.PI;   // -90 deg .. +90 deg, top cap
+        const yTop: number = c[1] + h + Math.sin(a) * r;
+        const cs: number = Math.cos(a) * r;
+        pts.push(plane === "xy" ? [c[0] + cs, yTop, c[2]] : [c[0], yTop, c[2] + cs]);
+      }
+      for (let i = 0; i <= RING_POINTS; i++) {
+        const a = Math.PI / 2 + (i / RING_POINTS) * Math.PI;    // +90 deg .. +270 deg, bottom cap
+        const yBot: number = c[1] - h + Math.sin(a) * r;
+        const cs: number = Math.cos(a) * r;
+        pts.push(plane === "xy" ? [c[0] + cs, yBot, c[2]] : [c[0], yBot, c[2] + cs]);
+      }
+      out.push(pts);
+    }
+    return out;
+  }
+
+  function debugOf(rec: ControllerRecord): CharacterDebug {
+    const center = readVec(rec.cv.GetPosition());
+    return {
+      handle: rec.handle,
+      center,
+      radius: rec.radius,
+      halfHeight: rec.halfHeight,
+      grounded: isGroundedRec(rec),
+      velocity: readVec(rec.cv.GetLinearVelocity()),
+      segments: capsuleSegments(center, rec.radius, rec.halfHeight),
+    };
+  }
+
+  function debugCharacter(handle: Handle): CharacterDebug {
+    return debugOf(live(recordOf(handle)));
+  }
+
+  function debugCharacters(): CharacterDebug[] {
+    assertAlive();
+    return [...controllers.values()].filter((rec) => !rec.disposed).map(debugOf);
+  }
+
   // ---- Fixed-timestep simulation -----------------------------------------------------------
 
   let accumulator = 0;
@@ -616,13 +713,62 @@ export async function createWorld3D({
         v[1] += rec.gravity[1] * FIXED;
         v[2] += rec.gravity[2] * FIXED;
       }
-      const jv = new jolt.Vec3(v[0], v[1], v[2]);
+      // Moving platforms: while standing on a body, the character moves with its surface.
+      // The carried velocity is added for this move only and removed afterwards, so the
+      // controller's own velocity (what getVelocity() reports) never includes the platform.
+      // Airborne characters get no carry, which is what makes detachment happen on its own.
+      const grounded = rec.cv.GetGroundState() === jolt.EGroundState_OnGround;
+      // A character that is rising (jump just started) is not carried, even on the step where the
+      // ground state still reads OnGround.
+      const carry: Vec3 = grounded && v[1] <= 0 ? readVec(rec.cv.GetGroundVelocity()) : [0, 0, 0];
+      const moved: Vec3 = [v[0] + carry[0], v[1] + carry[1], v[2] + carry[2]];
+      const jv = new jolt.Vec3(moved[0], moved[1], moved[2]);
       rec.cv.SetLinearVelocity(jv);
       jolt.destroy(jv);
       rec.cv.ExtendedUpdate(
         FIXED, rec.gravityVec, rec.extSettings,
         charBpFilter, charObjFilter, charBodyFilter, charShapeFilter, tempAllocator,
       );
+      if (carry[0] !== 0 || carry[1] !== 0 || carry[2] !== 0) {
+        const after = readVec(rec.cv.GetLinearVelocity());
+        const own = new jolt.Vec3(after[0] - carry[0], after[1] - carry[1], after[2] - carry[2]);
+        rec.cv.SetLinearVelocity(own);
+        jolt.destroy(own);
+      }
+      // Ground-state transitions. The first step only records the state, so starting on the
+      // floor does not produce a spurious "landed" event.
+      // Body contacts: report only the start of a contact, not every step it persists.
+      const own = readVec(rec.cv.GetLinearVelocity());
+      const contacts = rec.cv.GetActiveContacts();
+      const now = new Set<number>();
+      for (let i = 0, n = contacts.size(); i < n; i++) {
+        const ct = contacts.at(i);
+        if (!ct.get_mHadCollision()) continue;
+        const bodyIndex = ct.get_mBodyB().GetIndex();
+        // Only rigid bodies this world owns count. Other characters are not in byJoltId, so
+        // character-vs-character contacts are skipped here.
+        if (!byJoltId.has(bodyIndex)) continue;
+        now.add(bodyIndex);
+        // Opt-in pushing: a dynamic body the character touches takes its horizontal velocity.
+        if (rec.pushDynamicBodies && (own[0] !== 0 || own[2] !== 0)) {
+          const handle = byJoltId.get(bodyIndex)!;
+          const body = bodies.get(handle);
+          if (body && body.GetMotionType() === jolt.EMotionType_Dynamic) {
+            const pv = new jolt.Vec3(own[0], 0, own[2]);
+            bi.SetLinearVelocity(body.GetID(), pv);
+            jolt.destroy(pv);
+          }
+        }
+      }
+      for (const idx of now) {
+        if (rec.touching.has(idx)) continue;
+        events.push({ type: "characterContact", character: rec.handle, body: byJoltId.get(idx) });
+      }
+      rec.touching = now;
+      const nowGrounded = isGroundedRec(rec);
+      if (rec.wasGrounded === false && nowGrounded) events.push({ type: "characterLanded", character: rec.handle });
+      if (rec.wasGrounded === true && !nowGrounded) events.push({ type: "characterLeftGround", character: rec.handle });
+      rec.wasGrounded = nowGrounded;
     }
     ji.Step(FIXED, substeps);
     totalFixedSteps++;
@@ -649,7 +795,7 @@ export async function createWorld3D({
     return n;
   }
 
-  function drainEvents(): ContactEvent[] {
+  function drainEvents(): WorldEvent[] {
     return events.splice(0, events.length);
   }
 
@@ -684,6 +830,6 @@ export async function createWorld3D({
       controllers: controllers.size,
     }),
     createCharacterController: (opts?) => { assertAlive(); return createCharacterController(opts); },
-    addCharacter, moveCharacter, characterState, addHeightField,
+    addCharacter, moveCharacter, characterState, debugCharacter, debugCharacters, addHeightField,
   };
 }

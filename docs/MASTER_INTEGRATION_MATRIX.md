@@ -21,3 +21,8 @@ What is used by the runtime or an example, not only by tests. "Test only" means 
 | `game/meshoptimizer` | game test | test only |
 | `cli/*` (WINTER CLI, MCP) | CLI tests, `bin/winter.js` | yes |
 | `vendor/zod`, `vendor/gl-matrix`, `vendor/draco` | parser, math, draco | yes |
+
+## Phase feature status
+
+For Phase 3 character physics (status of each feature, with the test that proves it), see `docs/PHASE3_INTEGRATION_MATRIX.md`.
+
