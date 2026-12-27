@@ -2,7 +2,7 @@
 // Babylon editor bundles. The engine is built only if dist/ is missing, since dist/ is gitignored.
 // profiler.js is copied from dist/ with its node-only import removed, because browsers cannot load it.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,10 @@ const sync = spawnSync(process.execPath, [join(root, "scripts/sync-editor-vendor
 if (sync.status !== 0) process.exit(sync.status ?? 1);
 
 mkdirSync(join(ui, "engine"), { recursive: true });
+// The editor imports ./engine/render, ./engine/physics, ./engine/game, ./engine/vendor and ./engine/wasm,
+// which are the same folders as dist/. Copy the whole compiled engine so every import resolves.
+cpSync(dist, join(ui, "engine"), { recursive: true, force: true });
 const profiler = readFileSync(join(dist, "engine/profiler.js"), "utf8")
   .replace(/^import \{ performance \} from "node:perf_hooks";\r?\n/m, "");
 writeFileSync(join(ui, "engine/profiler.js"), profiler);
-console.log("desktop/ui is ready");
+console.log("desktop/ui is ready: compiled engine copied from dist/");

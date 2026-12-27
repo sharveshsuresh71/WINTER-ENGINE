@@ -125,6 +125,18 @@ function validatePhysics(e) {
   }
 }
 
+// An entity may show an image. Only display formats are allowed here, and the file must be under assets/.
+const DISPLAY_TEXTURE_EXTS = ["png", "jpg", "jpeg", "webp"];
+function validateTexture(e) {
+  if (e.texture === undefined || e.texture === null) return;
+  const t = e.texture;
+  const ext = String(t).split(".").pop().toLowerCase();
+  if (typeof t !== "string" || !t.startsWith("assets/") || !DISPLAY_TEXTURE_EXTS.includes(ext)) {
+    throw invalid(`entity ${e.id} texture must be an assets/ .png, .jpg or .webp file`);
+  }
+  safeRelative(t);
+}
+
 // Port of validate_terrain.
 function validateTerrain(e) {
   if (!e.terrain) return;
@@ -175,6 +187,7 @@ function validateScene(scene) {
     validatePhysics(e);
     validateTerrain(e);
     validateAnimation(e);
+    validateTexture(e);
     if (typeof e.name !== "string" || e.name.trim() === "" || e.name.length > 128) {
       throw invalid(`entity ${e.id} has an invalid name`);
     }
@@ -264,7 +277,13 @@ function parseSummerManifest(text) {
 }
 
 function openProject(root) {
-  if (!fs.existsSync(path.join(root, PROJECT_FILE)) && fs.existsSync(path.join(root, "summer.json"))) {
+  const hasWinter = fs.existsSync(path.join(root, PROJECT_FILE));
+  const hasSummer = fs.existsSync(path.join(root, "summer.json"));
+  if (!hasWinter && !hasSummer) {
+    const name = path.basename(path.resolve(root)) || root;
+    throw invalid(`"${name}" is not a WINTER project: winter.project.json was not found in that folder. Use New project to create one in an empty folder, or check the path.`);
+  }
+  if (!hasWinter && hasSummer) {
     return parseSummerManifest(fs.readFileSync(resolveInProject(root, "summer.json"), "utf8"));
   }
   const file = resolveInProject(root, PROJECT_FILE);
@@ -422,6 +441,7 @@ function missingAssets(root, scene) {
   const refs = [];
   for (const e of scene.entities) {
     if (e.mesh) refs.push(e.mesh);
+    if (e.texture) refs.push(e.texture);
     if (e.audio) refs.push(e.audio.asset);
     if (e.animation) refs.push(e.animation.skeleton, e.animation.clip);
   }

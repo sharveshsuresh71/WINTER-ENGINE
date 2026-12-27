@@ -4,6 +4,7 @@
 import { Renderer } from "./engine/render/renderer.js";
 import { PerspectiveCamera } from "./engine/render/camera.js";
 import { parseGltf } from "./engine/render/gltf.js";
+import { createMesh, loadTexture } from "./engine/render/gl.js";
 import { uploadModel } from "./engine/render/model.js";
 import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
@@ -146,6 +147,9 @@ const canvas = $("view");
 const renderer = new Renderer(canvas);
 const camera = new PerspectiveCamera();
 const textureCache = new Map();
+const imageTextures = new Map(); // image asset path -> GPU texture
+const imageFailed = new Set();
+let imageQuad = null;
 const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
 let yaw = 0.6, pitch = 0.35, distance = 8, centre = [0, 0, 0];
 let dragging = false, lastX = 0, lastY = 0;
@@ -231,6 +235,52 @@ function loadAsset(rel) {
   return p;
 }
 
+// Loads one image asset (PNG, JPEG or WebP) as a GPU texture, through a temporary blob URL.
+function loadImage(rel) {
+  if (imageTextures.has(rel)) return imageTextures.get(rel);
+  if (imageFailed.has(rel)) return null;
+  const root = state.root;
+  const ext = rel.split(".").pop().toLowerCase();
+  const type = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/png";
+  invoke("asset_read", { path: root, asset: rel })
+    .then(async (raw) => {
+      const url = URL.createObjectURL(new Blob([new Uint8Array(raw)], { type }));
+      try {
+        const tex = await loadTexture(renderer.gl, url, new Map(), true);
+        if (root !== state.root) return;
+        imageTextures.set(rel, tex);
+        log(`Loaded image ${rel}`);
+        requestRender();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    })
+    .catch((e) => {
+      imageFailed.add(rel);
+      log(`Could not load image ${rel}: ${errText(e)}`, "error");
+    });
+  return null;
+}
+
+// A vertical square facing +Z, so an image reads upright from the default camera.
+function verticalQuad() {
+  return {
+    positions: new Float32Array([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvs: new Float32Array([0, 1, 1, 1, 1, 0, 0, 0]),
+    indices: new Uint16Array([0, 1, 2, 0, 2, 3]),
+  };
+}
+
+// Draws an entity that has an image and no mesh, placed and scaled by its transform.
+function drawImageEntity(e, worlds) {
+  const tex = loadImage(e.texture);
+  if (!tex) return;
+  if (!imageQuad) imageQuad = createMesh(renderer.gl, verticalQuad());
+  const m = worlds.get(e.id);
+  renderer.drawMesh(imageQuad, m, { color: [1, 1, 1], texture: tex });
+}
+
 function frame() {
   if (!needsRender) { requestAnimationFrame(frame); return; }
   needsRender = false;
@@ -241,7 +291,10 @@ function frame() {
   if (state.scene) {
     const worlds = currentWorlds();
     for (const e of state.scene.entities) {
-      if (!e.mesh) continue;
+      if (!e.mesh) {
+        if (e.texture) drawImageEntity(e, worlds);
+        continue;
+      }
       const gpu = state.gpu.get(e.mesh);
       if (!gpu) { loadAsset(e.mesh); continue; }
       const m = worlds.get(e.id);
@@ -577,6 +630,8 @@ function closeProject() {
   state.failed.clear();
   state.loading.clear();
   textureCache.clear();
+  imageTextures.clear();
+  imageFailed.clear();
   state.root = null; state.manifest = null; state.scenePath = null; state.scene = null;
   state.selected = null; state.dirty = false; state.assets = []; state.worldDirty = true;
   resetHistory();
@@ -669,13 +724,16 @@ async function importAsset() {
   state.assets = await invoke("asset_list", { path: state.root });
   const base = rel ? rel.split("/").pop().replace(/\.[^.]+$/, "") : "";
   const e = newEntity(base, null);
+  const isImage = rel && /\.(png|jpe?g|webp)$/i.test(rel);
   if (rel && rel.toLowerCase().endsWith(".glb")) e.mesh = rel;
+  else if (isImage) e.texture = rel;
   else if (rel) e.audio = { asset: rel, volume: 1, looped: true };
   state.scene.entities.push(e);
   state.selected = e.id;
   markDirty();
   log(`Imported ${rel} and placed it as "${e.name}"`);
   if (e.mesh) { await loadAsset(rel); frameScene(); }
+  if (isImage) loadImage(rel);
 }
 
 // ---- scene editing -----------------------------------------------------------------------------

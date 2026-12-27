@@ -178,3 +178,19 @@ test("texture import accepts real PNG, WebP and JPEG files and refuses fakes", (
   writeFileSync(fakePng, Buffer.alloc(20));
   assert.throws(() => project.importAsset(root, fakePng), /not a valid .png/);
 });
+
+test("an entity can show an image: valid texture passes, bad or outside paths are refused, missing files are reported", () => {
+  const root = fresh("texfield");
+  const e = (texture) => ({ id: 1, name: "logo", parent: null, transform: { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, texture });
+  project.validateScene(scene([e("assets/logo.webp")], 2));
+  assert.throws(() => project.validateScene(scene([e("logo.webp")], 2)), /texture must be/);
+  assert.throws(() => project.validateScene(scene([e("assets/model.glb")], 2)), /texture must be/);
+  assert.throws(() => project.validateScene(scene([e("assets/../logo.png")], 2)), { kind: "unsafePath" });
+  assert.deepEqual(project.missingAssets(root, scene([e("assets/logo.webp")], 2)), ["assets/logo.webp"]);
+});
+
+test("opening a folder that is not a project gives a readable message, not a raw file error", () => {
+  const dir = join(tempDir("notaproject"), "ABYSS");
+  mkdirSync(dir, { recursive: true });
+  assert.throws(() => project.openProject(dir), /"ABYSS" is not a WINTER project: winter.project.json was not found/);
+});
