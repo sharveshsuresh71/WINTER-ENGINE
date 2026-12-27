@@ -55,8 +55,12 @@ test("an editor killed with SIGKILL leaves its unsaved work to be offered after 
   const child = runChild(`
     recovery.beginSession(${JSON.stringify(root)}, { pid: process.pid });
     recovery.writeSnapshot(${JSON.stringify(root)}, ${JSON.stringify(SCENE)}, ${JSON.stringify(sceneWith("Unsaved hero"))});
+    process.stdout.write("SNAPSHOT_WRITTEN\\n");
     process.kill(process.pid, "SIGKILL");
+    process.stdout.write("CLEAN_EXIT\\n");
   `);
+  assert.match(child.stdout, /SNAPSHOT_WRITTEN/, "the child must reach snapshot writing before termination");
+  assert.doesNotMatch(child.stdout, /CLEAN_EXIT/, "the child must not reach clean shutdown");
   if (process.platform === "win32") {
     assert.ok(child.status !== 0 || child.signal === "SIGKILL", "the child must terminate abnormally, not exit 0");
   } else {

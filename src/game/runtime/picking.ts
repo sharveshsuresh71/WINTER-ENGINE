@@ -64,6 +64,15 @@ function transformDirection(m: ArrayLike<number>, d: Vec3): Vec3 {
   ];
 }
 
+function transformNormalInverseTranspose(inv: ArrayLike<number>, n: Vec3): Vec3 {
+  // Transpose of inverse upper-3x3: row i of inv^T is column i of inv, i.e. [inv[0..2], inv[4..6], inv[8..10]]
+  return [
+    inv[0] * n[0] + inv[1] * n[1] + inv[2] * n[2],
+    inv[4] * n[0] + inv[5] * n[1] + inv[6] * n[2],
+    inv[8] * n[0] + inv[9] * n[1] + inv[10] * n[2],
+  ];
+}
+
 /**
  * Picks the closest entity along a world-space ray across multiple overlapping entities.
  * Each entity provides its TriangleBVH, worldMatrix, and inverseWorldMatrix (column-major 4x4).
@@ -82,7 +91,7 @@ export function pickSceneEntities(
     const hit = entity.bvh.raycast(
       localOrigin[0], localOrigin[1], localOrigin[2],
       localDir[0], localDir[1], localDir[2],
-      bestDist,
+      Infinity,
     );
     if (!hit) continue;
     const localPoint: Vec3 = [
@@ -100,7 +109,7 @@ export function pickSceneEntities(
     if (dist < bestDist) {
       bestDist = dist;
       const localNormal = entity.bvh.triangleNormal(hit.triangle);
-      const wn = transformDirection(entity.worldMatrix, localNormal);
+      const wn = transformNormalInverseTranspose(entity.inverseWorldMatrix, localNormal);
       const nLen = Math.hypot(wn[0], wn[1], wn[2]) || 1;
       best = {
         entityId: entity.id,

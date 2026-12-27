@@ -10,6 +10,7 @@ import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
 import { screenRay, pickSceneEntities } from "./engine/game/runtime/picking.js";
+import { TriangleBVH } from "./engine/physics/bvh.js";
 import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
 import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
@@ -172,10 +173,11 @@ function pickAtPointer(clientX, clientY) {
   const pickables = [];
   for (const e of state.scene.entities) {
     if (e.visible === false || e.pickable === false) continue;
-    const bvh = e._bvh;
     const worldMatrix = state.worlds?.get?.(e.id) ?? matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
     const inverseWorldMatrix = mat4.invert(mat4.create(), worldMatrix);
-    if (bvh && inverseWorldMatrix) {
+    if (!inverseWorldMatrix) continue;
+    const bvhs = e._bvh ? [e._bvh] : (e.mesh && models.get(e.mesh)?.bvhs) || [];
+    for (const bvh of bvhs) {
       pickables.push({ id: e.id, bvh, worldMatrix, inverseWorldMatrix });
     }
   }
@@ -253,6 +255,9 @@ function loadAsset(rel) {
     const bytes = await invoke("asset_read", { path: root, asset: rel });
     const model = parseGltf(bytes);
     const gpu = await uploadModel(renderer.gl, model, textureCache);
+    gpu.bvhs = (model.primitives || [])
+      .filter((p) => p.positions && p.indices)
+      .map((p) => new TriangleBVH(p.positions, p.indices instanceof Uint32Array ? p.indices : new Uint32Array(p.indices)));
     if (root !== state.root) { gpu.dispose(); return null; }
     state.models.set(rel, model);
     for (const w of gpu.warnings) log(`${rel}: ${w}`, "warn");
