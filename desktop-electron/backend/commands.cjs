@@ -5,6 +5,10 @@ const { exportGame } = require("./export-game.cjs");
 const { createAiCommands } = require("./ai.cjs");
 const preview = require("./preview.cjs");
 const backup = require("./backup.cjs");
+const archive = require("./archive.cjs");
+const recovery = require("./recovery.cjs");
+const environment = require("./environment.cjs");
+const assetWorkflow = require("./asset-workflow.cjs");
 
 const text = (v, name, max = 1000) => {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw new Error(`${name} must be text of 1 to ${max} characters`);
@@ -17,7 +21,10 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     project_create: ({ path: root, name }) => project.createProject(root, name),
     project_open: ({ path: root }) => project.openProject(root),
     scene_load: ({ path: root, scene }) => project.loadScene(root, scene),
-    scene_save: ({ path: root, scene, data }) => project.saveScene(root, scene, data),
+    scene_save: ({ path: root, scene, data }) => {
+      project.saveScene(root, scene, data);
+      recovery.clearSnapshot(root, scene); // a saved scene has nothing left to recover
+    },
     scene_missing_assets: ({ path: root, scene }) => project.missingAssets(root, project.loadScene(root, scene)),
     asset_list: ({ path: root }) => project.listAssets(root),
     asset_read: ({ path: root, asset }) => project.readAsset(root, asset),
@@ -39,6 +46,29 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     },
     project_backup: ({ path: root, dest }) => backup.createBackup({ projectRoot: text(root, "path"), dest: text(dest, "destination") }),
     project_restore: ({ zip, dest }) => backup.restoreBackup({ zipPath: text(zip, "backup file", 4000), dest: text(dest, "destination") }),
+    project_archive_export: ({ path: root, dest }) => archive.exportProjectArchive({ projectRoot: text(root, "path"), dest: text(dest, "destination") }),
+    project_archive_open: ({ zip, dest }) => archive.openProjectArchive({ zipPath: text(zip, "archive file", 4000), dest: text(dest, "destination") }),
+    asset_details: ({ path: root }) => assetWorkflow.listAssetDetails(text(root, "path")),
+    scene_place_asset: ({ path: root, scene, asset, position }) => {
+      const next = assetWorkflow.placeAsset(project.loadScene(text(root, "path"), text(scene, "scene", 300)), text(asset, "asset", 500), position);
+      project.saveScene(root, scene, next);
+      return next;
+    },
+    scene_set_environment: ({ path: root, scene, environment: env }) => {
+      const next = environment.setEnvironment(project.loadScene(text(root, "path"), text(scene, "scene", 300)), env);
+      project.saveScene(root, scene, next);
+      return next.environment;
+    },
+    scene_set_material: ({ path: root, scene, entity, material }) => {
+      const next = environment.setMaterial(project.loadScene(text(root, "path"), text(scene, "scene", 300)), entity, material);
+      project.saveScene(root, scene, next);
+      return next.entities.find((e) => e.id === entity).material;
+    },
+    session_begin: ({ path: root }) => recovery.beginSession(text(root, "path")),
+    session_end: ({ path: root }) => recovery.endSession(text(root, "path")),
+    recovery_write: ({ path: root, scene, data }) => recovery.writeSnapshot(text(root, "path"), text(scene, "scene", 300), text(data, "scene data", 50_000_000)),
+    recovery_check: ({ path: root, scene }) => recovery.checkRecovery(text(root, "path"), text(scene, "scene", 300)),
+    recovery_discard: ({ path: root, scene }) => recovery.clearSnapshot(text(root, "path"), text(scene, "scene", 300)),
     diagnostics_recent: ({ limit }) => (diagnostics ? diagnostics.recent(Math.min(Number(limit) || 200, 1000)) : []),
     ...ai,
   };

@@ -9,7 +9,7 @@ const project = require("./project.cjs");
 const { writeZip, readZip } = require("./zip.cjs");
 
 const BACKUP_MANIFEST = "backup.json";
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".cache", ".build", "target", "backups"]);
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".cache", ".build", "target", "backups", ".winter-recovery"]);
 const SKIP_NAMES = new Set([".env", "credentials.json", "secrets.json"]);
 const SKIP_EXTENSIONS = new Set([".key", ".pem", ".p12"]);
 
@@ -121,4 +121,4 @@ function restoreBackup({ zipPath, dest }) {
   return { dest: target, files: info.files.length, name: info.name };
 }
 
-module.exports = { createBackup, restoreBackup, collectProjectFiles, safeEntryName, BACKUP_MANIFEST };
+module.exports = { createBackup, restoreBackup, collectProjectFiles, safeEntryName, sha256, BACKUP_MANIFEST };
