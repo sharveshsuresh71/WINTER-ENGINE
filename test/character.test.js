@@ -130,7 +130,7 @@ test("playback rejects invalid times instead of producing a bad pose", async () 
 });
 
 test("unsupported skeleton size is rejected, not truncated", () => {
-  const fake = { skeleton: { jointCount: MAX_SKIN_JOINTS + 1 }, clip: { duration: 1 }, paletteInto() {}, dispose() {} };
+  const fake = { skeleton: { jointCount: MAX_SKIN_JOINTS + 1 }, skinJointCount: MAX_SKIN_JOINTS + 1, clip: { duration: 1 }, paletteInto() {}, dispose() {} };
   assert.throws(() => new CharacterPlayer(fake), new RegExp(`supports ${MAX_SKIN_JOINTS}`));
 });
 

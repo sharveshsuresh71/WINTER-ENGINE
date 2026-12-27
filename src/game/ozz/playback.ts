@@ -18,7 +18,7 @@ export class CharacterPlayer {
   readonly palette: Float32Array;
 
   constructor(readonly animator: OzzAnimator) {
-    const n = animator.skeleton.jointCount;
+    const n = animator.skinJointCount;
     if (n > MAX_SKIN_JOINTS) {
       throw new RangeError(`skeleton has ${n} joints; the renderer supports ${MAX_SKIN_JOINTS}`);
     }

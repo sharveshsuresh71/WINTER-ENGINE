@@ -161,3 +161,31 @@ test("the engine closure lists every file reached and nothing else", () => {
   assert.ok(closure.files.has("engine/profiler.js"));
   assert.ok(!closure.files.has("vendor/gl-matrix/index.js"));
 });
+
+test("manifest paths always use forward slashes, so the same folder verifies on Windows and elsewhere", () => {
+  const { out } = exportTo(gameProject(), fakeEngine());
+  const manifest = JSON.parse(readFileSync(join(out, exporter.MANIFEST_FILE), "utf8"));
+  assert.ok(manifest.files.length > 5);
+  for (const f of manifest.files) {
+    assert.doesNotMatch(f.path, /\\/, `${f.path} has a backslash`);
+    assert.equal(existsSync(join(out, ...f.path.split("/"))), true, `${f.path} resolves on this platform`);
+  }
+});
+
+test("the checksum message says which hash differs and how big the file is", () => {
+  const { out } = exportTo(gameProject(), fakeEngine());
+  writeFileSync(join(out, "player.js"), "// changed\n");
+  const check = exporter.verifyExport(out);
+  const msg = check.problems.find((p) => /player\.js does not match/.test(p));
+  assert.ok(msg, "the mismatch is reported");
+  assert.match(msg, /manifest [0-9a-f]{12}…, file [0-9a-f]{12}…, \d+ bytes/);
+});
+
+test("a file that is both imported and copied (the Jolt entry) appears once in the manifest", () => {
+  const { out, result } = exportTo(gameProject(), fakeEngine());
+  // The Jolt entry is in both the import closure and the Jolt copy; it must appear exactly once in the manifest.
+  const manifest = JSON.parse(readFileSync(join(out, exporter.MANIFEST_FILE), "utf8"));
+  const jolt = manifest.files.filter((f) => f.path === "engine/vendor/jolt/jolt-physics.js");
+  assert.equal(jolt.length, 1);
+  assert.deepEqual(result.verified, exporter.verifyExport(out).files);
+});

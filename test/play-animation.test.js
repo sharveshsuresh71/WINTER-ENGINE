@@ -64,10 +64,18 @@ test("update() advances the clock and changes the palette the renderer will draw
   anim.dispose();
 });
 
-test("a skin with a different joint count is rejected before any sampling", async () => {
+test("a skin with more joints than the Ozz skeleton is rejected before any sampling", async () => {
   const f = await fixture();
-  const short = { ...f.skin, joints: f.skin.joints.slice(0, JOINTS - 1) };
-  assert.throws(() => PlayAnimation.create(f.runtime, f.skeletonBytes, f.clipBytes, short, f.primitives), /Ozz skeleton has 19 joints; the glTF skin has 18/);
+  const more = { ...f.skin, joints: [...f.skin.joints, f.skin.joints[0]] };
+  assert.throws(() => PlayAnimation.create(f.runtime, f.skeletonBytes, f.clipBytes, more, f.primitives), /Ozz skeleton has 19 joints; the glTF skin has 20/);
+});
+
+test("an Ozz skeleton with extra ancestor joints is accepted, and a skin index past the skin is still refused", async () => {
+  // The Ozz skeleton has 19 joints. A skin with one joint fewer is valid for the count check (the extra Ozz
+  // joint is an ancestor outside the skin), but a primitive that still refers to the missing joint is refused.
+  const f = await fixture();
+  const fewer = { ...f.skin, joints: f.skin.joints.slice(0, JOINTS - 1) };
+  assert.throws(() => PlayAnimation.create(f.runtime, f.skeletonBytes, f.clipBytes, fewer, f.primitives), /outside the 18 joints of the skin/);
 });
 
 test("a skin over the renderer's joint limit is rejected", async () => {

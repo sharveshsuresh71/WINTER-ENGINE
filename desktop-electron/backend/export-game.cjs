@@ -44,13 +44,37 @@ function referencedAssets(scene) {
   return [...refs].sort();
 }
 
-function copyFile(srcRoot, rel, destRoot) {
-  const from = project.resolveInProject(srcRoot, rel);
-  if (!fs.lstatSync(from).isFile()) throw new Error(`${rel} is not a file`);
-  const to = path.join(destRoot, rel);
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.copyFileSync(from, to);
-  return rel.split(path.sep).join("/");
+// Manifest keys always use "/", whatever the platform's separator is.
+function toKey(p) {
+  return p.split(path.sep).join("/");
+}
+
+// Writes each exported file exactly once, from the bytes in memory, and remembers those bytes. The
+// manifest is then built from the same bytes that were written, not from a second read of the disk.
+// Writing a path twice with different bytes is a bug in the exporter, so it throws.
+function makeWriter(target) {
+  const written = new Map();
+  return {
+    written,
+    write(key, data) {
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
+      const prior = written.get(key);
+      if (prior) {
+        if (!prior.equals(buf)) throw new Error(`internal: ${key} was written twice with different contents`);
+        return key;
+      }
+      const to = path.join(target, ...key.split("/"));
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(to, buf);
+      written.set(key, buf);
+      return key;
+    },
+    copy(srcRoot, rel) {
+      const from = project.resolveInProject(srcRoot, rel);
+      if (!fs.lstatSync(from).isFile()) throw new Error(`${rel} is not a file`);
+      return this.write(toKey(rel), fs.readFileSync(from));
+    },
+  };
 }
 
 // Module specifiers in a module: static `import ... from "x"`, `export ... from "x"`, side-effect
@@ -149,7 +173,10 @@ function verifyExport(dir) {
       continue;
     }
     const buf = fs.readFileSync(abs);
-    if (sha256(buf) !== f.sha256) problems.push(`${f.path} does not match its checksum`);
+    const actual = sha256(buf);
+    if (actual !== f.sha256) {
+      problems.push(`${f.path} does not match its checksum (manifest ${f.sha256.slice(0, 12)}…, file ${actual.slice(0, 12)}…, ${buf.length} bytes, manifest says ${f.bytes ?? "?"})`);
+    }
   }
   for (const rel of listFiles(dir)) {
     if (rel !== MANIFEST_FILE && !listed.has(rel)) problems.push(`${rel} is in the folder but not in the manifest`);
@@ -224,40 +251,29 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
   const target = path.resolve(dest);
   if (fs.existsSync(target) && fs.readdirSync(target).length > 0) throw new Error("the export folder is not empty");
   fs.mkdirSync(target, { recursive: true });
+  const out = makeWriter(target);
 
-  const files = [];
-  files.push(copyFile(projectRoot, scenePath, target));
-  for (const rel of referencedAssets(scene)) files.push(copyFile(projectRoot, rel, target));
-  for (const [rel, text] of closure.files) {
-    const to = path.join(target, "engine", ...rel.split("/"));
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.writeFileSync(to, text);
-    files.push(`engine/${rel}`);
-  }
-  // Jolt's JavaScript files are copied with Node-only imports removed; the WASM files are copied as they are.
+  out.copy(projectRoot, scenePath);
+  for (const rel of referencedAssets(scene)) out.copy(projectRoot, rel);
+  for (const [rel, text] of closure.files) out.write(`engine/${rel}`, text);
+  // Jolt's JavaScript files are written with Node-only imports removed; the WASM files are copied as they are.
+  // The entry file is already written by the closure above, with the same bytes, so the writer skips it.
   for (const name of fs.readdirSync(joltDir)) {
     const from = path.join(joltDir, name);
     if (!fs.lstatSync(from).isFile()) continue;
-    const to = path.join(target, "engine", ...JOLT_DIR.split("/"), name);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    if (name.endsWith(".js")) fs.writeFileSync(to, stripNodeImports(fs.readFileSync(from, "utf8")));
-    else fs.copyFileSync(from, to);
-    const rel = `engine/${JOLT_DIR}/${name}`;
-    if (!files.includes(rel)) files.push(rel);
+    const key = `engine/${JOLT_DIR}/${name}`;
+    const bytes = name.endsWith(".js") ? stripNodeImports(fs.readFileSync(from, "utf8")) : fs.readFileSync(from);
+    out.write(key, bytes);
   }
-  for (const f of PLAYER_FILES) {
-    fs.writeFileSync(path.join(target, f), pagePlayer[f]);
-    files.push(f);
-  }
+  for (const f of PLAYER_FILES) out.write(f, pagePlayer[f]);
   // The scene's visual settings are checked here, so a bad value stops the export rather than the player.
   const env = environment.normalizeEnvironment(scene.environment ?? {});
   const meta = { name: manifest.name, formatVersion: 2, defaultScene: scenePath, environment: env, exportedAt: new Date().toISOString() };
-  fs.writeFileSync(path.join(target, "game.json"), JSON.stringify(meta, null, 2));
-  files.push("game.json");
+  out.write("game.json", JSON.stringify(meta, null, 2));
 
-  const sorted = [...new Set(files)].sort();
+  const sorted = [...out.written.keys()].sort();
   const manifestEntries = sorted.map((p) => {
-    const buf = fs.readFileSync(path.join(target, ...p.split("/")));
+    const buf = out.written.get(p);
     return { path: p, bytes: buf.length, sha256: sha256(buf) };
   });
   fs.writeFileSync(path.join(target, MANIFEST_FILE), JSON.stringify({ formatVersion: 1, files: manifestEntries }, null, 2));

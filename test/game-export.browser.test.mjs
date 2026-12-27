@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, dirname, extname } from 'node:path';
+import { join, dirname, extname, relative, sep } from 'node:path';
+import { readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -15,6 +16,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const script = join(root, 'scripts', 'export-game.mjs');
 const outDir = mkdtempSync(join(tmpdir(), 'winter-export-'));
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm', '.glb': 'model/gltf-binary' };
+
+function walkFiles(dir) {
+  return readdirSync(dir).flatMap(e => {
+    const p = join(dir, e);
+    return statSync(p).isDirectory() ? walkFiles(p) : [p];
+  });
+}
 
 let server, browser, page, exportRun;
 
@@ -46,7 +54,13 @@ test('the export succeeds and writes a page, the engine, assets and a manifest',
 
 test('every exported file matches its manifest checksum', () => {
   const manifest = JSON.parse(readFileSync(join(outDir, 'GAME_MANIFEST.json'), 'utf8'));
-  assert.ok(manifest.files.length > 300, `expected a full engine export, got ${manifest.files.length} files`);
+  // Every file the engine build produced must be in the export. A fixed count goes stale when the
+  // engine grows or shrinks, so the check compares against the build output itself.
+  const listed = new Set(manifest.files.map(f => f.path));
+  const built = walkFiles(join(root, 'dist')).map(p => 'dist/' + relative(join(root, 'dist'), p).split(sep).join('/'));
+  assert.ok(built.length > 0, 'the engine build output dist/ is empty; run npm run build:winter first');
+  const notExported = built.filter(p => !listed.has(p));
+  assert.deepEqual(notExported, [], `built engine files missing from the export`);
   for (const f of manifest.files) {
     const hash = createHash('sha256').update(readFileSync(join(outDir, f.path))).digest('hex');
     assert.equal(hash, f.sha256, `${f.path} differs from the manifest`);

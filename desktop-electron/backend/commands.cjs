@@ -101,6 +101,7 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       return debugTimings().writeCrashReport(err, typeof context === "string" ? context.slice(0, 200) : "");
     },
     session_begin: ({ path: root }) => recovery.beginSession(text(root, "path")),
+    session_touch: ({ path: root }) => recovery.touchSession(text(root, "path")),
     session_end: ({ path: root }) => recovery.endSession(text(root, "path")),
     recovery_write: ({ path: root, scene, data }) => recovery.writeSnapshot(text(root, "path"), text(scene, "scene", 300), text(data, "scene data", 50_000_000)),
     recovery_check: ({ path: root, scene }) => recovery.checkRecovery(text(root, "path"), text(scene, "scene", 300)),

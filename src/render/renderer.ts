@@ -120,12 +120,36 @@ export class Renderer {
   private post?: PostProcess;
   private postSettings?: PostSettings;
   private frameCamera?: PerspectiveCamera;
+  private postSamples = 4;
+  // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
+  // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
+  // the application, which owns the meshes and textures and must upload them again.
+  private lost = false;
+  private readonly restoreListeners = new Set<() => void>();
+  private readonly handleContextLost = (e: Event): void => {
+    e.preventDefault();   // without this the browser never sends webglcontextrestored
+    this.lost = true;
+  };
+  private readonly handleContextRestored = (): void => {
+    this.rebuildAfterRestore();
+  };
 
   constructor(canvas: HTMLCanvasElement, options: { antialias?: boolean } = {}) {
     const gl = canvas.getContext("webgl2", { antialias: options.antialias ?? true, depth: true });
     if (!gl) throw new Error("WebGL 2 is not available in this browser or GPU driver.");
     this.gl = gl;
     this.canvas = canvas;
+    this.buildGlState();
+    canvas.addEventListener("webglcontextlost", this.handleContextLost, false);
+    canvas.addEventListener("webglcontextrestored", this.handleContextRestored, false);
+    gl.enable(gl.DEPTH_TEST);
+    this.resize();
+  }
+
+  // Creates the shader program, its uniform locations and the default texture. Used at construction and
+  // again after a context restore, because the old handles are gone.
+  private buildGlState(): void {
+    const gl = this.gl;
     this.program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
     this.uniforms = {};
     for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin", "uInstanced", "uHdrOutput"]) {
@@ -137,8 +161,40 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, white);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
     this.defaultTexture = white;
+  }
+
+  // Runs after the browser restores a lost context. Rebuilds the renderer's objects, drops the shadow map
+  // (its textures are gone; the caller sets it again), and tells every listener.
+  private rebuildAfterRestore(): void {
+    if (this.disposed) return;
+    const gl = this.gl;
+    this.buildGlState();
     gl.enable(gl.DEPTH_TEST);
-    this.resize();
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.post = this.postSettings ? new PostProcess(gl, { samples: this.postSamples }) : undefined;
+    this.shadowMap = undefined;
+    this.lost = false;
+    for (const listener of [...this.restoreListeners]) {
+      try {
+        listener();
+      } catch (err) {
+        console.error("Renderer restore listener failed", err);
+      }
+    }
+  }
+
+  /** True between a context loss and its restore. Nothing is drawn while true. */
+  isContextLost(): boolean {
+    return this.lost;
+  }
+
+  /**
+   * Calls `listener` after the context is restored. Upload meshes, textures and the shadow map again here,
+   * because their GL handles were lost. Returns a function that removes the listener.
+   */
+  onContextRestored(listener: () => void): () => void {
+    this.restoreListeners.add(listener);
+    return () => this.restoreListeners.delete(listener);
   }
 
   /**
@@ -149,6 +205,9 @@ export class Renderer {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.canvas.removeEventListener("webglcontextlost", this.handleContextLost, false);
+    this.canvas.removeEventListener("webglcontextrestored", this.handleContextRestored, false);
+    this.restoreListeners.clear();
     this.post?.dispose();
     this.post = undefined;
     this.gl.deleteProgram(this.program);
@@ -203,7 +262,8 @@ export class Renderer {
       this.postSettings = undefined;
       return;
     }
-    if (!this.post) this.post = new PostProcess(this.gl, { samples: options.samples ?? 4 });
+    this.postSamples = options.samples ?? 4;
+    if (!this.post) this.post = new PostProcess(this.gl, { samples: this.postSamples });
     this.postSettings = { ...settings };
   }
 
@@ -221,6 +281,7 @@ export class Renderer {
   // Clears and sets per-frame state. Call before any drawMesh for a frame.
   beginFrame(camera: PerspectiveCamera, light: DirectionalLight): void {
     this.assertAlive();
+    if (this.lost) return;
     const gl = this.gl;
     camera.aspect = this.canvas.width / Math.max(1, this.canvas.height);
     camera.update();
@@ -266,6 +327,7 @@ export class Renderer {
   // Draws a mesh unless its transformed bounds lie fully outside the frustum.
   drawMesh(mesh: Mesh, model: Mat4, material: Material): boolean {
     this.assertAlive();
+    if (this.lost) return false;
     const visible = aabbInFrustum(this.frustumPlanes, ...transformedBounds(model, mesh.min, mesh.max));
     if (!visible) {
       this.stats.culled++;
@@ -295,6 +357,7 @@ export class Renderer {
    */
   drawInstanced(mesh: InstancedMesh, material: Material): boolean {
     this.assertAlive();
+    if (this.lost) return false;
     if (mesh.instanceCount === 0) return false;
     const gl = this.gl;
     gl.uniform1i(this.uniforms.uInstanced, 1);
@@ -330,6 +393,7 @@ export class Renderer {
 
   endFrame(): FrameStats {
     this.assertAlive();
+    if (this.lost) return { ...this.stats };
     if (this.post && this.postSettings && this.frameCamera) {
       const cam = this.frameCamera;
       this.post.compose(

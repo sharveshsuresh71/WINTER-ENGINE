@@ -150,6 +150,7 @@ window.addEventListener("winter:project", async (e) => {
   current.root = e.detail.root;
   current.scenePath = e.detail.scenePath;
   await call("session_begin", { path: current.root }).catch(() => {});
+  startHeartbeat();
   const snapshot = await call("recovery_check", { path: current.root, scene: current.scenePath }).catch(() => null);
   if (snapshot) showRecovery(snapshot);
   refreshAssets();
@@ -167,7 +168,18 @@ window.addEventListener("winter:dirty", (e) => {
   }, 2000);
 });
 
+// The session heartbeat tells a later open that this editor is still running. Without it, a crashed
+// editor whose process id was reused would look alive. The timer stops when the page is hidden.
+let heartbeatTimer = null;
+function startHeartbeat() {
+  clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(() => {
+    if (current.root) call("session_touch", { path: current.root }).catch(() => {});
+  }, 10000);
+}
+
 window.addEventListener("pagehide", () => {
+  clearInterval(heartbeatTimer);
   if (current.root) call("session_end", { path: current.root }).catch(() => {});
 });
 

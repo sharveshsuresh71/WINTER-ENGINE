@@ -37,22 +37,44 @@ function processAlive(pid) {
   }
 }
 
+// How long a session may go without a heartbeat before it counts as dead. The editor refreshes the
+// heartbeat every few seconds, so a longer silence means the editor stopped running even if its
+// process id now belongs to some other program (process ids are reused, most often on Windows).
+const STALE_MS = 30_000;
+
+function readLock(lock) {
+  try {
+    return JSON.parse(fs.readFileSync(lock, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 // Called when the project opens. Returns { unclean } where unclean means a previous session did not end.
-function beginSession(root, { pid = process.pid } = {}) {
+// A previous session is unclean when its process is gone, or when its heartbeat has stopped.
+function beginSession(root, { pid = process.pid, now = Date.now(), staleMs = STALE_MS } = {}) {
   project.openProject(root);
   const lock = path.join(dirOf(root), LOCK);
   let unclean = false;
   if (fs.existsSync(lock)) {
-    let owner = null;
-    try {
-      owner = JSON.parse(fs.readFileSync(lock, "utf8")).pid;
-    } catch {
-      owner = null;
-    }
-    unclean = !processAlive(owner) && owner !== pid;
+    const prior = readLock(lock);
+    const owner = prior ? prior.pid : null;
+    const beat = prior && Date.parse(prior.heartbeatAt);
+    const stale = Number.isFinite(beat) && now - beat > staleMs;
+    unclean = owner !== pid && (!processAlive(owner) || stale);
   }
-  writeAtomic(lock, JSON.stringify({ pid, startedAt: new Date().toISOString() }));
+  writeAtomic(lock, JSON.stringify({ pid, startedAt: new Date(now).toISOString(), heartbeatAt: new Date(now).toISOString() }));
   return { unclean };
+}
+
+// Called periodically while the editor has the project open. Refreshes the heartbeat only for the
+// session that owns the lock, so a second editor cannot keep a dead one looking alive.
+function touchSession(root, { pid = process.pid, now = Date.now() } = {}) {
+  const lock = path.join(dirOf(root), LOCK);
+  const prior = readLock(lock);
+  if (!prior || prior.pid !== pid) return { touched: false };
+  writeAtomic(lock, JSON.stringify({ ...prior, heartbeatAt: new Date(now).toISOString() }));
+  return { touched: true };
 }
 
 // Called on a clean close. Removes the lock; a snapshot stays until it is restored or discarded.
@@ -95,4 +117,4 @@ function clearSnapshot(root, scenePath) {
   fs.rmSync(path.join(dirOf(root), snapshotName(scenePath)), { force: true });
 }
 
-module.exports = { beginSession, endSession, writeSnapshot, checkRecovery, clearSnapshot, processAlive, snapshotName, DIR };
+module.exports = { beginSession, touchSession, endSession, STALE_MS, writeSnapshot, checkRecovery, clearSnapshot, processAlive, snapshotName, DIR };
