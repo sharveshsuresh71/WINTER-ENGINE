@@ -1,0 +1,73 @@
+{
+  "generatedAt": "2026-12-27T12:13:35.076Z",
+  "automatedSteps": 12,
+  "automatedPassed": true,
+  "steps": [
+    {
+      "name": "create project",
+      "ok": true,
+      "detail": "project at /tmp/winter-tda-accept-b56P4l/AcceptanceGame"
+    },
+    {
+      "name": "import assets",
+      "ok": true,
+      "detail": "assets/hero.glb (mesh)"
+    },
+    {
+      "name": "create scene with a player, a body and a terrain",
+      "ok": true,
+      "detail": "2 entities"
+    },
+    {
+      "name": "place a mesh asset into the scene",
+      "ok": true,
+      "detail": "3 entities after placing"
+    },
+    {
+      "name": "set lighting and a material",
+      "ok": true,
+      "detail": "environment and material saved"
+    },
+    {
+      "name": "edit the terrain and check it is the same after reload",
+      "ok": true,
+      "detail": "32x32 grid, edit persisted"
+    },
+    {
+      "name": "save and load gameplay state",
+      "ok": true,
+      "detail": "slot1 round-trips"
+    },
+    {
+      "name": "run a sandboxed script on the gameplay state",
+      "ok": true,
+      "detail": "script returned a valid state"
+    },
+    {
+      "name": "export the game and verify it",
+      "ok": true,
+      "detail": "19 files, all checksums match"
+    },
+    {
+      "name": "backup, then restore into a new folder",
+      "ok": true,
+      "detail": "4 files restored"
+    },
+    {
+      "name": "export a project archive and reopen it",
+      "ok": true,
+      "detail": "reopened as Acceptance Game"
+    },
+    {
+      "name": "crash recovery offers unsaved work after an unclean exit",
+      "ok": true,
+      "detail": "unsaved work offered, then cleared"
+    }
+  ],
+  "notRun": [
+    "Launching the packaged desktop app and driving it by hand",
+    "Loading the exported game in Chromium (needs Chrome and a built engine)",
+    "Windows installer build and launch (needs a Windows machine)"
+  ],
+  "complete": false
+}

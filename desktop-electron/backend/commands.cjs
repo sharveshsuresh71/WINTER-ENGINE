@@ -11,14 +11,22 @@ const environment = require("./environment.cjs");
 const assetWorkflow = require("./asset-workflow.cjs");
 const gameplayState = require("./gameplay-state.cjs");
 const scriptSandbox = require("./script-sandbox.cjs");
+const terrain = require("./terrain.cjs");
+const debugPanel = require("./debug-panel.cjs");
 
 const text = (v, name, max = 1000) => {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw new Error(`${name} must be text of 1 to ${max} characters`);
   return v;
 };
 
-function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport }) {
+function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport, tracker, logDir }) {
   const ai = createAiCommands({ settingsPath, secrets, fetchImpl });
+  let panel = null;
+  const debugTimings = () => {
+    if (!panel) panel = debugPanel.createDebugPanel({ diagnostics, tracker: tracker ?? null, logDir: logDir ?? (diagnostics ? require("path").dirname(diagnostics.file) : ".") });
+    return panel;
+  };
+  const debugSnapshot = () => debugTimings().snapshot();
   const handlers = {
     project_create: ({ path: root, name }) => project.createProject(root, name),
     project_open: ({ path: root }) => project.openProject(root),
@@ -70,6 +78,28 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     gameplay_save_read: ({ path: root, slot }) => gameplayState.readSave(text(root, "path"), text(slot, "slot", 64)),
     gameplay_save_list: ({ path: root }) => gameplayState.listSaves(text(root, "path")),
     script_run: ({ source, state, timeoutMs }) => scriptSandbox.runScript({ source: text(source, "script", 20000), state, timeoutMs }),
+    terrain_add: ({ path: root, scene, name, definition }) => {
+      const next = terrain.addTerrain(project.loadScene(text(root, "path"), text(scene, "scene", 300)), text(name, "name", 120), definition);
+      project.saveScene(root, scene, next);
+      return next;
+    },
+    terrain_edit: ({ path: root, scene, entity, edit }) => {
+      const next = terrain.addEdit(project.loadScene(text(root, "path"), text(scene, "scene", 300)), entity, edit);
+      project.saveScene(root, scene, next);
+      return next.entities.find((e) => e.id === entity).terrain.edits.length;
+    },
+    terrain_build: ({ path: root, scene, entity }) => {
+      const e = project.loadScene(text(root, "path"), text(scene, "scene", 300)).entities.find((x) => x.id === entity);
+      if (!e || !e.terrain) throw new Error(`entity ${entity} is not terrain`);
+      const built = terrain.buildTerrain(e.terrain);
+      return { resolution: built.resolution, heights: Array.from(built.heights), materials: Array.from(built.materials) };
+    },
+    diagnostics_snapshot: () => { if (!diagnostics) throw new Error("diagnostics are not configured"); return debugSnapshot(); },
+    diagnostics_timing: ({ label, ms }) => { debugTimings().record(text(label, "label", 120), Number(ms)); return true; },
+    crash_report_write: ({ context, message }) => {
+      const err = new Error(text(message, "message", 2000));
+      return debugTimings().writeCrashReport(err, typeof context === "string" ? context.slice(0, 200) : "");
+    },
     session_begin: ({ path: root }) => recovery.beginSession(text(root, "path")),
     session_end: ({ path: root }) => recovery.endSession(text(root, "path")),
     recovery_write: ({ path: root, scene, data }) => recovery.writeSnapshot(text(root, "path"), text(scene, "scene", 300), text(data, "scene data", 50_000_000)),
