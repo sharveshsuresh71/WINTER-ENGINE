@@ -12,6 +12,8 @@ import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession } from "./engine/game/runtime/play-session.js";
 import { KeyboardInput, orbitPosition, smoothFollow } from "./controls.js";
 import { GameRuntime } from "./runtime.js";
+import { buildTerrainMeshData } from "./terrain.js";
+import { loadFromStorage, saveToStorage, setCheckpoint, addItem, removeItem, respawnPoint } from "./gameplay-state.js";
 
 const GRAVITY = [0, -9.81, 0];
 const SHADOW_SIZE = { low: 512, medium: 1024, high: 2048 };
@@ -34,6 +36,7 @@ const textureCache = new Map();
 const models = new Map();
 const images = new Map();
 const resolvedImages = new Map();
+const terrains = new Map();
 let quad = null;
 
 const keyboard = new KeyboardInput();
@@ -146,6 +149,12 @@ function frameCamera(scene, worlds) {
   for (const e of scene.entities) {
     const m = worlds.get(e.id);
     for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], m[12 + i]); hi[i] = Math.max(hi[i], m[12 + i]); }
+    if (e.terrain) {
+      const [sx, sz] = e.terrain.size;
+      lo[0] = Math.min(lo[0], m[12]); hi[0] = Math.max(hi[0], m[12] + sx);
+      lo[1] = Math.min(lo[1], m[13]); hi[1] = Math.max(hi[1], m[13] + e.terrain.height);
+      lo[2] = Math.min(lo[2], m[14]); hi[2] = Math.max(hi[2], m[14] + sz);
+    }
   }
   if (!Number.isFinite(lo[0])) { lo = [0, 0, 0]; hi = [0, 0, 0]; }
   const centre = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
@@ -191,12 +200,32 @@ async function start() {
   const textures = [...new Set(scene.entities.filter((e) => !e.mesh && e.texture).map((e) => e.texture))];
   for (const rel of meshes) models.set(rel, await loadModel(rel));
   for (const rel of textures) resolvedImages.set(rel, await loadImage(rel));
+  for (const e of scene.entities) {
+    if (e.terrain) {
+      const data = buildTerrainMeshData(e.terrain);
+      terrains.set(e.id, { mesh: createMesh(renderer.gl, data), data });
+    }
+  }
   quad = createMesh(renderer.gl, verticalQuad());
 
   // Physics and the player character. A failed start stops the game with the reason shown.
+  const saveKey = `winter-save:${game.name}`;
+  const loadedSave = loadFromStorage(window.localStorage, saveKey);
+  let gameplayState = loadedSave.state;
   const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY });
   const runtime = new GameRuntime(session);
-  window.addEventListener("pagehide", () => { runtime.dispose(); session.stop(); shadowMap?.dispose(); });
+  const persistState = () => {
+    try { saveToStorage(window.localStorage, saveKey, gameplayState); } catch { /* ignore storage quota errors */ }
+  };
+  window.__winterGameplay = {
+    getState: () => structuredClone(gameplayState),
+    setCheckpoint: (id, pos) => { gameplayState = setCheckpoint(gameplayState, id, pos); persistState(); return gameplayState; },
+    addItem: (id, count = 1) => { gameplayState = addItem(gameplayState, id, count); persistState(); return gameplayState; },
+    removeItem: (id, count = 1) => { gameplayState = removeItem(gameplayState, id, count); persistState(); return gameplayState; },
+    respawnPoint: (fallback = [0, 0, 0]) => respawnPoint(gameplayState, fallback),
+    save: persistState,
+  };
+  window.addEventListener("pagehide", () => { persistState(); runtime.dispose(); session.stop(); shadowMap?.dispose(); });
   const hasCharacter = session.characterEntityId !== null;
   say(`${game.name}: ${scene.entities.length} entities, ${session.bodyCount} physics bodies${hasCharacter ? "" : ", no player character"}`);
   // Machine-readable state for tests and tools: physics bodies, frames run, ground state and landings.
@@ -227,6 +256,8 @@ async function start() {
       for (const e of scene.entities) {
         const gpu = e.mesh ? models.get(e.mesh) : null;
         if (gpu) for (const p of gpu.primitives) casters.push({ mesh: p.mesh, model: worlds.get(e.id) });
+        const terrainGpu = e.terrain ? terrains.get(e.id) : null;
+        if (terrainGpu) casters.push({ mesh: terrainGpu.mesh, model: worlds.get(e.id) });
       }
       shadowMap.render(casters, lvp);
       renderer.setShadowMap(shadowMap, lvp);
@@ -252,6 +283,14 @@ async function start() {
             metallic: p.metallic, roughness: p.roughness, emissive: p.emissive,
           });
         }
+      } else if (e.terrain && terrains.has(e.id)) {
+        const tex = e.texture && resolvedImages.has(e.texture) ? resolvedImages.get(e.texture) : undefined;
+        renderer.drawMesh(terrains.get(e.id).mesh, m, {
+          color: tex ? [1, 1, 1] : [0.42, 0.55, 0.34],
+          texture: tex,
+          roughness: 0.9,
+          metallic: 0.0,
+        });
       } else if (e.texture && resolvedImages.has(e.texture)) {
         renderer.drawMesh(quad, m, { color: [1, 1, 1], texture: resolvedImages.get(e.texture) });
       }

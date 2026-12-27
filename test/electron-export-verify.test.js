@@ -147,6 +147,8 @@ test("a player page that already has an import map is refused rather than double
   writeFileSync(join(badPlayer, "player.js"), "export {};\n");
   writeFileSync(join(badPlayer, "controls.js"), "export {};\n");
   writeFileSync(join(badPlayer, "runtime.js"), "export {};\n");
+  writeFileSync(join(badPlayer, "terrain.js"), "export {};\n");
+  writeFileSync(join(badPlayer, "gameplay-state.js"), "export {};\n");
   const out = join(tempDir("twomaps"), "build");
   assert.throws(
     () => exporter.exportGame({ projectRoot: gameProject(), dest: out, engineDir: fakeEngine(), playerDir: badPlayer }),

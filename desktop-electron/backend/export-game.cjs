@@ -25,7 +25,7 @@ const REQUIRED_ENGINE_FILES = [
 const JOLT_DIR = "vendor/jolt";
 const JOLT_ENTRY = `${JOLT_DIR}/jolt-physics.js`;
 const IMPORT_MAP = { "jolt-physics": `./engine/${JOLT_ENTRY}` };
-const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js"];
+const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js", "terrain.js", "gameplay-state.js"];
 const MANIFEST_FILE = "export-manifest.json";
 const BARE_IMPORTS_OK = new Set(Object.keys(IMPORT_MAP));
 

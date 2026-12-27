@@ -9,6 +9,7 @@ import { uploadModel } from "./engine/render/model.js";
 import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
+import { screenRay, pickSceneEntities } from "./engine/game/runtime/picking.js";
 import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
 import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
@@ -154,10 +155,41 @@ const imageFailed = new Set();
 let imageQuad = null;
 const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
 let yaw = 0.6, pitch = 0.35, distance = 8, centre = [0, 0, 0];
-let dragging = false, lastX = 0, lastY = 0;
+let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
 
-canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); requestRender(); });
-canvas.addEventListener("pointerup", () => { dragging = false; });
+function pickAtPointer(clientX, clientY) {
+  if (typeof isPlaying === "function" && isPlaying()) return;
+  if (!state.scene || !Array.isArray(state.scene.entities)) return;
+  const rect = canvas.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return;
+  const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const ndcY = 1 - ((clientY - rect.top) / rect.height) * 2;
+  if (Math.abs(ndcX) > 1 || Math.abs(ndcY) > 1) return;
+  updateCamera();
+  const invVP = mat4.invert(mat4.create(), camera.viewProjection);
+  if (!invVP) return;
+  const ray = screenRay(invVP, ndcX, ndcY);
+  const pickables = [];
+  for (const e of state.scene.entities) {
+    if (e.visible === false || e.pickable === false) continue;
+    const bvh = e._bvh;
+    const worldMatrix = state.worlds?.get?.(e.id) ?? matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
+    const inverseWorldMatrix = mat4.invert(mat4.create(), worldMatrix);
+    if (bvh && inverseWorldMatrix) {
+      pickables.push({ id: e.id, bvh, worldMatrix, inverseWorldMatrix });
+    }
+  }
+  const hit = pickSceneEntities(pickables, ray);
+  state.selected = hit ? hit.entityId : null;
+  if (typeof refreshAll === "function") refreshAll();
+}
+
+canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY; canvas.setPointerCapture(e.pointerId); requestRender(); });
+canvas.addEventListener("pointerup", (e) => {
+  const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+  dragging = false;
+  if (moved < 4) pickAtPointer(e.clientX, e.clientY);
+});
 canvas.addEventListener("pointermove", (e) => {
   if (!dragging) return;
   yaw -= (e.clientX - lastX) * 0.01;
