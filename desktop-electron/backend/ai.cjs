@@ -217,18 +217,91 @@ function writeProjectFiles(root, input, approved) {
 }
 
 // Tools the Rust build defines but this build has not ported yet. They get a clear message, not "unknown".
+const terrain = require("./terrain.cjs");
+const { referencedAssets } = require("./export-game.cjs");
+
 const PLANNED_TOOLS = [
-  "inspect_project", "list_scenes", "inspect_scene", "find_entities", "inspect_entity", "inspect_assets",
-  "check_missing_assets", "validate_scene", "get_diagnostics", "list_tools", "create_entity", "delete_entity",
+  "inspect_project", "list_scenes", "find_entities", "inspect_entity", "inspect_assets",
+  "validate_scene", "get_diagnostics", "delete_entity",
   "set_transform", "set_component", "save_scene", "rename_entity", "duplicate_entity", "run_build",
   "run_tests", "overwrite_asset", "modify_project_config",
 ];
+
+function inspectSceneTool(root, input) {
+  if (!input || typeof input.scene !== "string" || !input.scene) {
+    return { ok: false, error: "scene path is required" };
+  }
+  const full = project.resolveInProject(root, input.scene);
+  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
+  return { ok: true, scene };
+}
+
+function checkMissingAssetsTool(root, input) {
+  if (!input || typeof input.scene !== "string" || !input.scene) {
+    return { ok: false, error: "scene path is required" };
+  }
+  const full = project.resolveInProject(root, input.scene);
+  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
+  const missing = [];
+  for (const rel of referencedAssets(scene)) {
+    try {
+      const p = project.resolveInProject(root, rel);
+      if (!fs.existsSync(p)) missing.push(rel);
+    } catch {
+      missing.push(rel);
+    }
+  }
+  return { ok: true, missing };
+}
+
+function createEntityTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "create_entity requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.name !== "string" || !input.name.trim()) {
+    return { ok: false, error: "scene and name are required" };
+  }
+  const full = project.resolveInProject(root, input.scene);
+  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
+  const id = scene.nextId ?? 1;
+  const entity = {
+    id,
+    name: input.name.trim(),
+    parent: input.parent ?? null,
+    transform: input.transform ?? { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
+  };
+  scene.entities.push(entity);
+  scene.nextId = id + 1;
+  fs.writeFileSync(full, JSON.stringify(scene, null, 2));
+  return { ok: true, entity };
+}
+
+function addTerrainTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "add_terrain requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.name !== "string") {
+    return { ok: false, error: "scene and name are required" };
+  }
+  const full = project.resolveInProject(root, input.scene);
+  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
+  const next = terrain.addTerrain(scene, input.name, {
+    size: input.size ?? [64, 64],
+    resolution: input.resolution ?? 33,
+    height: input.height ?? 16,
+    seed: input.seed ?? 0,
+  });
+  fs.writeFileSync(full, JSON.stringify(next, null, 2));
+  const created = next.entities[next.entities.length - 1];
+  return { ok: true, entity: created };
+}
 
 function executeTool(root, name, argsJson, approved) {
   try {
     const input = argsJson ? JSON.parse(argsJson) : {};
     if (name === "read_project_file") return readProjectFile(root, input);
     if (name === "write_project_file") return writeProjectFiles(root, input, approved === true);
+    if (name === "list_tools") return { ok: true, tools: TOOLS };
+    if (name === "inspect_scene") return inspectSceneTool(root, input);
+    if (name === "check_missing_assets") return checkMissingAssetsTool(root, input);
+    if (name === "create_entity") return createEntityTool(root, input, approved === true);
+    if (name === "add_terrain") return addTerrainTool(root, input, approved === true);
     if (PLANNED_TOOLS.includes(name)) return { ok: false, error: `${name} is not available yet` };
     return { ok: false, error: `unknown tool ${name}` };
   } catch (err) {

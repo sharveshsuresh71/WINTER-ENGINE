@@ -149,7 +149,37 @@ test("write tool refuses duplicate paths and symlink escapes", (t) => {
 });
 
 test("tools that are not ported yet say so clearly", () => {
-  const r = ai.executeTool("/tmp", "inspect_scene", "{}", false);
+  const r = ai.executeTool("/tmp", "run_build", "{}", false);
   assert.equal(r.ok, false);
   assert.match(r.error, /not available yet/);
+});
+
+test("real AI engine tools inspect scenes, create entities, add terrain, and check missing assets", () => {
+  const root = tempDir("ai-tools");
+  project.createProject(root, "AiDemo");
+
+  const toolsRes = ai.executeTool(root, "list_tools", "{}", false);
+  assert.equal(toolsRes.ok, true);
+  assert.ok(Array.isArray(toolsRes.tools));
+
+  const denied = ai.executeTool(root, "create_entity", JSON.stringify({ scene: "scenes/main.scene.json", name: "Hero" }), false);
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /approval/i);
+
+  const created = ai.executeTool(root, "create_entity", JSON.stringify({ scene: "scenes/main.scene.json", name: "Hero" }), true);
+  assert.equal(created.ok, true);
+  assert.equal(created.entity.name, "Hero");
+
+  const terr = ai.executeTool(root, "add_terrain", JSON.stringify({ scene: "scenes/main.scene.json", name: "Ground" }), true);
+  assert.equal(terr.ok, true);
+  assert.ok(terr.entity.terrain);
+
+  const inspected = ai.executeTool(root, "inspect_scene", JSON.stringify({ scene: "scenes/main.scene.json" }), false);
+  assert.equal(inspected.ok, true);
+  assert.ok(inspected.scene.entities.some((e) => e.name === "Hero"));
+  assert.ok(inspected.scene.entities.some((e) => e.name === "Ground"));
+
+  const missing = ai.executeTool(root, "check_missing_assets", JSON.stringify({ scene: "scenes/main.scene.json" }), false);
+  assert.equal(missing.ok, true);
+  assert.deepEqual(missing.missing, []);
 });
