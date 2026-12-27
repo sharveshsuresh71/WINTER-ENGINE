@@ -122,6 +122,8 @@ function markDirty(label = "Edit") {
   }
   state.dirty = true;
   state.worldDirty = true;
+  // Lets the Tools panel keep a crash-recovery snapshot of unsaved work (features.js).
+  window.dispatchEvent(new CustomEvent("winter:dirty", { detail: { root: state.root, scenePath: state.scenePath, scene: state.scene } }));
   refreshAll();
 }
 
@@ -676,7 +678,13 @@ async function openRoot(path) {
   refreshAll();
   log(`Opened "${manifest.name}" with ${scene.entities.length} entities`);
   invoke("recent_add", { path, name: manifest.name }).catch(() => {});
+  window.dispatchEvent(new CustomEvent("winter:project", { detail: { root: path, scenePath: manifest.defaultScene } }));
 }
+
+// The Tools panel asks for a reload after it changes project files on disk.
+window.addEventListener("winter:reload", () => {
+  if (state.root) openRoot(state.root).catch((err) => log(`Reload failed: ${err}`, "error"));
+});
 
 async function openThreejsProject(root, manifest) {
   state.root = root;

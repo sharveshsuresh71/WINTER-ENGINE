@@ -6,12 +6,16 @@ import { PerspectiveCamera } from "./engine/render/camera.js";
 import { parseGltf } from "./engine/render/gltf.js";
 import { uploadModel } from "./engine/render/model.js";
 import { createMesh, loadTexture } from "./engine/render/gl.js";
+import { DirectionalShadowMap } from "./engine/render/shadow.js";
+import { lightViewProjection } from "./engine/render/demo.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession } from "./engine/game/runtime/play-session.js";
 import { KeyboardInput, orbitPosition, smoothFollow } from "./controls.js";
 import { GameRuntime } from "./runtime.js";
 
 const GRAVITY = [0, -9.81, 0];
+const SHADOW_SIZE = { low: 512, medium: 1024, high: 2048 };
+const SHADOW_HALF_EXTENT = 30; // metres around the camera target covered by the shadow map
 const CAMERA_FOLLOW_RATE = 8; // per second; higher follows more tightly
 
 const status = document.getElementById("status");
@@ -26,7 +30,6 @@ window.addEventListener("unhandledrejection", (e) => fail(e.reason));
 const canvas = document.getElementById("view");
 const renderer = new Renderer(canvas);
 const camera = new PerspectiveCamera();
-const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
 const textureCache = new Map();
 const models = new Map();
 const images = new Map();
@@ -155,6 +158,22 @@ async function start() {
   const scene = await getJson(game.defaultScene);
   document.title = game.name;
   const view = frameCamera(scene, worldMatrices(scene));
+  // Visual settings from the export (validated there): light, post-process, shadows.
+  const env = game.environment;
+  const light = {
+    direction: env.light.direction,
+    color: env.light.color.map((c) => c * env.light.intensity),
+    ambient: env.light.ambient,
+  };
+  const postOn = env.postProcess.bloom > 0 || env.postProcess.tonemap !== "none" || env.postProcess.exposure !== 1;
+  if (postOn) {
+    // The engine's only tone map is ACES, so "reinhard" renders as ACES; "none" still applies exposure.
+    renderer.setPostProcess({ bloom: env.postProcess.bloom > 0, ssao: false, exposure: env.postProcess.exposure, bloomStrength: env.postProcess.bloom });
+  }
+  const shadowMap = env.shadows.enabled ? new DirectionalShadowMap(renderer.gl, SHADOW_SIZE[env.shadows.quality]) : null;
+  document.body.dataset.post = postOn ? "1" : "0";
+  document.body.dataset.shadows = shadowMap ? "1" : "0";
+  document.body.dataset.tonemap = env.postProcess.tonemap;
   let yaw = 0.6, pitch = 0.35, distance = view.distance;
   let dragging = false, lastX = 0, lastY = 0;
   canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
@@ -177,9 +196,12 @@ async function start() {
   // Physics and the player character. A failed start stops the game with the reason shown.
   const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY });
   const runtime = new GameRuntime(session);
-  window.addEventListener("pagehide", () => { runtime.dispose(); session.stop(); });
+  window.addEventListener("pagehide", () => { runtime.dispose(); session.stop(); shadowMap?.dispose(); });
   const hasCharacter = session.characterEntityId !== null;
   say(`${game.name}: ${scene.entities.length} entities, ${session.bodyCount} physics bodies${hasCharacter ? "" : ", no player character"}`);
+  // Machine-readable state for tests and tools: physics bodies, frames run, ground state and landings.
+  document.body.dataset.bodies = String(session.bodyCount);
+  document.body.dataset.frames = "0";
 
   let followPoint = [...view.centre];
   let last = performance.now();
@@ -198,9 +220,25 @@ async function start() {
     camera.update();
 
     const worlds = worldMatrices(scene, session.overrides);
+    // Shadow pass before the colour pass, as in the engine demo. Shadows off means no map is bound.
+    if (shadowMap) {
+      const lvp = lightViewProjection(light.direction, followPoint, SHADOW_HALF_EXTENT);
+      const casters = [];
+      for (const e of scene.entities) {
+        const gpu = e.mesh ? models.get(e.mesh) : null;
+        if (gpu) for (const p of gpu.primitives) casters.push({ mesh: p.mesh, model: worlds.get(e.id) });
+      }
+      shadowMap.render(casters, lvp);
+      renderer.setShadowMap(shadowMap, lvp);
+    } else {
+      renderer.setShadowMap(undefined);
+    }
     if (hasCharacter) {
       say(`${game.name}: ${runtime.grounded ? "on ground" : "in air"}, landings ${runtime.landings}`);
     }
+    document.body.dataset.frames = String(Number(document.body.dataset.frames) + 1);
+    document.body.dataset.grounded = runtime.grounded ? "1" : "0";
+    document.body.dataset.landings = String(runtime.landings);
     renderer.beginFrame(camera, light);
     for (const e of scene.entities) {
       const m = worlds.get(e.id);

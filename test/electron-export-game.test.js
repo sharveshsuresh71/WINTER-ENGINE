@@ -35,6 +35,8 @@ function fakeEngine() {
   };
   for (const f of exporter.REQUIRED_ENGINE_FILES) put(f, `export const placeholder = "${f}";`);
   put("render/gltf.js", `export const placeholder = "render/gltf.js";`);
+  put("render/shadow.js", `export class DirectionalShadowMap {}\n`);
+  put("render/demo.js", `export function lightViewProjection() { return null; }\n`);
   put("physics/world3d.js", `import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n`);
   put("game/runtime/play-session.js", `import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession { static async start() { return profiler; } }\n`);
   put("engine/profiler.js", `export const profiler = {};\n`);

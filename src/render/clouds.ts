@@ -1,3 +1,4 @@
+import { bindProgram } from "./gl-state.js";
 // Volumetric cloud layer for the WebGL 2 renderer. A full-screen pass raymarches each pixel's view
 // ray through a horizontal slab [baseY, topY] and accumulates Beer's-law absorption with a
 // Henyey-Greenstein sun phase. Density is procedural (hashed value-noise fBm), so no 3D textures
@@ -168,7 +169,7 @@ export class CloudLayer {
        sunDirection: Vec3, sunColor: Vec3, skyColor: Vec3): void {
     const gl = this.gl, o = this.options;
     const sl = Math.hypot(sunDirection[0], sunDirection[1], sunDirection[2]) || 1;
-    gl.useProgram(this.program);
+    const restoreProgram = bindProgram(gl, this.program);
     gl.uniform3f(this.uniforms.uEye, ...camera.eye);
     gl.uniform3f(this.uniforms.uForward, ...camera.forward);
     gl.uniform3f(this.uniforms.uRight, ...camera.right);
@@ -198,5 +199,6 @@ export class CloudLayer {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     if (depthWas) gl.enable(gl.DEPTH_TEST);
+    restoreProgram();
   }
 }

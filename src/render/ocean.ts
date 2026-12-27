@@ -1,3 +1,4 @@
+import { bindProgram } from "./gl-state.js";
 // Ocean surface for the WebGL 2 renderer. Gerstner (sum-of-sines) waves are evaluated on the CPU
 // for each grid vertex every frame, so the surface moves for real and its normals come from the
 // same wave model. The grid recentres on the eye in steps, so it follows the camera.
@@ -241,7 +242,7 @@ export class Ocean {
     const gl = this.gl;
     const sl = Math.hypot(sunDirection[0], sunDirection[1], sunDirection[2]) || 1;
     const toSun: Vec3 = [-sunDirection[0] / sl, -sunDirection[1] / sl, -sunDirection[2] / sl];
-    gl.useProgram(this.program);
+    const restoreProgram = bindProgram(gl, this.program);
     gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, viewProjection);
     gl.uniform3f(this.uniforms.uEye, ...eye);
     gl.uniform3f(this.uniforms.uSunToward, ...toSun);
@@ -256,6 +257,7 @@ export class Ocean {
     gl.bindVertexArray(this.vao);
     gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_SHORT, 0);
     gl.bindVertexArray(null);
+    restoreProgram();
   }
 
   // Height of the surface at the rest position nearest to (x, z) at the last update; for buoyancy and tests.

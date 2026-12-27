@@ -70,7 +70,42 @@ function createWindow() {
     mainWindow = null;
   });
   win.loadFile(path.join(uiDir(), "index.html"));
+  if (process.env.WINTER_SMOKE === "1") smokeCheck(win);
 }
+
+// Launch check (WINTER_SMOKE=1). Loads the real editor window, confirms the bridge answers a command,
+// writes the result to WINTER_SMOKE_OUT and exits with 0 on success, 1 on failure, 2 on timeout.
+// Used by scripts/smoke-launch.sh under a virtual display. Never active in a normal run.
+function smokeCheck(win) {
+  const out = process.env.WINTER_SMOKE_OUT || path.join(app.getPath("userData"), "smoke.json");
+  const finish = (ok, detail) => {
+    fs.writeFileSync(out, JSON.stringify({ ok, detail, at: new Date().toISOString(), version: app.getVersion() }, null, 2));
+    app.exit(ok ? 0 : 1);
+  };
+  const timer = setTimeout(() => { fs.writeFileSync(out, JSON.stringify({ ok: false, detail: "timed out" })); app.exit(2); }, 60000);
+  win.webContents.once("did-fail-load", (_e, code, desc) => { clearTimeout(timer); finish(false, `load failed: ${desc} (${code})`); });
+  win.webContents.once("did-finish-load", async () => {
+    try {
+      const result = await win.webContents.executeJavaScript(
+        `(async () => {
+          const bridge = window.__TAURI__;
+          if (!bridge || !bridge.core) return { ok: false, detail: "no bridge" };
+          const info = await bridge.core.invoke("app_settings_get", {});
+          const panel = !!document.getElementById("toolsPanel");
+          return { ok: panel, detail: "bridge answered: " + typeof info + "; tools panel " + (panel ? "present" : "missing"), title: document.title };
+        })()`
+      );
+      clearTimeout(timer);
+      finish(result.ok, result.detail);
+    } catch (err) {
+      clearTimeout(timer);
+      finish(false, String(err && err.message ? err.message : err));
+    }
+  });
+}
+
+// Smoke runs need the sandbox off when the runner is root (a container). Normal runs never set this.
+if (process.env.WINTER_SMOKE === "1") app.commandLine.appendSwitch("no-sandbox");
 
 app.whenReady().then(() => {
   const userData = app.getPath("userData");

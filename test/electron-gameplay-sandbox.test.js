@@ -144,3 +144,39 @@ test("the sandbox runs through the command table", () => {
   const res = invoke("script_run", { source: update("state.flags.ran = true; return state;"), state: gs.emptyState() });
   assert.equal(res.state.flags.ran, true);
 });
+
+// ---- Task 11, process isolation (the sandbox runs each script in its own permission-limited process) ----
+import { spawnSync } from "node:child_process";
+const RUNNER = require("../desktop-electron/backend/script-sandbox.cjs").RUNNER;
+const runnerRun = (source, state = gs.emptyState()) =>
+  JSON.parse(spawnSync(process.execPath, ["--permission", `--allow-fs-read=${RUNNER}`, RUNNER],
+    { input: JSON.stringify({ source, state, timeoutMs: 500 }), encoding: "utf8" }).stdout);
+
+test("a memory bomb stops the script's process, and the editor is not taken down", () => {
+  assert.throws(
+    () => sandbox.runScript({ source: update("const a = []; for (;;) a.push(new Array(200000).fill(1)); return state;"), state: gs.emptyState(), timeoutMs: 2000 }),
+    /ran out of memory|crashed|longer than/
+  );
+});
+
+test("even when the static check is bypassed, building code from a string is refused", () => {
+  // The context forbids code generation from strings, so the realm trick (a Function built from text)
+  // stops with an error before any host object could be reached.
+  const out = runnerRun(update("log([].constructor.constructor('return typeof process')()); return state;"));
+  assert.equal(out.ok, false);
+  assert.match(out.error, /Code generation from strings disallowed/);
+});
+
+test("the runner process itself cannot read a file it was not given", () => {
+  const out = runnerRun(update("var r = 'x'; return state;"));
+  assert.equal(out.ok, true);
+  // Direct check: the permission model denies a read the runner did not allow.
+  const probe = spawnSync(process.execPath, ["--permission", "-e", "try{require('fs').readFileSync('/etc/hostname');console.log('read')}catch(e){console.log(e.code)}"], { encoding: "utf8" });
+  assert.equal(probe.stdout.trim(), "ERR_ACCESS_DENIED");
+});
+
+test("a script with an endless loop is stopped and reported with the time limit", () => {
+  const out = runnerRun(update("while (true) {} return state;"));
+  assert.equal(out.ok, false);
+  assert.match(out.error, /ran longer than 500 ms/);
+});

@@ -1,21 +1,26 @@
-// Runs a gameplay script in a sandbox: no require, no process, no file system or network objects, and
-// a hard time limit. The script receives a copy of the gameplay state and returns a changed copy;
-// the host validates it before anything is kept, and the script never writes to disk.
-//
-// Limits, stated plainly: Node's vm module is not a security boundary against a hostile author. It
-// blocks ordinary access and stops infinite loops, and the static checks below refuse the usual escape
-// routes, but a determined script could still look for a way out. For untrusted scripts the host must
-// run them in a separate process with OS-level limits. That is not built yet.
+// Runs a gameplay script in a separate process with the Node permission model turned on
+// (script-runner.cjs). The script gets a copy of the gameplay state and returns a changed copy, which the
+// host validates before keeping it. Limits:
+//   - no file system, no child processes, no worker threads (Node --permission, enforced by the OS process)
+//   - a time limit inside the script (vm) and a hard kill from the host if the process hangs
+//   - a heap cap for the child process, so a memory bomb stops the child and not the editor
+//   - a source size cap and a static check that refuses the usual escape names, as a first layer
+// Not covered: the Node permission model does not restrict network access. A script that can open a
+// socket is not stopped by this sandbox; disabling network for the child needs OS-level isolation.
 "use strict";
-const vm = require("vm");
+const path = require("path");
+const { spawnSync } = require("child_process");
 const gameplayState = require("./gameplay-state.cjs");
 
+const RUNNER = path.join(__dirname, "script-runner.cjs");
 const MAX_SOURCE_CHARS = 20000;
-const MAX_LOG_LINES = 100;
-const DEFAULT_TIMEOUT_MS = 200;
-const MAX_TIMEOUT_MS = 2000;
+const DEFAULT_TIMEOUT_MS = 1000;
+const MAX_TIMEOUT_MS = 5000;
+const HEAP_MB = 48;
+const STARTUP_ALLOWANCE_MS = 1500; // time a fresh Node process needs before the script starts
+const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 
-// Names and patterns that give a script a way out of the sandbox. Refused before anything runs.
+// Names that give a script a way out, refused before anything runs (defence in depth).
 const FORBIDDEN = [
   /\brequire\b/, /\bprocess\b/, /\bglobalThis\b/, /\bglobal\b/, /\beval\b/, /\bFunction\b/,
   /\bconstructor\b/, /__proto__/, /\bimport\s*\(/, /\bimport\b/, /child_process/, /\bBuffer\b/,
@@ -36,24 +41,30 @@ function runScript({ source, state, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   checkSource(source);
   const limit = Math.min(Math.max(1, timeoutMs), MAX_TIMEOUT_MS);
   gameplayState.validate(state);
-  const logs = [];
-  // Only data crosses in: a JSON copy of the state, and a log function that keeps a bounded list of lines.
-  const sandboxState = JSON.parse(JSON.stringify(state));
-  const context = vm.createContext({ state: sandboxState, log: (...args) => {
-    if (logs.length < MAX_LOG_LINES) logs.push(args.map((a) => String(a)).join(" ").slice(0, 500));
-  } }, { codeGeneration: { strings: false, wasm: false } });
-  let result;
+  const res = spawnSync(
+    process.execPath,
+    ["--permission", `--allow-fs-read=${RUNNER}`, `--max-old-space-size=${HEAP_MB}`, RUNNER],
+    {
+      input: JSON.stringify({ source, state, timeoutMs: limit }),
+      encoding: "utf8",
+      timeout: limit + STARTUP_ALLOWANCE_MS,
+      killSignal: "SIGKILL",
+      maxBuffer: MAX_OUTPUT_BYTES,
+      windowsHide: true,
+    }
+  );
+  if (res.error && res.error.code === "ETIMEDOUT") throw new Error(`the script ran longer than ${limit} ms and was stopped`);
+  if (res.status !== 0 || !res.stdout) throw new Error("the script process crashed or ran out of memory and was stopped");
+  let out;
   try {
-    vm.runInContext(`${source}\n;globalThis.__result = (typeof update === "function") ? update(state, log) : undefined;`, context, { timeout: limit, filename: "script.js" });
-    result = context.__result;
-  } catch (err) {
-    if (/Script execution timed out/.test(String(err && err.message))) throw new Error(`the script ran longer than ${limit} ms and was stopped`);
-    throw new Error(`the script failed: ${err && err.message ? err.message : err}`);
+    out = JSON.parse(res.stdout);
+  } catch {
+    throw new Error("the script process returned an unreadable result");
   }
-  if (result === undefined) throw new Error("the script must define update(state, log) and return the new state");
-  const next = JSON.parse(JSON.stringify(result));
+  if (!out.ok) throw new Error(out.error);
+  const next = JSON.parse(JSON.stringify(out.state));
   gameplayState.validate(next);
-  return { state: next, logs };
+  return { state: next, logs: out.logs };
 }
 
-module.exports = { runScript, checkSource, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS };
+module.exports = { runScript, checkSource, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS, RUNNER };

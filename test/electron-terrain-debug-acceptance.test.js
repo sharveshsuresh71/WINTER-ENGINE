@@ -155,6 +155,7 @@ test("the backend acceptance run passes every automated step and records the evi
   const files = {
     "render/renderer.js": "export const a = 1;\n", "render/camera.js": "export const a = 1;\n", "render/gl.js": "export const a = 1;\n",
     "render/gltf.js": "export const a = 1;\n", "render/model.js": "export const a = 1;\n", "render/math.js": "export const a = 1;\n",
+    "render/shadow.js": "export class DirectionalShadowMap {}\n", "render/demo.js": "export function lightViewProjection() { return null; }\n",
     "physics/world3d.js": 'import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n',
     "game/runtime/play-session.js": 'import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession {}\n',
     "engine/profiler.js": "export const profiler = {};\n",

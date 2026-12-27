@@ -34,6 +34,17 @@ export class TriangleBVH {
   }
 
   get triangleCount(): number { return this.indices.length / 3; }
+
+  /** Unit normal of triangle `t` (counter-clockwise winding gives the front face). */
+  triangleNormal(t: number): [number, number, number] {
+    if (!Number.isInteger(t) || t < 0 || t >= this.triangleCount) throw new RangeError("triangle index out of range");
+    const p = (v: number) => [this.positions[this.indices[t * 3 + v] * 3], this.positions[this.indices[t * 3 + v] * 3 + 1], this.positions[this.indices[t * 3 + v] * 3 + 2]];
+    const a = p(0), b = p(1), c = p(2);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const len = Math.hypot(n[0], n[1], n[2]) || 1;
+    return [n[0] / len, n[1] / len, n[2] / len];
+  }
   get nodeCount(): number { return this.nodes.length; }
 
   private build(start: number, count: number): number {

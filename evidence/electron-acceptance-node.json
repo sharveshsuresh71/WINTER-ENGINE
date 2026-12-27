@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-27T12:13:35.076Z",
+  "generatedAt": "2026-12-27T12:29:13.481Z",
   "automatedSteps": 12,
   "automatedPassed": true,
   "steps": [
     {
       "name": "create project",
       "ok": true,
-      "detail": "project at /tmp/winter-tda-accept-b56P4l/AcceptanceGame"
+      "detail": "project at /tmp/winter-tda-accept-Dzx1kh/AcceptanceGame"
     },
     {
       "name": "import assets",
@@ -46,7 +46,7 @@
     {
       "name": "export the game and verify it",
       "ok": true,
-      "detail": "19 files, all checksums match"
+      "detail": "21 files, all checksums match"
     },
     {
       "name": "backup, then restore into a new folder",

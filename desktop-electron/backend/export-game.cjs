@@ -8,6 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const project = require("./project.cjs");
+const environment = require("./environment.cjs");
 
 const REQUIRED_ENGINE_FILES = [
   "render/renderer.js",
@@ -52,16 +53,24 @@ function copyFile(srcRoot, rel, destRoot) {
   return rel.split(path.sep).join("/");
 }
 
-// Static import specifiers in a module: `from "x"` and side-effect `import "x"`.
+// Module specifiers in a module: static `import ... from "x"`, `export ... from "x"`, side-effect
+// `import "x"`, and dynamic `import("x")`. Only statements that start a line count, so a library that
+// has the word "import" inside a string literal (gl-matrix does) is not mistaken for an import.
 function importSpecifiers(text) {
   const out = [];
-  for (const m of text.matchAll(/(?:\bfrom|\bimport)\s*["']([^"']+)["']/g)) out.push(m[1]);
+  for (const m of text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm)) out.push(m[1]);
+  for (const m of text.matchAll(/^\s*import\s*["']([^"']+)["']/gm)) out.push(m[1]);
+  for (const m of text.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) out.push(m[1]);
   return out;
 }
 
 // Node built-ins cannot load in a browser. The editor build drops them too (scripts/build-desktop-ui.mjs).
+// Dynamic `import("node:...")` (Jolt does this on its Node-only branch) becomes a rejected promise, so a
+// browser that never takes that branch never reaches it, and a verifier does not see a Node import.
 function stripNodeImports(text) {
-  return text.replace(/^import\s+[^;\n]*?from\s+["']node:[^"']+["'];?[ \t]*\r?\n/gm, "");
+  return text
+    .replace(/^import\s+[^;\n]*?from\s+["']node:[^"']+["'];?[ \t]*\r?\n/gm, "")
+    .replace(/\bimport\(\s*["']node:[^"']+["']\s*\)/g, 'Promise.reject(new Error("node-only module"))');
 }
 
 // Collects every engine file reachable from `entries` through relative imports. Returns the text of
@@ -200,7 +209,11 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
   }
 
   // Everything is checked before the destination is touched, so a failed export leaves nothing behind.
-  const closure = engineClosure(engineDir, [...REQUIRED_ENGINE_FILES, JOLT_ENTRY]);
+  // The engine files the player imports are followed too, so a new import in the player cannot be left out.
+  const playerEngine = importSpecifiers(fs.readFileSync(path.join(playerDir, "player.js"), "utf8"))
+    .filter((spec) => spec.startsWith("./engine/"))
+    .map((spec) => spec.slice("./engine/".length));
+  const closure = engineClosure(engineDir, [...REQUIRED_ENGINE_FILES, ...playerEngine, JOLT_ENTRY]);
   if (closure.problems.length) throw new Error(closure.problems.join("\n"));
   // The player page is prepared now, so a page that cannot be used stops the export before any write.
   const pagePlayer = {};
@@ -221,12 +234,14 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
     fs.writeFileSync(to, text);
     files.push(`engine/${rel}`);
   }
+  // Jolt's JavaScript files are copied with Node-only imports removed; the WASM files are copied as they are.
   for (const name of fs.readdirSync(joltDir)) {
     const from = path.join(joltDir, name);
     if (!fs.lstatSync(from).isFile()) continue;
     const to = path.join(target, "engine", ...JOLT_DIR.split("/"), name);
     fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(from, to);
+    if (name.endsWith(".js")) fs.writeFileSync(to, stripNodeImports(fs.readFileSync(from, "utf8")));
+    else fs.copyFileSync(from, to);
     const rel = `engine/${JOLT_DIR}/${name}`;
     if (!files.includes(rel)) files.push(rel);
   }
@@ -234,7 +249,9 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
     fs.writeFileSync(path.join(target, f), pagePlayer[f]);
     files.push(f);
   }
-  const meta = { name: manifest.name, formatVersion: 2, defaultScene: scenePath, exportedAt: new Date().toISOString() };
+  // The scene's visual settings are checked here, so a bad value stops the export rather than the player.
+  const env = environment.normalizeEnvironment(scene.environment ?? {});
+  const meta = { name: manifest.name, formatVersion: 2, defaultScene: scenePath, environment: env, exportedAt: new Date().toISOString() };
   fs.writeFileSync(path.join(target, "game.json"), JSON.stringify(meta, null, 2));
   files.push("game.json");
 

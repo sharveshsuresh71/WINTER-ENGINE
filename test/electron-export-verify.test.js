@@ -33,6 +33,8 @@ function fakeEngine(overrides = {}) {
     "render/gltf.js": "export const a = 1;\n",
     "render/model.js": "export const a = 1;\n",
     "render/math.js": "export const a = 1;\n",
+    "render/shadow.js": "export class DirectionalShadowMap {}\n",
+    "render/demo.js": "export function lightViewProjection() { return null; }\n",
     "physics/world3d.js": 'import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n',
     "game/runtime/play-session.js": 'import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession {}\n',
     "engine/profiler.js": 'import { performance } from "node:perf_hooks";\nexport const profiler = { now: () => performance.now() };\n',
