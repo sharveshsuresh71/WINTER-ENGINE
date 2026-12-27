@@ -71,6 +71,42 @@ export interface CharacterContactEvent {
 
 export type WorldEvent = ContactEvent | CharacterEvent | CharacterContactEvent;
 
+/** Events the game must not lose: a missed landing or takeoff leaves gameplay state wrong. */
+const CRITICAL_EVENT_TYPES: ReadonlySet<WorldEvent["type"]> = new Set(["characterLanded", "characterLeftGround"]);
+
+export interface EventQueueStats { queued: number; dropped: number; droppedCritical: number }
+
+/**
+ * Bounded event queue. Holds at most `max` events between drains.
+ * Overflow policy:
+ *  - An ordinary event (contact start, character contact) that arrives on a full queue is dropped.
+ *  - A critical event (landed, left ground) is always kept: it evicts the oldest ordinary event if
+ *    one is queued, otherwise the oldest event. Only a queue full of critical events can lose one.
+ * Every drop is counted in `dropped`; losses of critical events are also counted in `droppedCritical`.
+ */
+export function createEventQueue(max: number) {
+  if (!Number.isInteger(max) || max < 1) throw new RangeError("maxEvents must be an integer >= 1");
+  let items: WorldEvent[] = [];
+  let dropped = 0;
+  let droppedCritical = 0;
+  const isCritical = (e: WorldEvent) => CRITICAL_EVENT_TYPES.has(e.type);
+  return {
+    push(e: WorldEvent): void {
+      if (items.length < max) { items.push(e); return; }
+      if (!isCritical(e)) { dropped++; return; }
+      const ordinary = items.findIndex(x => !isCritical(x));
+      const at = ordinary >= 0 ? ordinary : 0;
+      if (isCritical(items[at]!)) droppedCritical++;
+      dropped++;
+      items.splice(at, 1);
+      items.push(e);
+    },
+    drain(): WorldEvent[] { const out = items; items = []; return out; },
+    clear(): void { items = []; },
+    stats: (): EventQueueStats => ({ queued: items.length, dropped, droppedCritical }),
+  };
+}
+
 /** Debug view of one character controller. `segments` are world-space polylines of its capsule. */
 export interface CharacterDebug {
   handle: Handle;
@@ -171,6 +207,8 @@ export interface World3D {
   /** Advances by `dt` seconds in fixed steps. Returns the number of fixed steps run. */
   step(dt: number, substeps?: number): number;
   drainEvents(): WorldEvent[];
+  /** Queue counters: events waiting, events dropped by overflow, and critical events among the drops. */
+  eventStats(): EventQueueStats;
   destroy(): void;
   /** Rigid bodies plus character controllers. */
   bodyCount(): number;
@@ -207,8 +245,10 @@ function requireNonNegative(name: string, v: unknown): void {
 export async function createWorld3D({
   gravity = [0, -9.81, 0] as Vec3,
   maxBodies = 4096,
+  maxEvents = 1024,
   fixedTimestep = DEFAULT_FIXED_TIMESTEP,
 } = {}): Promise<World3D> {
+  const queue = createEventQueue(maxEvents);
   requireVec("gravity", gravity, 3);
   requirePositive("fixedTimestep", fixedTimestep);
   const FIXED = fixedTimestep;
@@ -256,13 +296,12 @@ export async function createWorld3D({
   const tempAllocator = ji.GetTempAllocator();
 
   // Collision events for rigid bodies: Jolt calls these during Step; we queue them for the game.
-  const events: WorldEvent[] = [];
   const listener = new jolt.ContactListenerJS();
   listener.OnContactValidate = () => jolt.ValidateResult_AcceptAllContactsForThisBodyPair;
   listener.OnContactPersisted = () => {};
   listener.OnContactRemoved = () => {};
   listener.OnContactAdded = (b1: number, b2: number) => {
-    events.push({ type: "contactAdded", a: byPointer.get(b1), b: byPointer.get(b2) });
+    queue.push({ type: "contactAdded", a: byPointer.get(b1), b: byPointer.get(b2) });
   };
   system.SetContactListener(listener);
 
@@ -834,12 +873,12 @@ export async function createWorld3D({
       }
       for (const idx of now) {
         if (rec.touching.has(idx)) continue;
-        events.push({ type: "characterContact", character: rec.handle, body: byJoltId.get(idx) });
+        queue.push({ type: "characterContact", character: rec.handle, body: byJoltId.get(idx) });
       }
       rec.touching = now;
       const nowGrounded = isGroundedRec(rec);
-      if (rec.wasGrounded === false && nowGrounded) events.push({ type: "characterLanded", character: rec.handle });
-      if (rec.wasGrounded === true && !nowGrounded) events.push({ type: "characterLeftGround", character: rec.handle });
+      if (rec.wasGrounded === false && nowGrounded) queue.push({ type: "characterLanded", character: rec.handle });
+      if (rec.wasGrounded === true && !nowGrounded) queue.push({ type: "characterLeftGround", character: rec.handle });
       rec.wasGrounded = nowGrounded;
     }
     ji.Step(FIXED, substeps);
@@ -868,7 +907,7 @@ export async function createWorld3D({
   }
 
   function drainEvents(): WorldEvent[] {
-    return events.splice(0, events.length);
+    return queue.drain();
   }
 
   // Idempotent: a second call is a no-op, so the WASM interface is freed exactly once.
@@ -876,6 +915,7 @@ export async function createWorld3D({
   function destroy(): void {
     if (disposed) return;
     disposed = true;
+    queue.clear();
     for (const rec of [...controllers.values()]) disposeController(rec);
     for (const h of [...bodies.keys()]) removeBody(h);
     jolt.destroy(charVsChar);
@@ -894,7 +934,7 @@ export async function createWorld3D({
   return {
     fixedTimestep: FIXED,
     addBody, removeBody, getPose, setPose, setLinearVelocity,
-    raycast, step, drainEvents, destroy,
+    raycast, step, drainEvents, eventStats: () => queue.stats(), destroy,
     bodyCount: () => bodies.size + controllers.size,
     memoryStats: () => ({
       wasmHeapBytes: jolt.HEAPU8.byteLength,
