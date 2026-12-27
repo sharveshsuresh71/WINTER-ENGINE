@@ -5,6 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import http from "node:http";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { launchChrome } from "./harness/launch-browser.mjs";
 
 const require = createRequire(import.meta.url);
@@ -57,10 +58,14 @@ test("exported game renders multiple terrains with shadows and persists gameplay
   scene = terrain.addEdit(scene, idB, { type: "paint", x: 10, z: 10, radius: 4, material: 1 });
   fs.writeFileSync(scenePath, JSON.stringify(scene, null, 2));
 
+  const engineDir = path.resolve("desktop/ui/engine");
+  if (!fs.existsSync(path.join(engineDir, "vendor", "jolt", "jolt-physics.js"))) {
+    execFileSync("npm", ["run", "desktop:ui"], { stdio: "inherit", shell: true });
+  }
   const res = exportGame({
     projectRoot: projDir,
     dest: outDir,
-    engineDir: path.resolve("desktop/ui/engine"),
+    engineDir,
     playerDir: path.resolve("desktop-electron/player"),
   });
   assert.ok(res.files.includes("terrain.js"));

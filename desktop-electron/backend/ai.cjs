@@ -159,6 +159,55 @@ const TOOLS = [
       required: ["files"],
     },
   },
+  {
+    name: "list_tools",
+    description: "List all available AI engine tools and their permission requirements.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "inspect_scene",
+    description: "Read and inspect a scene JSON file inside the open project.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: { scene: { type: "string" } }, required: ["scene"] },
+  },
+  {
+    name: "check_missing_assets",
+    description: "Check whether all assets referenced by a scene exist in the project.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: { scene: { type: "string" } }, required: ["scene"] },
+  },
+  {
+    name: "create_entity",
+    description: "Create a new entity in a scene. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        scene: { type: "string" },
+        name: { type: "string" },
+        parent: { type: ["number", "null"] },
+      },
+      required: ["scene", "name"],
+    },
+  },
+  {
+    name: "add_terrain",
+    description: "Add a procedural terrain entity to a scene. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        scene: { type: "string" },
+        name: { type: "string" },
+        size: { type: "array", items: { type: "number" } },
+        resolution: { type: "integer" },
+        height: { type: "number" },
+        seed: { type: "integer" },
+      },
+      required: ["scene", "name"],
+    },
+  },
 ];
 
 // Port of readProjectFile.
