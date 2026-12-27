@@ -1441,6 +1441,41 @@ pub struct ToolDefinition {
 /// The complete tool registry available to the AI assistant.
 pub fn tool_registry() -> Vec<ToolDefinition> {
   vec![
+    // PHYSICS TOOLS
+    ToolDefinition {
+        name: "set_body".to_string(),
+        description: "Set or remove (body: null) the rigid body on a root entity. Validated before saving.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path, default scenes/main.scene.json"}),
+                "body": serde_json::json!({
+                    "type":["object","null"],
+                    "description":"{motion: static|dynamic|kinematic, shape: box|sphere|capsule, halfExtents?, radius?, halfHeight?, mass?}"
+                })
+            },
+            "required": ["id", "body"]
+        }),
+        output_schema: serde_json::json!({"type":"object","properties":{"success":{"type":"boolean"}}}),
+    },
+    ToolDefinition {
+        name: "set_character".to_string(),
+        description: "Set or remove (character: null) the character controller on a root entity. Validated before saving.".to_string(),
+        input_schema: serde_json::json!({
+            "type":"object",
+            "properties": {
+                "id": serde_json::json!({"type":"integer","description":"Entity ID"}),
+                "scene": serde_json::json!({"type":"string","description":"Scene path, default scenes/main.scene.json"}),
+                "character": serde_json::json!({
+                    "type":["object","null"],
+                    "description":"{radius>0, halfHeight>=0, moveSpeed>0, jumpSpeed>0}"
+                })
+            },
+            "required": ["id", "character"]
+        }),
+        output_schema: serde_json::json!({"type":"object","properties":{"success":{"type":"boolean"}}}),
+    },
     // PROJECT TOOLS
     ToolDefinition {
         name: "inspect_project".to_string(),
@@ -1739,6 +1774,17 @@ impl ExecutionRecord {
     }
 }
 
+/// Writes a scene only if it still passes the same checks the loader applies.
+/// AI edits go through here, so an invalid change is refused and the file is left as it was.
+fn write_validated_scene(target: &Path, scene: &serde_json::Value) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(scene).map_err(|e| format!("Failed to serialize scene: {e}"))?;
+    parse_scene(&text).map_err(|e| format!("Edit refused, scene not saved: {e}"))?;
+    fs::write(target, text).map_err(|e| format!("Failed to save scene: {e}"))
+}
+
+/// Component names that set_component may write.
+const SETTABLE_COMPONENTS: &[&str] = &["mesh", "body", "character", "audio", "animation", "enemy", "terrain"];
+
 /// Classify a tool by name into its permission level.
 pub fn tool_permission(tool_name: &str) -> ToolPermission {
     match tool_name {
@@ -1748,7 +1794,7 @@ pub fn tool_permission(tool_name: &str) -> ToolPermission {
         | "validate_scene" | "get_diagnostics" | "list_tools" => ToolPermission::ReadOnly,
         // Safe modifications
         "create_entity" | "delete_entity" | "set_transform" | "set_component"
-        | "save_scene" | "rename_entity" | "duplicate_entity" => ToolPermission::SafeModification,
+        | "save_scene" | "rename_entity" | "duplicate_entity" | "set_body" | "set_character" => ToolPermission::SafeModification,
         // Approval required
         "run_build" | "run_tests" | "overwrite_asset" | "modify_project_config" => ToolPermission::ApprovalRequired,
         _ => ToolPermission::ApprovalRequired,
@@ -2079,10 +2125,27 @@ async fn execute_tool_inner(
             if let Some(rot) = arguments.get("rotation") {
                 transform["rotation"] = rot.clone();
             }
-            let written = serde_json::to_string_pretty(&scene)
-                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
-            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            write_validated_scene(&target, &scene)?;
             Ok(serde_json::json!({ "success": true }))
+        }
+        "set_body" | "set_character" => {
+            let (key, typed_ok) = if tool_name == "set_body" {
+                let data = arguments.get("body").ok_or_else(|| "body is required".to_string())?;
+                if !data.is_null() {
+                    serde_json::from_value::<BodyDef>(data.clone()).map_err(|e| format!("invalid body: {e}"))?;
+                }
+                ("body", data.clone())
+            } else {
+                let data = arguments.get("character").ok_or_else(|| "character is required".to_string())?;
+                if !data.is_null() {
+                    serde_json::from_value::<CharacterDef>(data.clone()).map_err(|e| format!("invalid character: {e}"))?;
+                }
+                ("character", data.clone())
+            };
+            let mut args = arguments.clone();
+            args["component"] = serde_json::json!(key);
+            args["data"] = typed_ok;
+            Box::pin(execute_tool_inner(project_root, "set_component", &args)).await
         }
         "set_component" => {
             let entity_id = arguments.get("id").and_then(|v| v.as_u64())
@@ -2090,6 +2153,9 @@ async fn execute_tool_inner(
             let component_type = arguments.get("component").and_then(|v| v.as_str())
                 .ok_or_else(|| "component is required".to_string())?;
             let component_data = arguments.get("data").ok_or_else(|| "data is required".to_string())?;
+            if !SETTABLE_COMPONENTS.contains(&component_type) {
+                return Err(format!("unknown component {component_type}"));
+            }
             let scene_path = arguments.get("scene").and_then(|v| v.as_str())
                 .unwrap_or("scenes/main.scene.json");
             let target = PathBuf::from(project_root).join(scene_path);
@@ -2103,9 +2169,7 @@ async fn execute_tool_inner(
                 .find(|e| e.get("id").and_then(|id| id.as_u64()) == Some(entity_id))
                 .ok_or_else(|| format!("Entity {entity_id} not found"))?;
             entity[component_type] = component_data.clone();
-            let written = serde_json::to_string_pretty(&scene)
-                .map_err(|e| format!("Failed to serialize scene: {e}"))?;
-            fs::write(&target, written).map_err(|e| format!("Failed to save scene: {e}"))?;
+            write_validated_scene(&target, &scene)?;
             Ok(serde_json::json!({ "success": true }))
         }
         "save_scene" => {
@@ -2456,4 +2520,98 @@ fn list_asset_files(dir: &PathBuf, project_root: &str, out: &mut Vec<serde_json:
         }
     }
     Ok(())
+
+    #[test]
+    fn set_component_rejects_physics_on_child_and_keeps_file() {
+        let root = temp_dir("setcomp-child");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None), ent(2, Some(1))])).unwrap();
+        let before = fs::read_to_string(root.join(&m.default_scene)).unwrap();
+        let args = serde_json::json!({
+            "id": 2, "component": "body",
+            "data": { "motion": "static", "shape": "box", "halfExtents": [1.0, 1.0, 1.0] }
+        });
+        let res = tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_component", &args));
+        assert!(res.is_err());
+        assert_eq!(fs::read_to_string(root.join(&m.default_scene)).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_component_rejects_unknown_component_name() {
+        let root = temp_dir("setcomp-unknown");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None)])).unwrap();
+        let args = serde_json::json!({ "id": 1, "component": "name", "data": "hijack" });
+        let res = tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_component", &args));
+        assert!(res.unwrap_err().contains("unknown component"));
+        let restored = load_scene(&root, &m.default_scene).unwrap();
+        assert_eq!(restored.entities[0].name, "e1");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_transform_updates_position_and_scene_still_loads() {
+        let root = temp_dir("settransform");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None)])).unwrap();
+        let args = serde_json::json!({ "id": 1, "position": [5.0, 0.0, -2.0] });
+        tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_transform", &args)).unwrap();
+        let restored = load_scene(&root, &m.default_scene).unwrap();
+        assert_eq!(restored.entities[0].transform.position, [5.0, 0.0, -2.0]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_body_on_root_saves_and_null_removes_it() {
+        let root = temp_dir("setbody");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None)])).unwrap();
+        let body = serde_json::json!({ "motion": "dynamic", "shape": "sphere", "radius": 0.5, "mass": 2.0 });
+        let args = serde_json::json!({ "id": 1, "body": body });
+        tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_body", &args)).unwrap();
+        let with = load_scene(&root, &m.default_scene).unwrap();
+        assert_eq!(with.entities[0].body.as_ref().unwrap().shape, "sphere");
+        let remove = serde_json::json!({ "id": 1, "body": null });
+        tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_body", &remove)).unwrap();
+        let without = load_scene(&root, &m.default_scene).unwrap();
+        assert!(without.entities[0].body.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_body_rejects_invalid_shape_and_keeps_file() {
+        let root = temp_dir("setbody-bad");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None)])).unwrap();
+        let before = fs::read_to_string(root.join(&m.default_scene)).unwrap();
+        let args = serde_json::json!({ "id": 1, "body": { "motion": "static", "shape": "sphere", "radius": 0.0 } });
+        let res = tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_body", &args));
+        assert!(res.is_err());
+        assert_eq!(fs::read_to_string(root.join(&m.default_scene)).unwrap(), before);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_character_rejects_child_and_accepts_root() {
+        let root = temp_dir("setchar");
+        let m = create_project(&root, "Demo").unwrap();
+        save_scene(&root, &m.default_scene, &scene(vec![ent(1, None), ent(2, Some(1))])).unwrap();
+        let ch = serde_json::json!({ "radius": 0.4, "halfHeight": 0.9, "moveSpeed": 4.0, "jumpSpeed": 6.0 });
+        let child = serde_json::json!({ "id": 2, "character": ch });
+        assert!(tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_character", &child)).is_err());
+        let root_args = serde_json::json!({ "id": 1, "character": ch });
+        tauri::async_runtime::block_on(execute_tool_inner(root.to_str().unwrap(), "set_character", &root_args)).unwrap();
+        let restored = load_scene(&root, &m.default_scene).unwrap();
+        assert_eq!(restored.entities[0].character.as_ref().unwrap().move_speed, 4.0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn physics_tools_are_registered_and_safe_modification() {
+        assert!(tool_definition("set_body").is_some());
+        assert!(tool_definition("set_character").is_some());
+        assert!(matches!(tool_permission("set_body"), ToolPermission::SafeModification));
+        assert!(matches!(tool_permission("set_character"), ToolPermission::SafeModification));
+    }
 }

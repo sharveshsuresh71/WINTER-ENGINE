@@ -2,6 +2,7 @@
 
 mod assets;
 mod editor_docs;
+mod export;
 mod project;
 
 use project::{ProjectManifest, Scene, AiModelConfig, AiProvider, tool_registry, tool_definition, execute_tool, list_tools, ExecutionRecord, store_api_key, load_api_key, remove_api_key, list_stored_keys, chat_with_provider, test_ai_connection};
@@ -27,6 +28,11 @@ fn project_open(path: String) -> Result<ProjectManifest, String> {
 
 /// Three.js projects are served by a Vite preview in the Summer toolchain. That launcher is not
 /// part of this build, so the command reports it instead of pretending to start a server.
+#[tauri::command]
+fn project_export(path: String, out: String) -> Result<export::ExportReport, String> {
+    export::export_project_zip(Path::new(&path), Path::new(&out))
+}
+
 #[tauri::command]
 fn project_threejs_launch(path: String) -> Result<String, String> {
     let _ = path;
@@ -252,6 +258,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             project_create,
             project_open,
+            project_export,
             project_threejs_launch,
             scene_load,
             scene_save,
