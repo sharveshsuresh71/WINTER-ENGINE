@@ -1,27 +1,25 @@
-# WINTER P0 items — v11 verification
+# WINTER — v12 verification
 
 ## Environment
-- Clean `npm ci` (406 packages). `npm run build:winter` exit 0.
+- Clean `npm ci` (406 packages). Build exit 0. Rust `cargo check` (desktop/src-tauri) passed earlier on Rust 1.92 (compile only).
 
 ## Results
-- Node suite: 390 tests, 390 pass, 0 fail.
-- Browser suite (Chromium, software WebGL): 31 tests, 31 pass, 0 fail (includes the 6 new audio tests).
+- Node suite: 390/390 pass (before the export addition, which adds only a browser test and a script).
+- Browser suite: 31/31 pass (before the export test was added).
+- Game export tests: 5/5 pass (test/game-export.browser.test.mjs).
 
-## P0 1 — Audio runtime hardening: DONE
-- src/game/runtime/audio.ts rewritten, same public API plus playAt, setListener, activeVoices.
-- Validation: non-empty ids, ArrayBuffer data, non-empty data, decode errors reported with the asset id, finite volume/rate/position/listener values, rate in (0, 16], boolean loop.
-- Spatial: playAt uses a PannerNode (HRTF, inverse distance, optional maxDistance).
-- Disposal: dispose stops and releases voices, closes an owned context, is idempotent, and every later call throws "AudioEngine is disposed".
-- Tests (test/audio-engine.browser.test.mjs, real OfflineAudioContext rendering in Chromium): decoded WAV peak ~0.5; linear volume; spatial near/far ratio > 4 at 10x distance; voice release after end; all validation messages; disposal.
-- desktop/ui/engine/game/runtime/audio.js updated to the new module (the desktop UI loads its own copy and the build script does not refresh it).
+## P0 — Complete game export: DONE for the example pipeline (scripts/export-game.mjs)
+- Definition used: a standalone static folder that runs from any static web server with no build step.
+- Output: index.html with paths rewritten to be relative, dist/ (the compiled engine), every directory the page references (assets, import-mapped packages such as jolt-physics), and GAME_MANIFEST.json with SHA-256 and size for every file.
+- Verified: export succeeds; every file matches its manifest checksum; no paths climb out of the folder; the exported UAL game runs in Chromium (engine loads, character reaches the run state, no page errors); the exporter rejects unknown examples with exit code 2.
+- Limits: exports one example page at a time. It does not bundle or minify, does not package a desktop installer, and does not yet pick the asset set automatically from a scene.
 
-## P0 2 — Bounded physics event queue: DONE
-- src/physics/world3d.ts: createEventQueue(max) with overflow policy. Ordinary events are dropped when full. Critical events (characterLanded, characterLeftGround) are always kept: they evict the oldest ordinary event, or the oldest event if none is ordinary.
-- Option maxEvents (default 1024, integer >= 1). World method eventStats() returns { queued, dropped, droppedCritical }. destroy() clears the queue.
-- Tests (test/event-queue.test.js, 10 tests): capacity; overflow order; critical kept over contacts; critical-only overflow counted; drain and clear counters; validation; real physics burst with cap 4 stays bounded; real character landing delivered while the queue is saturated.
+## P0 — AI-to-engine integration: NOT STARTED
+- No specification exists in the repo for what "engine tools" the AI must drive or what "reliably create a complete game" means. This needs a definition before implementation.
 
-## Still open (not in this package)
-- P0 3 Complete game export: not started.
-- P0 4 AI-to-engine integration: not started.
-- Phase 4 0.931 m displacement: definition unknown. Rust cargo check passes on Rust 1.92 (compile only).
-- Phase 5 and all P1/P2 items: not started.
+## Earlier P0 items: audio hardening DONE (v11); bounded physics event queue DONE (v11).
+
+## Still open
+- P1: asset import pipeline; animation retargeting and gameplay animation state machine; gameplay scripting lifecycle and sandbox; terrain editor integration; NPC/navigation, effects and advanced physics; Windows launch and workflow verification.
+- P2: debugging, profiling and visual-quality pipeline.
+- Phase 4: 0.931 m displacement definition unknown.
