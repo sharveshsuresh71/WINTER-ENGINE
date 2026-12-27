@@ -72,11 +72,19 @@ test("third-person demo: character stands on terrain, camera follows, input move
   // reports contacts with a body.
   const ev0 = await page.evaluate(() => window.thirdPerson.events());
   assert.ok(ev0.landed >= 1, `landing reported after settling, got ${ev0.landed}`);
+  // The demo reads Space once per rendered frame. Under software rendering a fixed 60 ms press
+  // can fall between frames, so hold Space until the takeoff is reported (or give up after 5 s).
   await page.keyboard.down("Space");
-  await new Promise(r => setTimeout(r, 60));
+  const jumpDeadline = Date.now() + 5000;
+  let ev1 = ev0;
+  while (Date.now() < jumpDeadline) {
+    await new Promise(r => setTimeout(r, 50));
+    ev1 = await page.evaluate(() => window.thirdPerson.events());
+    if (ev1.leftGround > ev0.leftGround) break;
+  }
   await page.keyboard.up("Space");
   await new Promise(r => setTimeout(r, 1200));
-  const ev1 = await page.evaluate(() => window.thirdPerson.events());
+  ev1 = await page.evaluate(() => window.thirdPerson.events());
   assert.ok(ev1.leftGround > ev0.leftGround, `takeoff reported after jump (${ev0.leftGround} -> ${ev1.leftGround})`);
   assert.ok(ev1.landed > ev0.landed, `landing reported after the jump (${ev0.landed} -> ${ev1.landed})`);
   assert.ok(ev1.contacts >= 1, `contact events reported, got ${ev1.contacts}`);

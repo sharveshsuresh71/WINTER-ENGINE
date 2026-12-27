@@ -61,6 +61,18 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
   };
   const waitState = (s) => page.waitForFunction((st) => window.ual.state() === st, { timeout: 30000 }, s);
 
+  // Record every locomotion state in the page itself, so no transition is missed
+  // while the test is busy taking screenshots.
+  await page.evaluate(() => {
+    window.__ualSeen = [];
+    const tick = () => {
+      const cur = window.ual.state();
+      if (window.__ualSeen.at(-1) !== cur) window.__ualSeen.push(cur);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+
   // Idle: arms hang. The hand must be well below the shoulder (the T-pose has them level).
   await page.evaluate(() => window.ual.hold({ dir: [0, 0], speed: 0 }));
   await waitState("idle");
@@ -97,8 +109,10 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
   await waitState("jump");
   await page.evaluate(() => window.ual.hold({ dir: [0, 0], speed: 0 }));
   const jump = await shot("jump");
-  await waitState("fall");
-  await waitState("land");
+  await waitState("idle");
+  const seen = await page.evaluate(() => window.__ualSeen);
+  const fallAt = seen.indexOf("fall"), landAt = seen.indexOf("land");
+  assert.ok(fallAt >= 0 && landAt > fallAt, `jump sequence should include fall then land, saw ${seen.join(" > ")}`);
 
   const hashes = new Set([idle.hash, walk.hash, run.hash, jump.hash]);
   assert.equal(hashes.size, 4, "idle, walk, run and jump frames all differ");

@@ -117,6 +117,8 @@
     // Test hooks. hold() takes manual control of movement; release() returns to the script.
     window.ual = {
       state: () => frameState,
+      // Skinning palette as flat floats, 16 per joint, the same array the renderer uses.
+      palette: () => (palette ? Array.from(palette) : null),
       clip: () => UAL_CLIP_MAP[frameState] ?? null,
       joints: skin.skeleton.nodes.length,
       clips: skin.clips.length,
