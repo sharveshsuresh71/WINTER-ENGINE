@@ -9,6 +9,8 @@ const archive = require("./archive.cjs");
 const recovery = require("./recovery.cjs");
 const environment = require("./environment.cjs");
 const assetWorkflow = require("./asset-workflow.cjs");
+const gameplayState = require("./gameplay-state.cjs");
+const scriptSandbox = require("./script-sandbox.cjs");
 
 const text = (v, name, max = 1000) => {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw new Error(`${name} must be text of 1 to ${max} characters`);
@@ -64,6 +66,10 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       project.saveScene(root, scene, next);
       return next.entities.find((e) => e.id === entity).material;
     },
+    gameplay_save_write: ({ path: root, slot, state }) => gameplayState.writeSave(text(root, "path"), text(slot, "slot", 64), state),
+    gameplay_save_read: ({ path: root, slot }) => gameplayState.readSave(text(root, "path"), text(slot, "slot", 64)),
+    gameplay_save_list: ({ path: root }) => gameplayState.listSaves(text(root, "path")),
+    script_run: ({ source, state, timeoutMs }) => scriptSandbox.runScript({ source: text(source, "script", 20000), state, timeoutMs }),
     session_begin: ({ path: root }) => recovery.beginSession(text(root, "path")),
     session_end: ({ path: root }) => recovery.endSession(text(root, "path")),
     recovery_write: ({ path: root, scene, data }) => recovery.writeSnapshot(text(root, "path"), text(scene, "scene", 300), text(data, "scene data", 50_000_000)),
