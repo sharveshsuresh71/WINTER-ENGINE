@@ -1,6 +1,9 @@
 // Applies a reply from a web chat: parses the single JSON block and writes files
 // inside the project only. Paths that escape the project root are rejected.
-import { resolve, relative, isAbsolute, dirname } from "node:path";
+// Same containment rules as src/cli/apply.ts: lexical check, then symlinks resolved on the
+// deepest existing ancestor, so a link inside the project cannot redirect a write outside it.
+import { resolve, relative, isAbsolute, dirname, sep } from "node:path";
+import { realpathSync, existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 
 export function parseReply(text) {
@@ -21,14 +24,26 @@ export function parseReply(text) {
   return data.files;
 }
 
+function isInside(root, candidate) {
+  const rel = relative(root, candidate);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep));
+}
+
 export function safeTarget(projectDir, relPath) {
+  if (typeof relPath !== "string" || relPath.length === 0) throw new Error("Empty path rejected.");
   if (isAbsolute(relPath)) throw new Error(`Absolute path rejected: ${relPath}`);
   const root = resolve(projectDir);
   const target = resolve(root, relPath);
-  const rel = relative(root, target);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`Path escapes project: ${relPath}`);
+  if (!isInside(root, target)) throw new Error(`Path escapes project: ${relPath}`);
+  if (!existsSync(root)) return target; // nothing on disk yet, so no symlink can exist
+  const realRoot = realpathSync(root);
+  let probe = target;
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
   }
+  if (!isInside(realRoot, realpathSync(probe))) throw new Error(`Symlink escapes project: ${relPath}`);
   return target;
 }
 
