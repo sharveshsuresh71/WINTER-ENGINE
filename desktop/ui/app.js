@@ -176,7 +176,7 @@ function pickAtPointer(clientX, clientY) {
     const worldMatrix = state.worlds?.get?.(e.id) ?? matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
     const inverseWorldMatrix = mat4.invert(mat4.create(), worldMatrix);
     if (!inverseWorldMatrix) continue;
-    const bvhs = e._bvh ? [e._bvh] : (e.mesh && models.get(e.mesh)?.bvhs) || [];
+    const bvhs = e._bvh ? [e._bvh] : (e.mesh && state.models?.get?.(e.mesh)?.bvhs) || [];
     for (const bvh of bvhs) {
       pickables.push({ id: e.id, bvh, worldMatrix, inverseWorldMatrix });
     }
@@ -258,6 +258,7 @@ function loadAsset(rel) {
     gpu.bvhs = (model.primitives || [])
       .filter((p) => p.positions && p.indices)
       .map((p) => new TriangleBVH(p.positions, p.indices instanceof Uint32Array ? p.indices : new Uint32Array(p.indices)));
+    model.bvhs = gpu.bvhs;
     if (root !== state.root) { gpu.dispose(); return null; }
     state.models.set(rel, model);
     for (const w of gpu.warnings) log(`${rel}: ${w}`, "warn");
