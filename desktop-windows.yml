@@ -1,0 +1,32 @@
+# Builds and tests the WINTER ENGINE Electron desktop editor for Windows.
+name: desktop-windows
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  electron-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install engine dependencies
+        run: npm ci
+      - name: Build the engine into the editor UI
+        run: npm run desktop:ui
+      - name: Electron & P2 integration tests
+        run: node --test test/electron-*.test.js test/p2-integrations.test.js
+      - name: Install Electron app dependencies
+        working-directory: desktop-electron
+        run: npm ci
+      - name: Package the Electron app (copies the editor, then electron-builder --win nsis)
+        working-directory: desktop-electron
+        run: npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winter-engine-electron-installer
+          path: desktop-electron/release/*.exe
+          if-no-files-found: error
