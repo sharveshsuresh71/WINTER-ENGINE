@@ -1,0 +1,138 @@
+// Standalone game export: every referenced file is copied, the exported scene validates, and every
+// import in the player resolves inside the exported folder.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const here = dirname(fileURLToPath(import.meta.url));
+const electronDir = resolve(here, "..", "desktop-electron");
+const project = require("../desktop-electron/backend/project.cjs");
+const exporter = require("../desktop-electron/backend/export-game.cjs");
+const { createInvoker } = require("../desktop-electron/backend/commands.cjs");
+
+const tempDir = (tag) => mkdtempSync(join(tmpdir(), `winter-export-${tag}-`));
+const glb = () => {
+  const b = Buffer.alloc(12);
+  b.write("glTF", 0, "ascii");
+  b.writeUInt32LE(2, 4);
+  b.writeUInt32LE(12, 8);
+  return b;
+};
+const png = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
+
+// A fake engine folder with the files the export requires. Tests check copying, not rendering.
+function fakeEngine() {
+  const dir = join(tempDir("engine"), "engine");
+  for (const f of exporter.REQUIRED_ENGINE_FILES) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    writeFileSync(join(dir, f), `export const placeholder = "${f}";`);
+  }
+  mkdirSync(join(dir, "vendor", "gl-matrix"), { recursive: true });
+  writeFileSync(join(dir, "vendor", "gl-matrix", "index.js"), "export {};");
+  return dir;
+}
+
+function gameProject() {
+  const root = join(tempDir("game"), "game");
+  project.createProject(root, "Bear Game");
+  const src = tempDir("src");
+  writeFileSync(join(src, "hero.glb"), glb());
+  writeFileSync(join(src, "logo.png"), png());
+  project.importAsset(root, join(src, "hero.glb"));
+  project.importAsset(root, join(src, "logo.png"));
+  const transform = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
+  project.saveScene(root, "scenes/main.scene.json", {
+    formatVersion: 1, name: "Main", nextId: 3,
+    entities: [
+      { id: 1, name: "Hero", parent: null, transform, mesh: "assets/hero.glb" },
+      { id: 2, name: "Logo", parent: null, transform, texture: "assets/logo.png" },
+    ],
+  });
+  return root;
+}
+
+test("export copies the scene, every referenced asset, the engine and the player into one folder", () => {
+  const root = gameProject();
+  const out = join(tempDir("out"), "game-build");
+  const result = exporter.exportGame({ projectRoot: root, dest: out, engineDir: fakeEngine(), playerDir: join(electronDir, "player") });
+  for (const f of ["game.json", "index.html", "player.js", "scenes/main.scene.json", "assets/hero.glb", "assets/logo.png", "engine/render/renderer.js"]) {
+    assert.ok(result.files.includes(f), `missing from export list: ${f}`);
+    assert.ok(existsSync(join(out, f)), `missing on disk: ${f}`);
+  }
+  assert.equal(JSON.parse(readFileSync(join(out, "game.json"), "utf8")).name, "Bear Game");
+});
+
+test("every import the player makes resolves inside the exported folder", () => {
+  const root = gameProject();
+  const out = join(tempDir("imports"), "game-build");
+  exporter.exportGame({ projectRoot: root, dest: out, engineDir: fakeEngine(), playerDir: join(electronDir, "player") });
+  for (const file of ["player.js"]) {
+    const imports = exporter.importsOf(join(out, file));
+    assert.ok(imports.length >= 5, "the player should import the engine");
+    for (const rel of imports) {
+      assert.ok(existsSync(join(out, rel)), `${file} imports ${rel}, which is not in the export`);
+    }
+  }
+});
+
+test("the exported scene is valid and points only at files that were copied", () => {
+  const root = gameProject();
+  const out = join(tempDir("scene"), "game-build");
+  exporter.exportGame({ projectRoot: root, dest: out, engineDir: fakeEngine(), playerDir: join(electronDir, "player") });
+  const scene = project.parseScene(readFileSync(join(out, "scenes/main.scene.json"), "utf8"));
+  assert.deepEqual(project.missingAssets(out, scene), []);
+  assert.deepEqual(exporter.referencedAssets(scene), ["assets/hero.glb", "assets/logo.png"]);
+});
+
+test("export refuses a project with missing assets, and says which", () => {
+  const root = gameProject();
+  rmSyncSafe(join(root, "assets", "hero.glb"));
+  assert.throws(
+    () => exporter.exportGame({ projectRoot: root, dest: join(tempDir("miss"), "x"), engineDir: fakeEngine(), playerDir: join(electronDir, "player") }),
+    /assets are missing: assets\/hero.glb/
+  );
+});
+
+test("export refuses when the engine has not been built, and never writes a half-finished folder", () => {
+  const root = gameProject();
+  const empty = join(tempDir("noengine"), "engine");
+  mkdirSync(empty, { recursive: true });
+  const out = join(tempDir("half"), "game-build");
+  assert.throws(
+    () => exporter.exportGame({ projectRoot: root, dest: out, engineDir: empty, playerDir: join(electronDir, "player") }),
+    /npm run desktop:ui/
+  );
+  assert.equal(existsSync(out), false);
+});
+
+test("export refuses a non-empty destination", () => {
+  const root = gameProject();
+  const busy = tempDir("busy");
+  writeFileSync(join(busy, "keep.txt"), "x");
+  assert.throws(
+    () => exporter.exportGame({ projectRoot: root, dest: busy, engineDir: fakeEngine(), playerDir: join(electronDir, "player") }),
+    /not empty/
+  );
+});
+
+test("the export command runs through the editor's command table", () => {
+  const root = gameProject();
+  const invoke = createInvoker({
+    settingsPath: join(tempDir("cmd"), "s.json"),
+    secrets: { save() {}, load: () => null, has: () => false },
+    gameExport: { engineDir: fakeEngine(), playerDir: join(electronDir, "player") },
+  });
+  const out = join(tempDir("cmd-out"), "build");
+  const res = invoke("project_export_game", { path: root, dest: out });
+  assert.equal(res.dest, out);
+  assert.ok(existsSync(join(out, "index.html")));
+});
+
+function rmSyncSafe(p) {
+  require("node:fs").rmSync(p, { force: true });
+}

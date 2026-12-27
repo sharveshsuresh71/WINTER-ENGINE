@@ -517,3 +517,51 @@ module.exports = {
   loadDoc,
   listDocs,
 };
+
+// Copies a whole project folder to a new place (Save As and Duplicate). Symbolic links and temp files
+// are left out, and the destination must be new or empty and must not be inside the source.
+function copyProjectTo(root, dest) {
+  requireProject(root);
+  const src = path.resolve(root);
+  const target = path.resolve(dest);
+  if (target === src || target.startsWith(src + path.sep)) throw invalid("the copy cannot be placed inside the project");
+  if (fs.existsSync(target)) {
+    if (!fs.statSync(target).isDirectory()) throw invalid("the destination exists and is not a folder");
+    if (fs.readdirSync(target).length > 0) throw invalid("the destination folder is not empty");
+  }
+  fs.mkdirSync(target, { recursive: true });
+  let files = 0;
+  const copy = (from, to) => {
+    for (const name of fs.readdirSync(from)) {
+      if (name.endsWith(".tmp")) continue;
+      const a = path.join(from, name);
+      const b = path.join(to, name);
+      const st = fs.lstatSync(a);
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        fs.mkdirSync(b, { recursive: true });
+        copy(a, b);
+      } else if (st.isFile()) {
+        fs.copyFileSync(a, b);
+        files += 1;
+      }
+    }
+  };
+  copy(src, target);
+  return { path: target, files };
+}
+
+// Changes the display name in the project manifest. Folder name and scene files are not touched.
+function renameProject(root, name) {
+  const clean = String(name ?? "").trim();
+  if (clean === "" || clean.length > 120) throw invalid("project name must be 1 to 120 characters");
+  const manifestName = fs.existsSync(path.join(root, PROJECT_FILE)) ? PROJECT_FILE : "summer.json";
+  const file = resolveInProject(root, manifestName);
+  const m = JSON.parse(fs.readFileSync(file, "utf8"));
+  m.name = clean;
+  atomicWrite(file, JSON.stringify(m, null, 2));
+  return { name: clean };
+}
+
+module.exports.copyProjectTo = copyProjectTo;
+module.exports.renameProject = renameProject;

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WINTER game</title>
+  <link rel="icon" href="icon.png">
+  <style>
+    html, body { margin: 0; height: 100%; background: #87b8e8; overflow: hidden; font-family: system-ui, sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #status { position: fixed; left: 12px; bottom: 12px; color: #fff; background: rgba(0, 0, 0, .55); padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 80vw; }
+    #status.error { background: rgba(160, 0, 0, .85); }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="status">Loading...</div>
+  <script type="module" src="player.js"></script>
+</body>
+</html>

@@ -9,6 +9,11 @@ contextBridge.exposeInMainWorld("__TAURI__", {
   dialog: {
     showOpenDialog: (options) => ipcRenderer.invoke("winter:dialog-open", options),
   },
+  winterMenu: {
+    onAction: (callback) => {
+      ipcRenderer.on("winter:menu", (_event, message) => callback(message));
+    },
+  },
   shell: {
     openExternal: (url) => ipcRenderer.invoke("winter:open-external", url),
   },

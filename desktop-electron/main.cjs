@@ -4,6 +4,8 @@ const fs = require("fs");
 const path = require("path");
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require("electron");
 const { createDiagnostics } = require("./backend/diagnostics.cjs");
+const { createAppState } = require("./backend/app-state.cjs");
+const preview = require("./backend/preview.cjs");
 const { createInvoker } = require("./backend/commands.cjs");
 
 function keyFile(provider) {
@@ -28,6 +30,9 @@ const secrets = {
 
 let invoke;
 let diag = null;
+let appState = null;
+let mainWindow = null;
+const isDev = process.env.WINTER_DEV === "1";
 
 // Anything that escapes the main process is written to the log before the app is closed.
 process.on("uncaughtException", (err) => {
@@ -60,17 +65,29 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  // The editor lives in the shared desktop/ui folder, so both shells use the same UI.
+  mainWindow = win;
+  win.on("closed", () => {
+    mainWindow = null;
+  });
   win.loadFile(path.join(uiDir(), "index.html"));
 }
 
 app.whenReady().then(() => {
-  diag = createDiagnostics({ logDir: path.join(app.getPath("userData"), "logs") });
+  const userData = app.getPath("userData");
+  diag = createDiagnostics({ logDir: path.join(userData, "logs") });
+  // A marker file exists while the app runs. Finding it at startup means the last run did not exit cleanly.
+  const marker = path.join(userData, "running.marker");
+  if (fs.existsSync(marker)) diag.warn("previous session did not exit cleanly");
+  fs.mkdirSync(userData, { recursive: true });
+  fs.writeFileSync(marker, String(process.pid));
   diag.info(`WINTER ENGINE ${app.getVersion()} started`);
+  appState = createAppState({ dir: userData, onError: (m) => diag.warn(m) });
   invoke = createInvoker({
     settingsPath: path.join(app.getPath("userData"), "ai-settings.json"),
     secrets,
     diagnostics: diag,
+    appState,
+    gameExport: { engineDir: path.join(uiDir(), "engine"), playerDir: path.join(__dirname, "player") },
   });
   ipcMain.handle("winter:invoke", async (_event, cmd, args) => {
     try {
@@ -92,6 +109,7 @@ app.whenReady().then(() => {
     if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(String(url))) throw new Error("only local URLs may be opened");
     return shell.openExternal(url);
   });
+  buildMenu();
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -100,3 +118,109 @@ app.whenReady().then(() => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+// Clean shutdown: stop the preview server, then remove the marker so the next start is not reported as a crash.
+app.on("will-quit", () => {
+  preview.stopPreview();
+  try {
+    fs.rmSync(path.join(app.getPath("userData"), "running.marker"), { force: true });
+  } catch {
+    // Nothing to clean up.
+  }
+});
+
+// ---- menus, shortcuts and dialogs -----------------------------------------------------------------
+
+function sendToEditor(action, payload = {}) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("winter:menu", { action, ...payload });
+}
+
+async function pickFolder(title, createDirectory) {
+  const last = appState ? appState.settings().lastDirectory : "";
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title,
+    defaultPath: last || undefined,
+    properties: createDirectory ? ["openDirectory", "createDirectory"] : ["openDirectory"],
+  });
+  if (res.canceled || !res.filePaths[0]) return null;
+  if (appState) appState.setSettings({ lastDirectory: res.filePaths[0] });
+  return res.filePaths[0];
+}
+
+function recentItems() {
+  if (!appState) return [];
+  const items = appState.recentProjects().map((r) => ({
+    label: r.name || path.basename(r.path),
+    sublabel: r.path,
+    click: () => sendToEditor("open-path", { path: r.path }),
+  }));
+  return items.length ? items : [{ label: "No recent projects", enabled: false }];
+}
+
+function buildMenu() {
+  const { Menu } = require("electron");
+  const edit = (action) => () => sendToEditor(action);
+  const template = [
+    {
+      label: "File",
+      submenu: [
+        { label: "New Project", accelerator: "CmdOrCtrl+N", click: edit("new") },
+        {
+          label: "Open Project...",
+          accelerator: "CmdOrCtrl+O",
+          click: async () => {
+            const folder = await pickFolder("Open a WINTER project folder", false);
+            if (folder) sendToEditor("open-path", { path: folder });
+          },
+        },
+        { label: "Recent Projects", submenu: recentItems() },
+        { type: "separator" },
+        { label: "Save Scene", accelerator: "CmdOrCtrl+S", click: edit("save") },
+        {
+          label: "Save Project As...",
+          accelerator: "CmdOrCtrl+Shift+S",
+          click: async () => {
+            const dest = await pickFolder("Choose an empty folder for the copy", true);
+            if (dest) sendToEditor("save-as", { dest });
+          },
+        },
+        { type: "separator" },
+        { label: "Exit", accelerator: "CmdOrCtrl+Q", role: "quit" },
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        { label: "Undo", accelerator: "CmdOrCtrl+Z", click: edit("undo") },
+        { label: "Redo", accelerator: "CmdOrCtrl+Y", click: edit("redo") },
+        { type: "separator" },
+        { label: "Add Entity", accelerator: "CmdOrCtrl+Shift+N", click: edit("add") },
+        { label: "Add Child Entity", accelerator: "CmdOrCtrl+Alt+N", click: edit("addChild") },
+        { label: "Delete Entity", accelerator: "Delete", click: edit("delete") },
+      ],
+    },
+    {
+      label: "Run",
+      submenu: [
+        { label: "Play", accelerator: "F5", click: edit("play") },
+        { label: "Stop", accelerator: "Shift+F5", click: edit("stop") },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { label: "Editors", accelerator: "CmdOrCtrl+E", click: edit("editors") },
+        { label: "Reload", accelerator: "CmdOrCtrl+R", click: () => mainWindow && mainWindow.reload() },
+        ...(isDev ? [{ label: "Developer Tools", accelerator: "CmdOrCtrl+Shift+I", click: () => mainWindow && mainWindow.webContents.toggleDevTools() }] : []),
+      ],
+    },
+    {
+      label: "Help",
+      submenu: [
+        { label: "Open Log Folder", click: () => shell.openPath(path.join(app.getPath("userData"), "logs")) },
+        { label: "About WINTER ENGINE", click: () => dialog.showMessageBox(mainWindow, { message: `WINTER ENGINE ${app.getVersion()}` }) },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}

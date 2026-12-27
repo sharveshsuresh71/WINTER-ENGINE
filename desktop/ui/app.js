@@ -675,6 +675,7 @@ async function openRoot(path) {
   $("hint").style.display = "none";
   refreshAll();
   log(`Opened "${manifest.name}" with ${scene.entities.length} entities`);
+  invoke("recent_add", { path, name: manifest.name }).catch(() => {});
 }
 
 async function openThreejsProject(root, manifest) {
@@ -1613,3 +1614,22 @@ setTimeout(aiLoadSavedSettings, 500);
 refreshAll();
 log("WINTER ENGINE editor ready. Create or open a project to begin.");
 requestAnimationFrame(frame);
+
+// Menu and keyboard actions from the desktop shell. Buttons reuse the same handlers as the toolbar.
+if (window.winterMenu) {
+  const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors" };
+  window.winterMenu.onAction(async (msg) => {
+    try {
+      if (msg.action in actionButtons) return $(actionButtons[msg.action]).click();
+      if (msg.action === "open-path") return await openRoot(msg.path);
+      if (msg.action === "save-as") {
+        if (!state.root) throw new Error("open a project first");
+        const result = await invoke("project_save_as", { path: state.root, dest: msg.dest });
+        log(`Saved a copy of the project to ${result.path} (${result.files} files)`);
+        return;
+      }
+    } catch (err) {
+      log(`${errText(err)}`, "error");
+    }
+  });
+}
