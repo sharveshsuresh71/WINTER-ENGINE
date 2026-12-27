@@ -248,7 +248,24 @@ function parseManifest(text) {
   return m;
 }
 
+// Three.js ("summer") projects have a summer.json instead of winter.project.json. The editor reads
+// only name, defaultScene and engineVersion from it, so those are what this returns.
+function parseSummerManifest(text) {
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch (e) {
+    throw new ProjectError("parse", e.message);
+  }
+  if (!m.name || !String(m.name).trim()) throw invalid("project name is empty");
+  safeRelative(m.defaultScene);
+  return { name: String(m.name), defaultScene: m.defaultScene, engineVersion: m.engineVersion || "summer" };
+}
+
 function openProject(root) {
+  if (!fs.existsSync(path.join(root, PROJECT_FILE)) && fs.existsSync(path.join(root, "summer.json"))) {
+    return parseSummerManifest(fs.readFileSync(resolveInProject(root, "summer.json"), "utf8"));
+  }
   const file = resolveInProject(root, PROJECT_FILE);
   return parseManifest(fs.readFileSync(file, "utf8"));
 }
