@@ -1,10 +1,18 @@
-// WINTER standalone player. Renders the exported scene with the same engine code the editor uses.
-// This step renders only: physics, character control and scripts are added by later steps.
+// WINTER standalone player. Renders the exported scene with the same engine code the editor uses,
+// and runs the scene's physics and player character through the engine's PlaySession (see runtime.js).
+// Arrow keys or WASD move the character relative to the camera, Space jumps, and dragging turns the camera.
 import { Renderer } from "./engine/render/renderer.js";
 import { PerspectiveCamera } from "./engine/render/camera.js";
 import { parseGltf } from "./engine/render/gltf.js";
 import { uploadModel } from "./engine/render/model.js";
 import { createMesh, loadTexture } from "./engine/render/gl.js";
+import { createWorld3D } from "./engine/physics/world3d.js";
+import { PlaySession } from "./engine/game/runtime/play-session.js";
+import { KeyboardInput, orbitPosition, smoothFollow } from "./controls.js";
+import { GameRuntime } from "./runtime.js";
+
+const GRAVITY = [0, -9.81, 0];
+const CAMERA_FOLLOW_RATE = 8; // per second; higher follows more tightly
 
 const status = document.getElementById("status");
 const say = (text, isError = false) => {
@@ -24,6 +32,13 @@ const models = new Map();
 const images = new Map();
 const resolvedImages = new Map();
 let quad = null;
+
+const keyboard = new KeyboardInput();
+window.addEventListener("keydown", (e) => {
+  if (keyboard.keyDown(e.code)) e.preventDefault();
+});
+window.addEventListener("keyup", (e) => keyboard.keyUp(e.code));
+window.addEventListener("blur", () => keyboard.clear());
 
 async function getJson(url) {
   const res = await fetch(url);
@@ -61,19 +76,34 @@ function mul(a, b) {
   return out;
 }
 
-// World matrices follow the parent chain, like the editor's computeWorlds.
-function worldMatrices(scene) {
+// World matrices follow the parent chain, like the editor's computeWorlds. `poses` holds the
+// simulated pose of each physics entity this frame; it replaces the stored transform.
+function worldMatrices(scene, poses = new Map()) {
   const byId = new Map(scene.entities.map((e) => [e.id, e]));
   const memo = new Map();
   const world = (e) => {
     if (memo.has(e.id)) return memo.get(e.id);
-    const local = fromTrs(e.transform);
+    const local = fromTrs(poses.get(e.id) ?? e.transform);
     const m = e.parent !== null && e.parent !== undefined && byId.has(e.parent) ? mul(world(byId.get(e.parent)), local) : local;
     memo.set(e.id, m);
     return m;
   };
   for (const e of scene.entities) world(e);
   return memo;
+}
+
+// Scene entities that take part in physics. Their stored transform is their rest pose.
+function playEntities(scene) {
+  return scene.entities.filter((e) => e.body || e.character).map((e) => ({
+    id: e.id,
+    name: e.name,
+    hasParent: e.parent !== null && e.parent !== undefined,
+    body: e.body,
+    character: e.character,
+    position: [...e.transform.position],
+    rotation: [...e.transform.rotation],
+    scale: [...e.transform.scale],
+  }));
 }
 
 function verticalQuad() {
@@ -124,8 +154,7 @@ async function start() {
   const game = await getJson("game.json");
   const scene = await getJson(game.defaultScene);
   document.title = game.name;
-  const worlds = worldMatrices(scene);
-  const view = frameCamera(scene, worlds);
+  const view = frameCamera(scene, worldMatrices(scene));
   let yaw = 0.6, pitch = 0.35, distance = view.distance;
   let dragging = false, lastX = 0, lastY = 0;
   canvas.addEventListener("pointerdown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
@@ -144,17 +173,34 @@ async function start() {
   for (const rel of meshes) models.set(rel, await loadModel(rel));
   for (const rel of textures) resolvedImages.set(rel, await loadImage(rel));
   quad = createMesh(renderer.gl, verticalQuad());
-  say(`${game.name}: ${scene.entities.length} entities`);
 
-  const frame = () => {
+  // Physics and the player character. A failed start stops the game with the reason shown.
+  const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY });
+  const runtime = new GameRuntime(session);
+  window.addEventListener("pagehide", () => { runtime.dispose(); session.stop(); });
+  const hasCharacter = session.characterEntityId !== null;
+  say(`${game.name}: ${scene.entities.length} entities, ${session.bodyCount} physics bodies${hasCharacter ? "" : ", no player character"}`);
+
+  let followPoint = [...view.centre];
+  let last = performance.now();
+  const frame = (now) => {
+    const frameSeconds = (now - last) / 1000;
+    last = now;
+    runtime.setYaw(yaw);
+    runtime.advance(frameSeconds, keyboard.sample());
+
+    // The camera follows the player character when there is one, otherwise it frames the scene.
+    const target = runtime.characterPosition ?? view.centre;
+    followPoint = smoothFollow(followPoint, target, CAMERA_FOLLOW_RATE, frameSeconds);
     renderer.resize();
-    camera.target = view.centre;
-    camera.position = [
-      view.centre[0] + distance * Math.cos(pitch) * Math.sin(yaw),
-      view.centre[1] + distance * Math.sin(pitch),
-      view.centre[2] + distance * Math.cos(pitch) * Math.cos(yaw),
-    ];
+    camera.target = followPoint;
+    camera.position = orbitPosition(followPoint, yaw, pitch, distance);
     camera.update();
+
+    const worlds = worldMatrices(scene, session.overrides);
+    if (hasCharacter) {
+      say(`${game.name}: ${runtime.grounded ? "on ground" : "in air"}, landings ${runtime.landings}`);
+    }
     renderer.beginFrame(camera, light);
     for (const e of scene.entities) {
       const m = worlds.get(e.id);

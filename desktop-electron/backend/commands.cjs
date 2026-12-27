@@ -4,6 +4,7 @@ const project = require("./project.cjs");
 const { exportGame } = require("./export-game.cjs");
 const { createAiCommands } = require("./ai.cjs");
 const preview = require("./preview.cjs");
+const backup = require("./backup.cjs");
 
 const text = (v, name, max = 1000) => {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw new Error(`${name} must be text of 1 to ${max} characters`);
@@ -36,6 +37,8 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       if (!gameExport) throw new Error("game export is not configured");
       return exportGame({ projectRoot: text(root, "path"), dest: text(dest, "destination"), engineDir: gameExport.engineDir, playerDir: gameExport.playerDir });
     },
+    project_backup: ({ path: root, dest }) => backup.createBackup({ projectRoot: text(root, "path"), dest: text(dest, "destination") }),
+    project_restore: ({ zip, dest }) => backup.restoreBackup({ zipPath: text(zip, "backup file", 4000), dest: text(dest, "destination") }),
     diagnostics_recent: ({ limit }) => (diagnostics ? diagnostics.recent(Math.min(Number(limit) || 200, 1000)) : []),
     ...ai,
   };

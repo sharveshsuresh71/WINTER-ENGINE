@@ -25,4 +25,12 @@ cpSync(dist, join(ui, "engine"), { recursive: true, force: true });
 const profiler = readFileSync(join(dist, "engine/profiler.js"), "utf8")
   .replace(/^import \{ performance \} from "node:perf_hooks";\r?\n/m, "");
 writeFileSync(join(ui, "engine/profiler.js"), profiler);
+// The Jolt WASM build (bare import "jolt-physics") is copied next to the engine. The standalone
+// game export maps the import to this folder, so it needs every file of the package's dist/.
+const joltDist = join(root, "node_modules/jolt-physics/dist");
+if (!existsSync(join(joltDist, "jolt-physics.js"))) {
+  console.error("jolt-physics is not installed. From the main folder run: npm ci");
+  process.exit(1);
+}
+cpSync(joltDist, join(ui, "engine/vendor/jolt"), { recursive: true, force: true });
 console.log("desktop/ui is ready: compiled engine copied from dist/");

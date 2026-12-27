@@ -26,14 +26,21 @@ const glb = () => {
 const png = () => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)]);
 
 // A fake engine folder with the files the export requires. Tests check copying, not rendering.
+// The physics files import each other the way the compiled engine does (see scripts/build-desktop-ui.mjs).
 function fakeEngine() {
   const dir = join(tempDir("engine"), "engine");
-  for (const f of exporter.REQUIRED_ENGINE_FILES) {
+  const put = (f, text) => {
     mkdirSync(dirname(join(dir, f)), { recursive: true });
-    writeFileSync(join(dir, f), `export const placeholder = "${f}";`);
-  }
-  mkdirSync(join(dir, "vendor", "gl-matrix"), { recursive: true });
-  writeFileSync(join(dir, "vendor", "gl-matrix", "index.js"), "export {};");
+    writeFileSync(join(dir, f), text);
+  };
+  for (const f of exporter.REQUIRED_ENGINE_FILES) put(f, `export const placeholder = "${f}";`);
+  put("render/gltf.js", `export const placeholder = "render/gltf.js";`);
+  put("physics/world3d.js", `import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n`);
+  put("game/runtime/play-session.js", `import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession { static async start() { return profiler; } }\n`);
+  put("engine/profiler.js", `export const profiler = {};\n`);
+  put("vendor/jolt/jolt-physics.js", `export default async function Jolt() { return {}; }\n`);
+  put("vendor/jolt/jolt-physics.wasm", "wasm");
+  put("vendor/gl-matrix/index.js", "export {};");
   return dir;
 }
 
@@ -60,7 +67,7 @@ test("export copies the scene, every referenced asset, the engine and the player
   const root = gameProject();
   const out = join(tempDir("out"), "game-build");
   const result = exporter.exportGame({ projectRoot: root, dest: out, engineDir: fakeEngine(), playerDir: join(electronDir, "player") });
-  for (const f of ["game.json", "index.html", "player.js", "scenes/main.scene.json", "assets/hero.glb", "assets/logo.png", "engine/render/renderer.js"]) {
+  for (const f of ["game.json", "index.html", "player.js", "export-manifest.json", "scenes/main.scene.json", "assets/hero.glb", "assets/logo.png", "engine/render/renderer.js", "engine/physics/world3d.js", "engine/game/runtime/play-session.js", "engine/engine/profiler.js", "engine/vendor/jolt/jolt-physics.wasm"]) {
     assert.ok(result.files.includes(f), `missing from export list: ${f}`);
     assert.ok(existsSync(join(out, f)), `missing on disk: ${f}`);
   }
