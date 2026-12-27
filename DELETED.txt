@@ -1,0 +1,3 @@
+Deleted folder (remove from your copy):
+  vendor/plugins/recast-navigation/
+Kept: vendor/native/recastnavigation/ (the file winter new actually copies)

@@ -38,6 +38,22 @@ function sceneWith(name) {
   });
 }
 
+const REACHED_SNAPSHOT = "CHILD_REACHED_SNAPSHOT";
+const REACHED_CLEAN_EXIT = "CHILD_REACHED_CLEAN_EXIT";
+
+// Proves the child was force-killed rather than exiting normally. POSIX reports the kill as a signal.
+// Windows has no POSIX signals: TerminateProcess leaves child.signal null and a non-zero exit status.
+// On both, the child must have written its snapshot marker and must not have reached the clean-exit marker.
+function assertForcedTermination(child) {
+  assert.ok(child.stdout.includes(REACHED_SNAPSHOT), "the child must reach the point after writing its snapshot");
+  assert.ok(!child.stdout.includes(REACHED_CLEAN_EXIT), "the child must not continue past the forced kill");
+  if (process.platform === "win32") {
+    assert.notEqual(child.status, 0, "on Windows a forced kill must end with a non-zero exit status");
+  } else {
+    assert.equal(child.signal, "SIGKILL", "the child must die by SIGKILL, not exit normally");
+  }
+}
+
 // Runs `body` in a child Node process that loads the real backend. The child's stdout is returned.
 function runChild(body) {
   const code = `
@@ -55,9 +71,11 @@ test("an editor killed with SIGKILL leaves its unsaved work to be offered after 
   const child = runChild(`
     recovery.beginSession(${JSON.stringify(root)}, { pid: process.pid });
     recovery.writeSnapshot(${JSON.stringify(root)}, ${JSON.stringify(SCENE)}, ${JSON.stringify(sceneWith("Unsaved hero"))});
+    require("node:fs").writeSync(1, "${REACHED_SNAPSHOT}\\n");
     process.kill(process.pid, "SIGKILL");
+    require("node:fs").writeSync(1, "${REACHED_CLEAN_EXIT}\\n");
   `);
-  assert.equal(child.signal, "SIGKILL", "the child must die by SIGKILL, not exit normally");
+  assertForcedTermination(child);
 
   // The next editor opens the project. The lock names a process that is gone, so the session is unclean.
   const reopen = recovery.beginSession(root, { pid: process.pid });
