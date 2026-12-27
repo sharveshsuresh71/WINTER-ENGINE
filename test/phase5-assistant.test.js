@@ -18,6 +18,21 @@ function mockServer(handler) {
 
 const proj = () => mkdtempSync(join(tmpdir(), "winter-p5-"));
 
+// Windows only allows symlinks with Developer Mode or admin rights. Without them the test is
+// skipped with a reason; any other error still fails it.
+function trySymlink(t, target, path, type) {
+  try {
+    symlinkSync(target, path, type);
+    return true;
+  } catch (e) {
+    if (e.code === "EPERM" || e.code === "EACCES") {
+      t.skip("symlinks need Developer Mode or admin rights on this Windows install");
+      return false;
+    }
+    throw e;
+  }
+}
+
 test("provider returns text and usage from an OpenAI-compatible response", async () => {
   const { srv, url } = await mockServer((req, res) => {
     let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
@@ -91,10 +106,10 @@ test("duplicate paths in one change are rejected", async () => {
   await assert.rejects(writeProjectFiles(p, { files: [{ path: "x", content: "1" }, { path: "x", content: "2" }] }, () => true), /duplicate/);
 });
 
-test("symlink escape is refused before any write", async () => {
+test("symlink escape is refused before any write", async (t) => {
   const p = proj();
   const outside = mkdtempSync(join(tmpdir(), "winter-out-"));
-  symlinkSync(outside, join(p, "link"), "dir");
+  if (!trySymlink(t, outside, join(p, "link"), "dir")) return;
   await assert.rejects(writeProjectFiles(p, { files: [{ path: "link/evil.txt", content: "x" }] }, () => true), /Symlink escapes/);
   assert.equal(existsSync(join(outside, "evil.txt")), false);
 });

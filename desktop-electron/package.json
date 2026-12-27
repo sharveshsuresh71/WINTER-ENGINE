@@ -1,0 +1,13 @@
+{
+  "name": "winter-engine-desktop-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WINTER ENGINE desktop editor on Electron. Needs no Rust toolchain.",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}

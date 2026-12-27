@@ -1,0 +1,466 @@
+// WINTER project backend for the Electron desktop app. Plain Node, no Electron imports,
+// so it runs under `npm test`. Port of desktop/src-tauri/src/project.rs, assets.rs and editor_docs.rs.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+
+const PROJECT_FILE = "winter.project.json";
+const PROJECT_FORMAT_VERSION = 1;
+const SCENE_FORMAT_VERSION = 1;
+const MAX_DOC_BYTES = 8 * 1024 * 1024;
+const MAX_GLB_BYTES = 256 * 1024 * 1024;
+const EDITOR_KINDS = ["nodeMaterial", "geometry", "particles", "renderGraph"];
+const AUDIO_EXTS = ["wav", "ogg", "mp3"];
+
+class ProjectError extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.name = "ProjectError";
+    this.kind = kind; // "io" | "parse" | "unsafePath" | "invalid" | "version"
+  }
+}
+const invalid = (m) => new ProjectError("invalid", m);
+const unsafe = (m) => new ProjectError("unsafePath", m);
+
+// Accepts only a relative path made of normal components.
+function safeRelative(rel) {
+  if (typeof rel !== "string" || rel === "" || rel.includes("\0")) throw unsafe("empty or NUL path");
+  if (path.isAbsolute(rel) || rel.startsWith("/") || /^[a-zA-Z]:/.test(rel)) throw unsafe(`absolute path ${rel}`);
+  const parts = rel.split(/[\\/]/);
+  for (const p of parts) {
+    if (p === "" || p === "." || p === "..") {
+      // ".." is only unsafe as a whole component; names like "..notes" are fine.
+      throw unsafe(`non-normal component in ${rel}`);
+    }
+  }
+  return parts.join("/");
+}
+
+// Resolves a project-relative path and rejects any symlink along it.
+function resolveInProject(root, rel) {
+  const safe = safeRelative(rel);
+  let cur = root;
+  for (const part of safe.split("/")) {
+    cur = path.join(cur, part);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      continue; // does not exist yet
+    }
+    if (st.isSymbolicLink()) throw unsafe(`symlink in ${rel}`);
+  }
+  return cur;
+}
+
+function atomicWrite(file, text) {
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) throw unsafe("refusing to write through a symlink");
+  } catch (e) {
+    if (e instanceof ProjectError) throw e;
+  }
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(file)}.tmp`);
+  fs.writeFileSync(tmp, text);
+  fs.renameSync(tmp, file);
+}
+
+const isFiniteNum = (v) => typeof v === "number" && Number.isFinite(v);
+const isPositive = (v) => isFiniteNum(v) && v > 0;
+
+// Checks the physics components of one entity (port of validate_physics).
+function validatePhysics(e) {
+  const bad = (m) => {
+    throw invalid(`entity ${e.id}: ${m}`);
+  };
+  if (e.body && e.character) bad("an entity cannot have both a body and a character");
+  if (e.audio) {
+    const a = e.audio;
+    const ext = String(a.asset || "").split(".").pop().toLowerCase();
+    if (!String(a.asset || "").startsWith("assets/") || !AUDIO_EXTS.includes(ext)) {
+      bad(`audio asset ${a.asset} must be an assets/ .wav, .ogg or .mp3 file`);
+    }
+    if (!(isFiniteNum(a.volume) && a.volume >= 0 && a.volume <= 1)) bad("audio volume must be between 0 and 1");
+  }
+  if (e.enemy) {
+    const en = e.enemy;
+    const nums = [en.speed, en.detectRange, en.loseRange, en.attackRange, en.attackCooldown, en.damage, en.patrolRadius];
+    if (!nums.every(isFiniteNum) || !(en.speed > 0) || !(en.attackCooldown > 0) || en.damage < 0 || en.patrolRadius < 0) {
+      bad("enemy speed and cooldown must be positive, damage and patrol radius not negative, all numbers finite");
+    }
+    if (!(en.attackRange > 0 && en.attackRange < en.detectRange && en.detectRange < en.loseRange)) {
+      bad("enemy ranges must satisfy 0 < attackRange < detectRange < loseRange");
+    }
+    if (e.parent !== null && e.parent !== undefined) bad("enemies must be at the root of the hierarchy");
+  }
+  if ((e.body || e.character) && e.parent !== null && e.parent !== undefined) {
+    bad("physics entities must be at the root of the hierarchy");
+  }
+  if (e.body) {
+    const b = e.body;
+    if (!["static", "dynamic", "kinematic"].includes(b.motion)) bad(`unknown motion ${b.motion}`);
+    if (b.shape === "box") {
+      if (!(Array.isArray(b.halfExtents) && b.halfExtents.length === 3 && b.halfExtents.every(isPositive))) {
+        bad("box needs positive halfExtents");
+      }
+    } else if (b.shape === "sphere") {
+      if (!isPositive(b.radius)) bad("sphere needs a positive radius");
+    } else if (b.shape === "capsule") {
+      if (!(isPositive(b.radius) && isFiniteNum(b.halfHeight) && b.halfHeight >= 0)) {
+        bad("capsule needs a positive radius and halfHeight >= 0");
+      }
+    } else {
+      bad(`unknown shape ${b.shape}`);
+    }
+    if (b.mass !== undefined && b.mass !== null && !isPositive(b.mass)) bad("mass must be positive");
+  }
+  if (e.character) {
+    const c = e.character;
+    if (!(isPositive(c.radius) && isFiniteNum(c.halfHeight) && c.halfHeight >= 0)) {
+      bad("character needs radius > 0 and halfHeight >= 0");
+    }
+    if (!(isPositive(c.moveSpeed) && isPositive(c.jumpSpeed))) bad("character moveSpeed and jumpSpeed must be positive");
+  }
+}
+
+// Port of validate_terrain.
+function validateTerrain(e) {
+  if (!e.terrain) return;
+  const t = e.terrain;
+  const bad = (m) => {
+    throw invalid(`entity ${e.id} terrain: ${m}`);
+  };
+  if (!(Array.isArray(t.size) && t.size.length === 2 && t.size.every((v) => isFiniteNum(v) && v > 0 && v <= 10000))) {
+    bad("size must be two finite values above 0 and at most 10000 metres");
+  }
+  if (!(Number.isInteger(t.resolution) && t.resolution >= 2 && t.resolution <= 256)) {
+    bad("resolution must be between 2 and 256");
+  }
+  if (!(isFiniteNum(t.height) && t.height > 0 && t.height <= 1000)) {
+    bad("height must be above 0 and at most 1000 metres");
+  }
+}
+
+// Port of validate_animation.
+function validateAnimation(e) {
+  if (!e.animation) return;
+  const bad = (m) => {
+    throw invalid(`entity ${e.id} animation: ${m}`);
+  };
+  if (!e.mesh) bad("an animation needs a mesh on the same entity");
+  for (const p of [e.animation.skeleton, e.animation.clip]) {
+    safeRelative(p);
+    if (typeof p !== "string" || !p.startsWith("assets/") || !p.toLowerCase().endsWith(".ozz")) {
+      bad("skeleton and clip must be .ozz files under assets/");
+    }
+  }
+}
+
+// Checks a scene'"'"'s internal consistency (port of validate_scene, without terrain checks yet).
+function validateScene(scene) {
+  if (!scene || typeof scene !== "object") throw invalid("scene is not an object");
+  if (scene.formatVersion !== SCENE_FORMAT_VERSION) {
+    throw new ProjectError("version", `format version ${scene.formatVersion} is not supported (this build reads ${SCENE_FORMAT_VERSION})`);
+  }
+  if (!Array.isArray(scene.entities)) throw invalid("entities must be a list");
+  const ids = new Set();
+  for (const e of scene.entities) {
+    if (ids.has(e.id)) throw invalid(`duplicate entity id ${e.id}`);
+    ids.add(e.id);
+    if (!(Number.isInteger(e.id) && e.id >= 0 && e.id < scene.nextId)) {
+      throw invalid(`entity id ${e.id} is not below nextId ${scene.nextId}`);
+    }
+    validatePhysics(e);
+    validateTerrain(e);
+    validateAnimation(e);
+    if (typeof e.name !== "string" || e.name.trim() === "" || e.name.length > 128) {
+      throw invalid(`entity ${e.id} has an invalid name`);
+    }
+    const t = e.transform || {};
+    const vals = [...(t.position || []), ...(t.rotation || []), ...(t.scale || [])];
+    if (!vals.every(isFiniteNum)) throw invalid(`entity ${e.id} has a non-finite transform value`);
+    if (e.mesh) safeRelative(e.mesh);
+  }
+  const parents = new Map(scene.entities.map((e) => [e.id, e.parent ?? null]));
+  for (const e of scene.entities) {
+    if (e.parent !== null && e.parent !== undefined && !parents.has(e.parent)) {
+      throw invalid(`entity ${e.id} has missing parent ${e.parent}`);
+    }
+    let cur = e.parent ?? null;
+    let steps = 0;
+    while (cur !== null) {
+      steps += 1;
+      if (steps > parents.size) throw invalid(`parent cycle through entity ${e.id}`);
+      cur = parents.get(cur) ?? null;
+    }
+  }
+  return scene;
+}
+
+function parseScene(text) {
+  let scene;
+  try {
+    scene = JSON.parse(text);
+  } catch (e) {
+    throw new ProjectError("parse", e.message);
+  }
+  return validateScene(scene);
+}
+
+function blankScene() {
+  return { formatVersion: SCENE_FORMAT_VERSION, name: "Main", nextId: 1, entities: [] };
+}
+
+function createProject(root, name) {
+  if (typeof name !== "string" || name.trim() === "") throw invalid("project name is empty");
+  if (fs.existsSync(path.join(root, PROJECT_FILE))) throw invalid("a project already exists in this folder");
+  if (fs.existsSync(root)) {
+    if (!fs.statSync(root).isDirectory()) throw invalid("the path exists and is not a folder");
+    if (fs.readdirSync(root).length > 0) throw invalid("the folder is not empty; choose an empty or new folder");
+  }
+  fs.mkdirSync(path.join(root, "scenes"), { recursive: true });
+  fs.mkdirSync(path.join(root, "assets"), { recursive: true });
+  const manifest = {
+    formatVersion: PROJECT_FORMAT_VERSION,
+    name: name.trim(),
+    engineVersion: "0.1.0",
+    defaultScene: "scenes/main.scene.json",
+    scenes: ["scenes/main.scene.json"],
+  };
+  atomicWrite(path.join(root, PROJECT_FILE), JSON.stringify(manifest, null, 2));
+  atomicWrite(path.join(root, manifest.defaultScene), JSON.stringify(blankScene(), null, 2));
+  return manifest;
+}
+
+function parseManifest(text) {
+  let m;
+  try {
+    m = JSON.parse(text);
+  } catch (e) {
+    throw new ProjectError("parse", e.message);
+  }
+  if (m.formatVersion !== PROJECT_FORMAT_VERSION) {
+    throw new ProjectError("version", `project format ${m.formatVersion} is not supported`);
+  }
+  if (!m.name || !String(m.name).trim()) throw invalid("project name is empty");
+  safeRelative(m.defaultScene);
+  return m;
+}
+
+function openProject(root) {
+  const file = resolveInProject(root, PROJECT_FILE);
+  return parseManifest(fs.readFileSync(file, "utf8"));
+}
+
+function loadScene(root, rel) {
+  return parseScene(fs.readFileSync(resolveInProject(root, rel), "utf8"));
+}
+
+function saveScene(root, rel, scene) {
+  validateScene(scene);
+  atomicWrite(resolveInProject(root, rel), JSON.stringify(scene, null, 2));
+  return { ok: true };
+}
+
+// Assets. Magic-byte checks mirror the Rust headers for GLB and audio. OZZ is only checked for a
+// non-empty file here; the full Ozz header check is not ported yet.
+// Port of check_glb_header: magic, version 2, and the declared length must match the file.
+function checkGlbHeader(bytes) {
+  if (bytes.length < 12) throw invalid("file is shorter than a GLB header");
+  if (bytes.toString("ascii", 0, 4) !== "glTF") throw invalid("not a GLB file (bad magic)");
+  const version = bytes.readUInt32LE(4);
+  if (version !== 2) throw invalid(`GLB version ${version} is not supported (need 2)`);
+  const declared = bytes.readUInt32LE(8);
+  if (declared !== bytes.length) throw invalid(`GLB header declares ${declared} bytes but the file has ${bytes.length}`);
+}
+
+// Port of check_ozz_header: a leading 1, an ozz tag, a NUL, then the archive version.
+function checkOzzHeader(bytes) {
+  const tagged = (tag) => {
+    const t = Buffer.from(tag, "ascii");
+    return bytes.length > t.length + 1 && bytes[0] === 1 && bytes.subarray(1, 1 + t.length).equals(t) && bytes[t.length + 1] === 0;
+  };
+  if (!(tagged("ozz-skeleton") || tagged("ozz-animation"))) {
+    throw invalid("file is not an ozz skeleton or animation archive");
+  }
+}
+
+function checkHeader(ext, bytes) {
+  if (ext === "glb") {
+    if (bytes.length > MAX_GLB_BYTES) throw invalid("GLB file is larger than the 256 MB limit");
+    checkGlbHeader(bytes);
+  } else if (ext === "wav") {
+    // Port of check_audio_header: RIFF at 0 and WAVE at 8.
+    if (!(bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WAVE")) {
+      throw invalid("file is not a valid .wav");
+    }
+  } else if (ext === "ogg") {
+    if (!(bytes.length >= 4 && bytes.toString("ascii", 0, 4) === "OggS")) throw invalid("file is not a valid .ogg");
+  } else if (ext === "mp3") {
+    const id3 = bytes.length >= 3 && bytes.toString("ascii", 0, 3) === "ID3";
+    const sync = bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0;
+    if (!(id3 || sync)) throw invalid("file is not a valid .mp3");
+  } else if (ext === "ozz") {
+    checkOzzHeader(bytes);
+  } else {
+    throw invalid(`unsupported asset type .${ext}`);
+  }
+}
+
+function requireProject(root) {
+  if (!fs.existsSync(path.join(root, PROJECT_FILE)) || !fs.statSync(path.join(root, PROJECT_FILE)).isFile()) {
+    throw invalid("this folder is not a WINTER project");
+  }
+}
+
+// Port of sanitize_file_name: keeps letters, digits, '-', '_' and '.' in the stem, replaces the rest
+// with '_', and lowercases the extension, which must be glb, ozz, wav, ogg or mp3.
+function sanitizeFileName(source) {
+  const base = path.basename(source);
+  const dot = base.lastIndexOf(".");
+  if (dot < 0) throw invalid("file has no extension");
+  const ext = base.slice(dot + 1).toLowerCase();
+  if (!["glb", "ozz", ...AUDIO_EXTS].includes(ext)) {
+    throw invalid("only .glb, .ozz, .wav, .ogg and .mp3 files can be imported");
+  }
+  const clean = [...base.slice(0, dot)].map((c) => (/[A-Za-z0-9\-_.]/.test(c) ? c : "_")).join("");
+  if (clean === "" || clean.startsWith(".")) throw invalid("asset name is empty after cleanup");
+  return `${clean}.${ext}`;
+}
+
+function importAsset(root, source) {
+  requireProject(root);
+  const fileName = sanitizeFileName(source);
+  const meta = fs.lstatSync(source);
+  if (meta.isSymbolicLink()) throw unsafe("source is a symbolic link");
+  if (!meta.isFile()) throw invalid("source is not a file");
+  if (meta.size > MAX_GLB_BYTES) throw invalid(`file is larger than ${MAX_GLB_BYTES >> 20} MiB`);
+  const bytes = fs.readFileSync(source);
+  const ext = fileName.slice(fileName.lastIndexOf(".") + 1);
+  if (ext === "glb") checkGlbHeader(bytes);
+  else if (ext === "ozz") checkOzzHeader(bytes);
+  else checkHeader(ext, bytes);
+  const assetsDir = resolveInProject(root, "assets");
+  if (!fs.existsSync(assetsDir) || !fs.statSync(assetsDir).isDirectory()) {
+    throw invalid("project has no assets folder");
+  }
+  const rel = `assets/${fileName}`;
+  const dest = resolveInProject(root, rel);
+  if (fs.existsSync(dest) || fs.lstatSync(dest, { throwIfNoEntry: false })) {
+    throw invalid(`an asset named ${fileName} already exists`);
+  }
+  // Write to a temp file first, then rename, like the Rust write_new_file.
+  const tmp = path.join(path.dirname(dest), `.${fileName}.tmp`);
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, bytes, { flag: "wx" });
+  fs.renameSync(tmp, dest);
+  return rel;
+}
+
+// Port of list_assets: top level of assets/ only, symlinks skipped, models, OZZ and audio only.
+function listAssets(root) {
+  requireProject(root);
+  const dir = resolveInProject(root, "assets");
+  if (!fs.existsSync(dir)) return [];
+  const out = [];
+  for (const name of fs.readdirSync(dir)) {
+    const st = fs.lstatSync(path.join(dir, name));
+    if (!st.isFile()) continue;
+    const lower = name.toLowerCase();
+    if (lower.endsWith(".glb") || lower.endsWith(".ozz") || AUDIO_EXTS.some((e) => lower.endsWith(`.${e}`))) {
+      out.push(`assets/${name}`);
+    }
+  }
+  return out.sort();
+}
+
+// Port of read_asset: only files under assets/, and no larger than the import limit.
+function readAsset(root, rel) {
+  if (!rel.startsWith("assets/")) throw unsafe(`${rel} is outside assets/`);
+  const file = resolveInProject(root, rel);
+  const st = fs.lstatSync(file);
+  if (!st.isFile()) throw invalid(`${rel} is not a file`);
+  if (st.size > MAX_GLB_BYTES) throw invalid(`${rel} is too large`);
+  return fs.readFileSync(file);
+}
+
+function missingAssets(root, scene) {
+  const refs = [];
+  for (const e of scene.entities) {
+    if (e.mesh) refs.push(e.mesh);
+    if (e.audio) refs.push(e.audio.asset);
+    if (e.animation) refs.push(e.animation.skeleton, e.animation.clip);
+  }
+  return [...new Set(refs)].filter((r) => !fs.existsSync(path.join(root, r)));
+}
+
+// Port of sanitize_doc_name: 1 to 64 characters of letters, digits, '-', '_' and spaces.
+// Spaces become '-' and the name is lowercased, so "Rock shape" is saved as "rock-shape".
+function sanitizeDocName(name) {
+  const t = String(name ?? "").trim();
+  if (t === "" || Buffer.byteLength(t) > 64) throw invalid("document name must be 1 to 64 characters");
+  if (!/^[A-Za-z0-9\-_ ]+$/.test(t)) {
+    throw invalid("document name may only use letters, digits, spaces, '-' and '_'");
+  }
+  return t.replace(/ /g, "-").toLowerCase();
+}
+
+// Editor documents live under editors/<kind>/<name>.json, the same layout as the Rust build.
+function checkKind(kind) {
+  if (!EDITOR_KINDS.includes(kind)) throw invalid(`unknown editor kind ${kind}`);
+}
+
+function saveDoc(root, kind, name, json) {
+  checkKind(kind);
+  const stem = sanitizeDocName(name);
+  const text = typeof json === "string" ? json : JSON.stringify(json);
+  if (Buffer.byteLength(text) > MAX_DOC_BYTES) throw invalid("editor document is too large");
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    throw new ProjectError("parse", e.message);
+  }
+  const rel = `editors/${kind}/${stem}.json`;
+  atomicWrite(resolveInProject(root, rel), text);
+  return rel;
+}
+
+function loadDoc(root, kind, name) {
+  checkKind(kind);
+  const stem = sanitizeDocName(name);
+  return fs.readFileSync(resolveInProject(root, `editors/${kind}/${stem}.json`), "utf8");
+}
+
+// Port of list: sorted names without the .json extension; hidden files and non-files are skipped.
+function listDocs(root, kind) {
+  checkKind(kind);
+  const dir = resolveInProject(root, `editors/${kind}`);
+  if (!fs.existsSync(dir)) return [];
+  const names = [];
+  for (const file of fs.readdirSync(dir)) {
+    if (!fs.lstatSync(path.join(dir, file)).isFile()) continue;
+    if (file.endsWith(".json") && !file.startsWith(".")) names.push(file.slice(0, -5));
+  }
+  return names.sort();
+}
+
+module.exports = {
+  ProjectError,
+  PROJECT_FILE,
+  safeRelative,
+  resolveInProject,
+  validateScene,
+  parseScene,
+  createProject,
+  openProject,
+  loadScene,
+  saveScene,
+  importAsset,
+  listAssets,
+  readAsset,
+  missingAssets,
+  saveDoc,
+  loadDoc,
+  listDocs,
+};
