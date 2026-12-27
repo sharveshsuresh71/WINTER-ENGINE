@@ -156,3 +156,25 @@ test("commands map to the backend; unknown commands fail with a clear message", 
   assert.throws(() => invoke("nope", {}), /unknown command nope/);
   await assert.rejects(invoke("project_threejs_launch", { path: root }), /not a Three.js project/);
 });
+
+test("texture import accepts real PNG, WebP and JPEG files and refuses fakes", () => {
+  const root = fresh("textures");
+  const dir = tempDir("tex-src");
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)]);
+  const webp = Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.from([4, 0, 0, 0]), Buffer.from("WEBP", "ascii"), Buffer.alloc(8)]);
+  const jpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(16)]);
+  writeFileSync(join(dir, "logo.png"), png);
+  writeFileSync(join(dir, "Bear Logo.webp"), webp);
+  writeFileSync(join(dir, "photo.JPG"), jpg);
+  assert.equal(project.importAsset(root, join(dir, "logo.png")), "assets/logo.png");
+  assert.equal(project.importAsset(root, join(dir, "Bear Logo.webp")), "assets/Bear_Logo.webp");
+  assert.equal(project.importAsset(root, join(dir, "photo.JPG")), "assets/photo.jpg");
+  assert.deepEqual(project.listAssets(root), ["assets/Bear_Logo.webp", "assets/logo.png", "assets/photo.jpg"]);
+  assert.deepEqual(project.readAsset(root, "assets/logo.png"), png);
+  const fake = join(dir, "fake.webp");
+  writeFileSync(fake, "this is not an image at all");
+  assert.throws(() => project.importAsset(root, fake), /not a valid .webp/);
+  const fakePng = join(dir, "fake.png");
+  writeFileSync(fakePng, Buffer.alloc(20));
+  assert.throws(() => project.importAsset(root, fakePng), /not a valid .png/);
+});

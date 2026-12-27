@@ -11,6 +11,7 @@ const MAX_DOC_BYTES = 8 * 1024 * 1024;
 const MAX_GLB_BYTES = 256 * 1024 * 1024;
 const EDITOR_KINDS = ["nodeMaterial", "geometry", "particles", "renderGraph"];
 const AUDIO_EXTS = ["wav", "ogg", "mp3"];
+const TEXTURE_EXTS = ["png", "jpg", "jpeg", "webp", "ktx2"];
 
 class ProjectError extends Error {
   constructor(kind, message) {
@@ -303,6 +304,19 @@ function checkOzzHeader(bytes) {
   }
 }
 
+// Texture headers: PNG signature, JPEG start-of-image marker, WebP RIFF/WEBP container, KTX2 identifier.
+function checkTextureHeader(ext, bytes) {
+  const starts = (sig) => bytes.length >= sig.length && sig.every((b, i) => bytes[i] === b);
+  const ok = {
+    png: () => starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    jpg: () => starts([0xff, 0xd8, 0xff]),
+    jpeg: () => starts([0xff, 0xd8, 0xff]),
+    webp: () => bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP",
+    ktx2: () => starts([0xab, 0x4b, 0x54, 0x58, 0x20, 0x32, 0x30, 0xbb, 0x0d, 0x0a, 0x1a, 0x0a]),
+  }[ext];
+  if (!ok || !ok()) throw invalid(`file is not a valid .${ext}`);
+}
+
 function checkHeader(ext, bytes) {
   if (ext === "glb") {
     if (bytes.length > MAX_GLB_BYTES) throw invalid("GLB file is larger than the 256 MB limit");
@@ -320,6 +334,8 @@ function checkHeader(ext, bytes) {
     if (!(id3 || sync)) throw invalid("file is not a valid .mp3");
   } else if (ext === "ozz") {
     checkOzzHeader(bytes);
+  } else if (TEXTURE_EXTS.includes(ext)) {
+    checkTextureHeader(ext, bytes);
   } else {
     throw invalid(`unsupported asset type .${ext}`);
   }
@@ -338,8 +354,8 @@ function sanitizeFileName(source) {
   const dot = base.lastIndexOf(".");
   if (dot < 0) throw invalid("file has no extension");
   const ext = base.slice(dot + 1).toLowerCase();
-  if (!["glb", "ozz", ...AUDIO_EXTS].includes(ext)) {
-    throw invalid("only .glb, .ozz, .wav, .ogg and .mp3 files can be imported");
+  if (!["glb", "ozz", ...AUDIO_EXTS, ...TEXTURE_EXTS].includes(ext)) {
+    throw invalid("only .glb, .ozz, .wav, .ogg, .mp3, .png, .jpg, .jpeg, .webp and .ktx2 files can be imported");
   }
   const clean = [...base.slice(0, dot)].map((c) => (/[A-Za-z0-9\-_.]/.test(c) ? c : "_")).join("");
   if (clean === "" || clean.startsWith(".")) throw invalid("asset name is empty after cleanup");
@@ -385,7 +401,7 @@ function listAssets(root) {
     const st = fs.lstatSync(path.join(dir, name));
     if (!st.isFile()) continue;
     const lower = name.toLowerCase();
-    if (lower.endsWith(".glb") || lower.endsWith(".ozz") || AUDIO_EXTS.some((e) => lower.endsWith(`.${e}`))) {
+    if (lower.endsWith(".glb") || lower.endsWith(".ozz") || [...AUDIO_EXTS, ...TEXTURE_EXTS].some((e) => lower.endsWith(`.${e}`))) {
       out.push(`assets/${name}`);
     }
   }

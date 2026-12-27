@@ -20,6 +20,7 @@ const MIME = {
   ".ozz": "application/octet-stream",
   ".ktx2": "image/ktx2",
   ".png": "image/png",
+  ".webp": "image/webp",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
