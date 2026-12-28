@@ -212,20 +212,21 @@ async function start() {
   const saveKey = `winter-save:${game.name}`;
   const loadedSave = loadFromStorage(window.localStorage, saveKey);
   let gameplayState = loadedSave.state;
+  let saveDirty = false;
   const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY });
   const runtime = new GameRuntime(session);
   const persistState = () => {
-    try { saveToStorage(window.localStorage, saveKey, gameplayState); } catch { /* ignore storage quota errors */ }
+    try { saveToStorage(window.localStorage, saveKey, gameplayState); saveDirty = false; } catch { /* ignore storage quota errors */ }
   };
   window.__winterGameplay = {
     getState: () => structuredClone(gameplayState),
-    setCheckpoint: (id, pos) => { gameplayState = setCheckpoint(gameplayState, id, pos); persistState(); return gameplayState; },
-    addItem: (id, count = 1) => { gameplayState = addItem(gameplayState, id, count); persistState(); return gameplayState; },
-    removeItem: (id, count = 1) => { gameplayState = removeItem(gameplayState, id, count); persistState(); return gameplayState; },
+    setCheckpoint: (id, pos) => { gameplayState = setCheckpoint(gameplayState, id, pos); saveDirty = true; persistState(); return gameplayState; },
+    addItem: (id, count = 1) => { gameplayState = addItem(gameplayState, id, count); saveDirty = true; persistState(); return gameplayState; },
+    removeItem: (id, count = 1) => { gameplayState = removeItem(gameplayState, id, count); saveDirty = true; persistState(); return gameplayState; },
     respawnPoint: (fallback = [0, 0, 0]) => respawnPoint(gameplayState, fallback),
     save: persistState,
   };
-  window.addEventListener("pagehide", () => { persistState(); runtime.dispose(); session.stop(); shadowMap?.dispose(); });
+  window.addEventListener("pagehide", () => { if (saveDirty) persistState(); runtime.dispose(); session.stop(); shadowMap?.dispose(); });
   const hasCharacter = session.characterEntityId !== null;
   say(`${game.name}: ${scene.entities.length} entities, ${session.bodyCount} physics bodies${hasCharacter ? "" : ", no player character"}`);
   // Machine-readable state for tests and tools: physics bodies, frames run, ground state and landings.
