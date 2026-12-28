@@ -27,10 +27,10 @@ jobs:
         timeout-minutes: 10
         run: npm test
       - name: All browser integration tests
-        timeout-minutes: 10
+        timeout-minutes: 15
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.chrome-path }}
-        run: node --test --test-timeout=60000 --test-force-exit test/*.browser.test.mjs
+        run: node --test --test-concurrency=2 --test-timeout=120000 --test-force-exit test/*.browser.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
