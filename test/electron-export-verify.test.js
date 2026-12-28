@@ -40,6 +40,12 @@ function fakeEngine(overrides = {}) {
     "engine/profiler.js": 'import { performance } from "node:perf_hooks";\nexport const profiler = { now: () => performance.now() };\n',
     "vendor/jolt/jolt-physics.js": "export default async function Jolt() { return {}; }\n",
     "vendor/jolt/jolt-physics.wasm": "wasm",
+    // Files the exporter follows from the player's imports (added to the engine after this fixture was written).
+    "profiler.js": "export const profiler = {};\n",
+    "core/input.js": "export const input = {};\n",
+    "core/input-browser.js": "export const inputBrowser = {};\n",
+    "render/quality.js": "export const PRESETS = {};\n",
+    "render/quality-apply.js": "export function applyQuality() { return {}; }\n",
     ...overrides,
   };
   for (const [f, text] of Object.entries(files)) {

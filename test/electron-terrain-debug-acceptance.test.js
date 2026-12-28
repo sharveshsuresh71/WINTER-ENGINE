@@ -159,6 +159,11 @@ test("the backend acceptance run passes every automated step and records the evi
     "physics/world3d.js": 'import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n',
     "game/runtime/play-session.js": 'import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession {}\n',
     "engine/profiler.js": "export const profiler = {};\n",
+    "profiler.js": "export const profiler = {};\n",
+    "core/input.js": "export const input = {};\n",
+    "core/input-browser.js": "export const inputBrowser = {};\n",
+    "render/quality.js": "export const PRESETS = {};\n",
+    "render/quality-apply.js": "export function applyQuality() { return {}; }\n",
     "vendor/jolt/jolt-physics.js": "export default async function Jolt() { return {}; }\n",
     "vendor/jolt/jolt-physics.wasm": "wasm",
   };

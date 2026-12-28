@@ -56,12 +56,16 @@ test('a joint whose parent is a joint is linked to that parent, not treated as a
   assert.deepEqual(sk.skeleton.nodes.map(n => n.parent), [-1, 0]);
 });
 
-test('a joint that uses a matrix instead of translation/rotation/scale is rejected', () => {
+test('a joint that uses a matrix instead of translation/rotation/scale is accepted (glTF allows it)', () => {
+  // glTF nodes may carry a matrix. The loader decomposes it, so the joint loads with its parent intact.
   const json = skinJson({
     nodes: [{ name: 'RootNode', children: [1] }, { name: 'hips', matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1] }],
     joints: [1],
   });
-  assert.throws(() => readSkinSkeleton(json, 0, readAccessor), /uses a matrix/);
+  const sk = readSkinSkeleton(json, 0, readAccessor);
+  // Only the listed joints form the skeleton; RootNode is not a joint, so the joint has no joint parent.
+  assert.equal(sk.skeleton.nodes.length, 1);
+  assert.equal(sk.skeleton.nodes[0].parent, -1);
 });
 
 test('a joint listed before its parent is read, then rejected when the palette is built', async () => {

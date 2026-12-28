@@ -49,12 +49,14 @@ test("initialize, tools/list and tools/call work over HTTP with the token", asyn
   try {
     const init = await (await post(url, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, authed)).json();
     assert.equal(init.result.serverInfo.name, "winter-engine");
+    // Remote HTTP is read-only by design: write tools are hidden from the list and refused when called.
     const list = await (await post(url, { jsonrpc: "2.0", id: 2, method: "tools/list" }, authed)).json();
-    assert.ok(list.result.tools.some((t) => t.name === "winter_create_project"));
+    assert.ok(list.result.tools.some((t) => t.name === "winter_open_project"), "read tools are listed");
+    assert.equal(list.result.tools.some((t) => t.name === "winter_create_project"), false, "write tools are not listed");
     const dir = join(root, "http-game");
     const created = await (await post(url, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "winter_create_project", arguments: { path: dir, name: "Over HTTP" } } }, authed)).json();
-    assert.equal(created.result.isError, undefined);
-    assert.ok(existsSync(join(dir, "winter.project.json")));
+    assert.equal(created.result.isError, true, "a write call is refused over HTTP");
+    assert.equal(existsSync(join(dir, "winter.project.json")), false, "nothing is written");
   } finally {
     srv.close();
   }

@@ -40,6 +40,12 @@ function fakeEngine() {
   put("physics/world3d.js", `import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n`);
   put("game/runtime/play-session.js", `import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession { static async start() { return profiler; } }\n`);
   put("engine/profiler.js", `export const profiler = {};\n`);
+  put("profiler.js", `export const profiler = {};\n`);
+  // Files the exporter follows from the player's imports (added to the engine after this fixture was written).
+  put("core/input.js", `export const input = {};\n`);
+  put("core/input-browser.js", `export const inputBrowser = {};\n`);
+  put("render/quality.js", `export const PRESETS = {};\n`);
+  put("render/quality-apply.js", `export function applyQuality() { return {}; }\n`);
   put("vendor/jolt/jolt-physics.js", `export default async function Jolt() { return {}; }\n`);
   put("vendor/jolt/jolt-physics.wasm", "wasm");
   put("vendor/gl-matrix/index.js", "export {};");

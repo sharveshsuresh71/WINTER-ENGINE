@@ -33,7 +33,7 @@ test('editor command history supports undo, redo and redo invalidation',async()=
 test('audio manager decodes, plays, tracks and stops voices with a Web Audio adapter',async()=>{
  const {AudioEngine}=await import('../dist/game/runtime/audio.js');
  const makeNode=()=>({gain:{value:1},connect(){},disconnect(){},playbackRate:{value:1},loop:false,onended:null,start(){this.started=true;},stop(){this.stopped=true;this.onended?.();}});
- const ctx={state:'running',destination:{},createGain:makeNode,createBufferSource:makeNode,async decodeAudioData(){return{duration:1};},async resume(){},async close(){}};
+ const ctx={state:'running',destination:{},createGain:makeNode,createBufferSource:makeNode,createDelay:()=>({...makeNode(),delayTime:{value:0}}),async decodeAudioData(){return{duration:1};},async resume(){},async close(){}};
  const audio=new AudioEngine(ctx);await audio.load('beep',new ArrayBuffer(8));const voice=audio.play('beep',{volume:.5,loop:true});assert.equal(voice.started,true);assert.equal(voice.loop,true);audio.stopAll();assert.equal(voice.stopped,true);audio.dispose();
 });
 test('editor selection supports additive selection and toggling',async()=>{
