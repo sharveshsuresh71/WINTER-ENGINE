@@ -282,7 +282,7 @@ function inspectSceneTool(root, input) {
   }
   const full = project.resolveInProject(root, input.scene);
   const scene = JSON.parse(fs.readFileSync(full, "utf8"));
-  return { ok: true, scene };
+  return { ok: true, result: { scene } };
 }
 
 function checkMissingAssetsTool(root, input) {
@@ -300,7 +300,7 @@ function checkMissingAssetsTool(root, input) {
       missing.push(rel);
     }
   }
-  return { ok: true, missing };
+  return { ok: true, result: { missing } };
 }
 
 function createEntityTool(root, input, approved) {
@@ -320,7 +320,7 @@ function createEntityTool(root, input, approved) {
   scene.entities.push(entity);
   scene.nextId = id + 1;
   fs.writeFileSync(full, JSON.stringify(scene, null, 2));
-  return { ok: true, entity };
+  return { ok: true, result: { entity } };
 }
 
 function addTerrainTool(root, input, approved) {
@@ -338,7 +338,7 @@ function addTerrainTool(root, input, approved) {
   });
   fs.writeFileSync(full, JSON.stringify(next, null, 2));
   const created = next.entities[next.entities.length - 1];
-  return { ok: true, entity: created };
+  return { ok: true, result: { entity: created } };
 }
 
 function executeTool(root, name, argsJson, approved) {
@@ -346,7 +346,7 @@ function executeTool(root, name, argsJson, approved) {
     const input = argsJson ? JSON.parse(argsJson) : {};
     if (name === "read_project_file") return readProjectFile(root, input);
     if (name === "write_project_file") return writeProjectFiles(root, input, approved === true);
-    if (name === "list_tools") return { ok: true, tools: TOOLS };
+    if (name === "list_tools") return { ok: true, result: { tools: TOOLS } };
     if (name === "inspect_scene") return inspectSceneTool(root, input);
     if (name === "check_missing_assets") return checkMissingAssetsTool(root, input);
     if (name === "create_entity") return createEntityTool(root, input, approved === true);

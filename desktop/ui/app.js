@@ -1507,8 +1507,10 @@ async function aiHandleToolCall(toolName, input) {
     aiState.toolResults.push({ tool: toolName, result, error: result.error, time: Date.now() });
     aiAddExecutionHistoryRow(toolName, input, result);
 
+    const payload = result.result !== undefined ? result.result : result;
+    const payloadStr = JSON.stringify(payload) || "";
     const resultSummary = result.ok
-      ? `Tool "${toolName}" succeeded: ${JSON.stringify(result.result).slice(0, 200)}`
+      ? `Tool "${toolName}" succeeded: ${payloadStr.slice(0, 200)}`
       : `Tool "${toolName}" failed: ${result.error || "unknown error"}`;
 
     // Send the tool result back to the AI as a user message (correct ordering).
@@ -1534,10 +1536,17 @@ function aiAddExecutionHistoryRow(toolName, args, result) {
   row.style.padding = "4px 6px";
   row.style.borderBottom = "1px solid var(--line)";
   row.style.fontSize = "12px";
-  row.innerHTML = `
-    <div style="color:var(--muted);font-size:10px;">${new Date().toLocaleTimeString()} • ${toolName}</div>
-    <div style="color:var(--text);">${result.ok ? "✓" : "✗"} ${result.error || JSON.stringify(result.result).slice(0, 100)}</div>
-  `;
+  const header = document.createElement("div");
+  header.style.color = "var(--muted)";
+  header.style.fontSize = "10px";
+  header.textContent = `${new Date().toLocaleTimeString()} • ${toolName}`;
+  const body = document.createElement("div");
+  body.style.color = "var(--text)";
+  const payload = result.result !== undefined ? result.result : result;
+  const summary = result.error || (JSON.stringify(payload) || "").slice(0, 100);
+  body.textContent = `${result.ok ? "✓" : "✗"} ${summary}`;
+  row.appendChild(header);
+  row.appendChild(body);
   panel.appendChild(row);
   panel.scrollTop = panel.scrollHeight;
 }
