@@ -1,5 +1,5 @@
 // AI assistant backend for the Electron app: provider client, settings, key handling, and the
-// two project tools that are ported so far. Port of src/cli/ai/provider.ts and tools.ts.
+// 24 implemented project, scene, asset, diagnostic, build, and test tools. Port of src/cli/ai/provider.ts and tools.ts.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -389,7 +389,7 @@ function writeProjectFiles(root, input, approved) {
 const terrain = require("./terrain.cjs");
 const { referencedAssets } = require("./export-game.cjs");
 
-const { spawnSync } = require("child_process");
+const { spawn, spawnSync } = require("child_process");
 
 const PLANNED_TOOLS = [];
 
@@ -755,6 +755,68 @@ function executeTool(root, name, argsJson, approved) {
   }
 }
 
+function runBuildToolAsync(root, approved) {
+  if (!approved) return Promise.resolve({ ok: false, error: "run_build requires approval" });
+  return new Promise((resolve) => {
+    const child = spawn("npm", ["run", "build:winter"], {
+      cwd: root,
+      shell: process.platform === "win32",
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({ ok: false, error: "build timed out after 120s" });
+    }, 120_000);
+    child.stdout?.on("data", (d) => { stdout = (stdout + d).slice(-4000); });
+    child.stderr?.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
+    child.on("error", (err) => { clearTimeout(timer); resolve({ ok: false, error: err.message }); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0
+        ? { ok: true, result: { status: 0, stdout } }
+        : { ok: false, error: stderr || stdout || `build failed (exit ${code})` });
+    });
+  });
+}
+
+function runTestsToolAsync(root, input, approved) {
+  if (!approved) return Promise.resolve({ ok: false, error: "run_tests requires approval" });
+  if (!input || typeof input.testFile !== "string" || !input.testFile.trim()) {
+    return Promise.resolve({ ok: false, error: "testFile is required for run_tests" });
+  }
+  const safe = project.safeRelative(input.testFile.trim());
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ["--test", safe], { cwd: root });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({ ok: false, error: "tests timed out after 120s" });
+    }, 120_000);
+    child.stdout?.on("data", (d) => { stdout = (stdout + d).slice(-4000); });
+    child.stderr?.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
+    child.on("error", (err) => { clearTimeout(timer); resolve({ ok: false, error: err.message }); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0
+        ? { ok: true, result: { status: 0, stdout } }
+        : { ok: false, error: stderr || stdout || `tests failed (exit ${code})` });
+    });
+  });
+}
+
+async function executeToolAsync(root, name, argsJson, approved) {
+  try {
+    const input = argsJson ? JSON.parse(argsJson) : {};
+    if (name === "run_build") return await runBuildToolAsync(root, approved === true);
+    if (name === "run_tests") return await runTestsToolAsync(root, input, approved === true);
+    return executeTool(root, name, argsJson, approved);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 // Builds the AI command handlers. settingsPath and secrets are supplied by the host.
 function createAiCommands({ settingsPath, secrets, fetchImpl }) {
   const keys = makeKeyApi(secrets);
@@ -784,8 +846,13 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       return text;
     },
     ai_list_tools_cmd: () => JSON.stringify(TOOLS),
-    ai_execute_tool: (a) => JSON.stringify(executeTool(a.project_root, a.tool_name, a.arguments, a.approved)),
+    ai_execute_tool: (a) => {
+      if (a.tool_name === "run_build" || a.tool_name === "run_tests") {
+        return executeToolAsync(a.project_root, a.tool_name, a.arguments, a.approved).then((r) => JSON.stringify(r));
+      }
+      return JSON.stringify(executeTool(a.project_root, a.tool_name, a.arguments, a.approved));
+    },
   };
 }
 
-module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, TOOLS };
+module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS };
