@@ -2,7 +2,7 @@
 // Supports: binary .glb and .gltf with embedded (data URI) buffers, node TRS and matrix
 // transforms, triangle primitives, POSITION/NORMAL/TEXCOORD_0, baseColorFactor, and
 // embedded textures returned as raw image bytes. Not supported yet (rejected with an error
-// rather than loaded wrongly): animations, morph targets, non-triangle primitives.
+// rather than loaded wrongly): morph targets, non-triangle primitives. Animation channels are imported per skin.
 // Skinned meshes: JOINTS_0/WEIGHTS_0 and skins (joint nodes + inverse bind matrices) are loaded.
 // Joint matrices and the GPU skinning draw path are separate steps.
 // Indices are 32-bit when a primitive has more than 65,536 vertices.

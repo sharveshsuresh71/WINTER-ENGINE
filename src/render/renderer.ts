@@ -7,6 +7,8 @@ import { PerspectiveCamera, aabbInFrustum } from "./camera.js";
 import { Mesh, InstancedMesh, createProgram } from "./gl.js";
 import type { DirectionalShadowMap } from "./shadow.js";
 import { PostProcess, PostSettings } from "./post.js";
+import { GpuParticleRenderer } from "./gpu-particles.js";
+import type { Particle } from "../game/runtime/particles.js";
 
 export interface Material {
   color: [number, number, number];
@@ -121,6 +123,7 @@ export class Renderer {
   private postSettings?: PostSettings;
   private frameCamera?: PerspectiveCamera;
   private postSamples = 4;
+  private particleRenderer?: GpuParticleRenderer;
   // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
   // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
   // the application, which owns the meshes and textures and must upload them again.
@@ -182,6 +185,7 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.post = this.postSettings ? new PostProcess(gl, { samples: this.postSamples }) : undefined;
     this.shadowMap = undefined;
+    this.particleRenderer = undefined;
     this.lost = false;
     for (const listener of [...this.restoreListeners]) {
       try {
@@ -217,6 +221,8 @@ export class Renderer {
     this.canvas.removeEventListener("webglcontextlost", this.handleContextLost, false);
     this.canvas.removeEventListener("webglcontextrestored", this.handleContextRestored, false);
     this.restoreListeners.clear();
+    this.particleRenderer?.dispose();
+    this.particleRenderer = undefined;
     this.post?.dispose();
     this.post = undefined;
     this.gl.deleteProgram(this.program);
@@ -398,6 +404,16 @@ export class Renderer {
     gl.uniform1f(this.uniforms.uMetallic, material.metallic ?? 0);
     gl.uniform1f(this.uniforms.uRoughness, material.roughness ?? 1);
     gl.uniform3f(this.uniforms.uEmissive, ...(material.emissive ?? [0, 0, 0]));
+  }
+
+  /** Draws a ParticleEmitter snapshot with a GPU-streamed point-sprite pass. Call after beginFrame. */
+  drawParticles(particles: readonly Particle[], options: { color?: [number, number, number, number]; pointScale?: number } = {}): number {
+    this.assertAlive();
+    if (this.lost || particles.length === 0 || !this.frameCamera) return 0;
+    this.particleRenderer ??= new GpuParticleRenderer(this.gl);
+    const calls=this.particleRenderer.draw(particles,this.frameCamera.viewProjection,options);
+    this.drawCallCount+=calls;
+    return calls;
   }
 
   endFrame(): FrameStats {

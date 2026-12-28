@@ -6,17 +6,20 @@ import { PerspectiveCamera } from "./engine/render/camera.js";
 import { parseGltf } from "./engine/render/gltf.js";
 import { uploadModel } from "./engine/render/model.js";
 import { createMesh, loadTexture } from "./engine/render/gl.js";
-import { DirectionalShadowMap } from "./engine/render/shadow.js";
 import { lightViewProjection } from "./engine/render/demo.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession } from "./engine/game/runtime/play-session.js";
-import { KeyboardInput, orbitPosition, smoothFollow } from "./controls.js";
+import { orbitPosition, smoothFollow } from "./controls.js";
+import { InputState } from "./engine/core/input.js";
+import { attachBrowserInput } from "./engine/core/input-browser.js";
+import { resolvePreset } from "./engine/render/quality.js";
+import { applyQuality } from "./engine/render/quality-apply.js";
 import { GameRuntime } from "./runtime.js";
+import { profiler } from "./engine/profiler.js";
 import { buildTerrainMeshData } from "./terrain.js";
 import { loadFromStorage, saveToStorage, setCheckpoint, addItem, removeItem, respawnPoint } from "./gameplay-state.js";
 
 const GRAVITY = [0, -9.81, 0];
-const SHADOW_SIZE = { low: 512, medium: 1024, high: 2048 };
 const SHADOW_HALF_EXTENT = 30; // metres around the camera target covered by the shadow map
 const CAMERA_FOLLOW_RATE = 8; // per second; higher follows more tightly
 
@@ -39,12 +42,12 @@ const resolvedImages = new Map();
 const terrains = new Map();
 let quad = null;
 
-const keyboard = new KeyboardInput();
-window.addEventListener("keydown", (e) => {
-  if (keyboard.keyDown(e.code)) e.preventDefault();
-});
-window.addEventListener("keyup", (e) => keyboard.keyUp(e.code));
-window.addEventListener("blur", () => keyboard.clear());
+// The exported game uses the same action-based input adapter as engine games and editor Play.
+const input = new InputState();
+const inputAdapter = attachBrowserInput(input, { target: window, boundKeys: [
+  "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space",
+] });
+let jumpWasDown = false;
 
 async function getJson(url) {
   const res = await fetch(url);
@@ -169,17 +172,33 @@ async function start() {
   const view = frameCamera(scene, worldMatrices(scene));
   // Visual settings from the export (validated there): light, post-process, shadows.
   const env = game.environment;
+
+  // Detect the actual WebGL adapter at runtime and apply the matching preset to this renderer.
+  // The renderer string may be masked by browser privacy settings; resolvePreset has a safe fallback.
+  const debugInfo = renderer.gl.getExtension("WEBGL_debug_renderer_info");
+  const gpuInfo = {
+    renderer: debugInfo ? String(renderer.gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || "") : "",
+    maxTextureSize: Number(renderer.gl.getParameter(renderer.gl.MAX_TEXTURE_SIZE) || 2048),
+  };
+  const resolvedQuality = resolvePreset(gpuInfo, game.quality);
+  const quality = applyQuality(renderer, resolvedQuality.preset);
+  // Project-level shadow opt-out always wins over automatic GPU quality.
+  let shadowMap = env.shadows.enabled ? (quality.shadowMap ?? null) : null;
+  if (!env.shadows.enabled && quality.shadowMap) quality.shadowMap.dispose();
+  document.body.dataset.quality = resolvedQuality.preset.tier;
+  document.body.dataset.qualityReason = resolvedQuality.reason;
+  document.body.dataset.gpu = gpuInfo.renderer || "WebGL renderer details unavailable";
+
   const light = {
     direction: env.light.direction,
     color: env.light.color.map((c) => c * env.light.intensity),
     ambient: env.light.ambient,
   };
-  const postOn = env.postProcess.bloom > 0 || env.postProcess.tonemap !== "none" || env.postProcess.exposure !== 1;
-  if (postOn) {
+  const postOn = resolvedQuality.preset.bloom || env.postProcess.bloom > 0 || env.postProcess.tonemap !== "none" || env.postProcess.exposure !== 1;
+  if (env.postProcess.bloom > 0 || env.postProcess.tonemap !== "none" || env.postProcess.exposure !== 1) {
     // The engine's only tone map is ACES, so "reinhard" renders as ACES; "none" still applies exposure.
     renderer.setPostProcess({ bloom: env.postProcess.bloom > 0, ssao: false, exposure: env.postProcess.exposure, bloomStrength: env.postProcess.bloom });
   }
-  const shadowMap = env.shadows.enabled ? new DirectionalShadowMap(renderer.gl, SHADOW_SIZE[env.shadows.quality]) : null;
   document.body.dataset.post = postOn ? "1" : "0";
   document.body.dataset.shadows = shadowMap ? "1" : "0";
   document.body.dataset.tonemap = env.postProcess.tonemap;
@@ -226,7 +245,13 @@ async function start() {
     respawnPoint: (fallback = [0, 0, 0]) => respawnPoint(gameplayState, fallback),
     save: persistState,
   };
-  window.addEventListener("pagehide", () => { if (saveDirty) persistState(); runtime.dispose(); session.stop(); shadowMap?.dispose(); });
+  window.addEventListener("pagehide", () => {
+    if (saveDirty) persistState();
+    runtime.dispose();
+    session.stop();
+    inputAdapter.detach();
+    quality.shadowMap?.dispose();
+  }, { once: true });
   const hasCharacter = session.characterEntityId !== null;
   say(`${game.name}: ${scene.entities.length} entities, ${session.bodyCount} physics bodies${hasCharacter ? "" : ", no player character"}`);
   // Machine-readable state for tests and tools: physics bodies, frames run, ground state and landings.
@@ -236,10 +261,18 @@ async function start() {
   let followPoint = [...view.centre];
   let last = performance.now();
   const frame = (now) => {
+    profiler.frame();
+    profiler.begin("frame");
     const frameSeconds = (now - last) / 1000;
     last = now;
     runtime.setYaw(yaw);
-    runtime.advance(frameSeconds, keyboard.sample());
+    inputAdapter.pollGamepads();
+    const [moveX, moveY] = input.move();
+    const jumpDown = input.down("jump");
+    const frameInput = { forward: -moveY, right: moveX, jump: jumpDown && !jumpWasDown };
+    jumpWasDown = jumpDown;
+    runtime.advance(frameSeconds, frameInput);
+    input.endTick();
 
     // The camera follows the player character when there is one, otherwise it frames the scene.
     const target = runtime.characterPosition ?? view.centre;
@@ -297,6 +330,7 @@ async function start() {
       }
     }
     renderer.endFrame();
+    profiler.end("frame");
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

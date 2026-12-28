@@ -6,9 +6,9 @@
  */
 export type Vec3 = [number, number, number];
 export interface PlayOptions { volume?: number; loop?: boolean; rate?: number }
-export interface SpatialPlayOptions extends PlayOptions { maxDistance?: number }
+export interface SpatialPlayOptions extends PlayOptions { maxDistance?: number; /** 0 = clear, 1 = fully occluded (low-pass filtered). */ occlusion?: number; /** Per-voice send multiplier for the shared reverb bus. */ reverbSend?: number }
 
-interface Voice { source: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode }
+interface Voice { source: AudioBufferSourceNode; gain: GainNode; panner?: PannerNode; filter?: BiquadFilterNode; send?: GainNode }
 
 const MAX_RATE = 16;
 
@@ -28,6 +28,9 @@ export class AudioEngine {
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly voices = new Set<Voice>();
   private readonly master: GainNode;
+  private readonly reverbDelay: DelayNode;
+  private readonly reverbFeedback: GainNode;
+  private readonly reverbReturn: GainNode;
   private disposed = false;
 
   constructor(context?: AudioContext) {
@@ -37,6 +40,18 @@ export class AudioEngine {
     this.context = context ?? new Ctx!();
     this.master = this.context.createGain();
     this.master.connect(this.context.destination);
+    // Lightweight algorithmic room reverb: a short feedback delay network. It is deliberately
+    // dependency-free and works in both AudioContext and OfflineAudioContext.
+    this.reverbDelay = this.context.createDelay(1.5);
+    this.reverbDelay.delayTime.value = 0.047;
+    this.reverbFeedback = this.context.createGain();
+    this.reverbFeedback.gain.value = 0.28;
+    this.reverbReturn = this.context.createGain();
+    this.reverbReturn.gain.value = 0;
+    this.reverbDelay.connect(this.reverbFeedback);
+    this.reverbFeedback.connect(this.reverbDelay);
+    this.reverbDelay.connect(this.reverbReturn);
+    this.reverbReturn.connect(this.context.destination);
   }
 
   /** Number of voices that are still playing. */
@@ -89,7 +104,7 @@ export class AudioEngine {
     }
   }
 
-  private start(id: string, o: PlayOptions, position: Vec3 | undefined, maxDistance: number | undefined): Voice {
+  private start(id: string, o: SpatialPlayOptions, position: Vec3 | undefined, maxDistance: number | undefined): Voice {
     this.assertLive();
     const buffer = this.buffers.get(id);
     if (!buffer) throw new Error(`Audio asset not loaded: ${id}`);
@@ -104,7 +119,19 @@ export class AudioEngine {
     source.playbackRate.value = rate;
     const gain = this.context.createGain();
     gain.gain.value = volume;
-    source.connect(gain);
+    let filter: BiquadFilterNode | undefined;
+    let input: AudioNode = source;
+    if (position && o.occlusion !== undefined) {
+      const occlusion = finiteNumber(o.occlusion, 'occlusion');
+      if (occlusion < 0 || occlusion > 1) throw new RangeError('occlusion must be between 0 and 1');
+      filter = this.context.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 20000 - occlusion * 19200;
+      filter.Q.value = 0.707;
+      source.connect(filter);
+      input = filter;
+    }
+    input.connect(gain);
 
     let panner: PannerNode | undefined;
     let out: AudioNode = gain;
@@ -122,8 +149,17 @@ export class AudioEngine {
       out = panner;
     }
     out.connect(this.master);
+    let send: GainNode | undefined;
+    const sendAmount = o.reverbSend ?? 1;
+    if (!Number.isFinite(sendAmount) || sendAmount < 0 || sendAmount > 1) throw new RangeError('reverbSend must be between 0 and 1');
+    if (sendAmount > 0) {
+      send = this.context.createGain();
+      send.gain.value = sendAmount;
+      out.connect(send);
+      send.connect(this.reverbDelay);
+    }
 
-    const voice: Voice = { source, gain, panner };
+    const voice: Voice = { source, gain, panner, filter, send };
     source.onended = () => this.release(voice);
     this.voices.add(voice);
     source.start();
@@ -135,6 +171,8 @@ export class AudioEngine {
     try { voice.source.disconnect(); } catch { /* already disconnected */ }
     voice.gain.disconnect();
     voice.panner?.disconnect();
+    voice.filter?.disconnect();
+    voice.send?.disconnect();
   }
 
   stopAll(): void {
@@ -149,6 +187,14 @@ export class AudioEngine {
     this.master.gain.value = Math.max(0, Math.min(1, finiteNumber(value, 'volume')));
   }
 
+  /** Sets the shared room-reverb return level. 0 is dry; 1 is a pronounced room tail. */
+  setReverb(amount: number): void {
+    this.assertLive();
+    const value = finiteNumber(amount, 'reverb');
+    if (value < 0 || value > 1) throw new RangeError('reverb must be between 0 and 1');
+    this.reverbReturn.gain.value = value * 0.65;
+  }
+
   async resume(): Promise<void> {
     this.assertLive();
     if (this.context.state === 'suspended') await this.context.resume();
@@ -159,6 +205,9 @@ export class AudioEngine {
     if (this.disposed) return;
     this.stopAll();
     this.master.disconnect();
+    this.reverbDelay.disconnect();
+    this.reverbFeedback.disconnect();
+    this.reverbReturn.disconnect();
     this.buffers.clear();
     this.disposed = true;
     if (this.ownsContext) void this.context.close();

@@ -8,6 +8,8 @@ import { createMesh, loadTexture } from "./engine/render/gl.js";
 import { uploadModel } from "./engine/render/model.js";
 import { mat4, quat, vec3 } from "./engine/vendor/gl-matrix/esm/index.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
+import { InputState } from "./engine/core/input.js";
+import { attachBrowserInput } from "./engine/core/input-browser.js";
 import { PlaySession, cameraRelativeDirection } from "./engine/game/runtime/play-session.js";
 import { screenRay, pickSceneEntities } from "./engine/game/runtime/picking.js";
 import { TriangleBVH } from "./engine/physics/bvh.js";
@@ -17,10 +19,17 @@ import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
 import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
 import { Health } from "./engine/game/gameplay/combat.js";
 import { AudioCueRouter } from "./engine/game/gameplay/audio-cues.js";
+import { profiler } from "./engine/profiler.js";
 
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
+
+// Shared action-based input adapter for editor Play. The same adapter is used by the exported player.
+const editorInput = new InputState();
+const editorInputAdapter = attachBrowserInput(editorInput, { target: window, boundKeys: [
+  "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space",
+] });
 
 // ---- Tauri file dialog helpers -------------------------------------------------------------------
 async function showOpenFolderDialog() {
@@ -322,7 +331,9 @@ function drawImageEntity(e, worlds) {
 }
 
 function frame() {
-  if (!needsRender) { requestAnimationFrame(frame); return; }
+  profiler.frame();
+  profiler.begin("frame");
+  if (!needsRender) { profiler.end("frame"); requestAnimationFrame(frame); return; }
   needsRender = false;
   let skinnedThisFrame = 0;
   renderer.resize();
@@ -354,6 +365,7 @@ function frame() {
   state.stats = renderer.endFrame();
   state.skinnedDraws = skinnedThisFrame;
   refreshStatus();
+  profiler.end("frame");
   requestAnimationFrame(frame);
 }
 
@@ -604,9 +616,14 @@ function playTick(now) {
   const dt = Math.max(0, (now - play.last) / 1000);
   play.last = now;
   // Movement is relative to the camera. Keys give the axes; the engine turns them into a world direction.
-  const forward = (play.keys.has("w") ? 1 : 0) - (play.keys.has("s") ? 1 : 0);
-  const right = (play.keys.has("d") ? 1 : 0) - (play.keys.has("a") ? 1 : 0);
-  play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw) });
+  editorInputAdapter.pollGamepads();
+  const [moveX, moveY] = editorInput.move();
+  const forward = -moveY;
+  const right = moveX;
+  const jump = editorInput.justPressed("jump");
+  play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw), jump });
+  if (jump) play.cueRouter?.handle({ type: "jump" });
+  editorInput.endTick();
   for (const a of play.anims.values()) a.update(dt);
   stepEnemies(dt);
 
@@ -634,6 +651,8 @@ function playTick(now) {
 // Read-only hook for the end-to-end test: current simulated positions, not the stored scene.
 window.winterEditor = {
   mode: () => (isPlaying() ? "play" : "edit"),
+  profiler: () => profiler.report(),
+  clearProfiler: () => profiler.clear(),
   bodies: () => (isPlaying() ? play.session.world.bodyCount() : 0),
   wasmHeapBytes: () => (isPlaying() ? play.session.world.memoryStats().wasmHeapBytes : 0),
   skinnedDraws: () => state.skinnedDraws,
@@ -1206,13 +1225,6 @@ window.addEventListener("keydown", (ev) => {
   if (isPlaying()) {
     if (k === "escape") { ev.preventDefault(); run(async () => stopPlay())(); return; }
     if (typing()) return;
-    if (k === " ") {
-      ev.preventDefault();
-      if (!ev.repeat && isPlaying() && play.session.jump()) {
-        play.cueRouter?.handle({ type: "jump" });
-      }
-    }
-    play.keys.add(k);
     return;
   }
   if ((ev.ctrlKey || ev.metaKey) && k === "s") {
@@ -1228,7 +1240,7 @@ window.addEventListener("keydown", (ev) => {
   }
 });
 window.addEventListener("keyup", (ev) => { play.keys.delete(ev.key.toLowerCase()); });
-window.addEventListener("blur", () => { play.keys.clear(); });
+window.addEventListener("blur", () => { play.keys.clear(); editorInput.keys.clear(); editorInput.buttons.clear(); });
 window.addEventListener("resize", requestRender);
 window.addEventListener("error", (ev) => log(`Unexpected error: ${ev.message}`, "error"));
 window.addEventListener("unhandledrejection", (ev) => log(`Unexpected error: ${errText(ev.reason)}`, "error"));

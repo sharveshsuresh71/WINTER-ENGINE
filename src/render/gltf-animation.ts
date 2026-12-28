@@ -88,7 +88,8 @@ export function readSkinSkeleton(json: any, skinIndex: number, readAccessor: Acc
 
   const nodes: SkeletonNode[] = joints.map(n => {
     const node = json.nodes[n];
-    if (node.matrix !== undefined) throw new Error(`joint node "${node.name ?? n}" uses a matrix; joints must use translation/rotation/scale`);
+    // Static matrix-authored joints are legal glTF nodes; trsOf decomposes them. Animated
+    // channels still target TRS properties as required by the glTF animation model.
     // Walk up the glTF tree to the nearest joint ancestor; -1 if none.
     let p = parentNode.get(n), parent = -1;
     while (p !== undefined) {
@@ -135,11 +136,12 @@ export function readSkinSkeleton(json: any, skinIndex: number, readAccessor: Acc
       if (path === "weights") throw new Error("morph-target animation is not supported");
       if (path !== "translation" && path !== "rotation" && path !== "scale") continue;
       const sampler = anim.samplers[ch.sampler];
-      if (sampler.interpolation === "CUBICSPLINE") throw new Error("CUBICSPLINE animation sampling is not supported");
+      const interpolation = sampler.interpolation === "STEP" ? "STEP" : sampler.interpolation === "CUBICSPLINE" ? "CUBICSPLINE" : "LINEAR";
       const times = readAccessor(sampler.input).data;
       const values = readAccessor(sampler.output).data;
       const expected = path === "rotation" ? 4 : 3;
-      if (values.length !== times.length * expected) throw new Error(`animation "${anim.name ?? ""}" output size does not match its keyframes`);
+      const multiplier = interpolation === "CUBICSPLINE" ? 3 : 1;
+      if (values.length !== times.length * expected * multiplier) throw new Error(`animation "${anim.name ?? ""}" output size does not match its keyframes`);
       duration = Math.max(duration, times[times.length - 1] ?? 0);
       tracks.push({
         node: ancestorAt ?? joint!,
@@ -147,7 +149,7 @@ export function readSkinSkeleton(json: any, skinIndex: number, readAccessor: Acc
         path: path as TrackPath,
         times: Float32Array.from(times),
         values: Float32Array.from(values),
-        interpolation: sampler.interpolation === "STEP" ? "STEP" : "LINEAR",
+        interpolation,
       });
     }
     if (tracks.length) clips.push({ name: anim.name ?? `animation${clips.length}`, duration, tracks });

@@ -152,3 +152,21 @@ test('a disposed engine refuses further use, and dispose is idempotent', async (
   assert.equal(out.voices, 0, 'dispose stops and releases every voice');
   for (const k of ['play', 'playAt', 'setVolume', 'setListener']) assert.equal(out[k], 'AudioEngine is disposed', k);
 });
+
+test('spatial occlusion accepts a bounded amount and reverb is controllable', async () => {
+  const result = await page.evaluate(async () => {
+    const { AudioEngine } = await import('/dist/game/runtime/audio.js');
+    const ctx = new OfflineAudioContext(2, 44100, 44100);
+    const engine = new AudioEngine(ctx);
+    await engine.load('tone', window.makeWav(0.25));
+    engine.setReverb(0.35);
+    engine.playAt('tone', [2, 0, 0], { occlusion: 0.75, reverbSend: 0.5 });
+    const active = engine.activeVoices;
+    let invalid = false;
+    try { engine.playAt('tone', [0, 0, 0], { occlusion: 2 }); } catch { invalid = true; }
+    engine.dispose();
+    return { active, invalid };
+  });
+  assert.equal(result.active, 1);
+  assert.equal(result.invalid, true);
+});

@@ -1,4 +1,5 @@
 import { ParticleEmitter, type ParticleEmitterOptions } from '../runtime/particles.js';
+import type { Renderer } from '../../render/renderer.js';
 
 export type Vec3 = [number, number, number];
 
@@ -60,7 +61,7 @@ export class ParticleBackend implements EffectBackend {
   play(effectName: string, position: Vec3): void {
     const emitter = this.emitters.get(effectName);
     if (!emitter) throw new Error(`unknown effect: ${effectName}`);
-    emitter.update(0, position);
+    emitter.burst(1, position);
   }
 
   update(dt: number): void {
@@ -71,6 +72,18 @@ export class ParticleBackend implements EffectBackend {
     let n = 0;
     for (const e of this.emitters.values()) n += e.particles.length;
     return n;
+  }
+
+  /** Streams all active effect particles to WINTER's WebGL2 renderer. Call after beginFrame. */
+  render(renderer: Pick<Renderer, 'drawParticles'>): number {
+    let calls = 0;
+    for (const emitter of this.emitters.values()) calls += renderer.drawParticles(emitter.particles);
+    return calls;
+  }
+
+  /** Read-only snapshots used by editor preview and export validation. */
+  snapshot(): Record<string, readonly import('../runtime/particles.js').Particle[]> {
+    return Object.fromEntries([...this.emitters].map(([name, emitter]) => [name, emitter.particles.map(p => ({ ...p, position: [...p.position] as Vec3, velocity: [...p.velocity] as Vec3 }))]));
   }
 
   dispose(): void { this.emitters.clear(); }

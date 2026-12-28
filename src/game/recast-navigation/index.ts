@@ -87,3 +87,11 @@ export function navMeshFromTriangles(triangles: Vec3[][], options?: TriangleNavO
   for (const p of buildNavPolygonsFromTriangles(triangles, options)) mesh.addPolygon(p);
   return mesh;
 }
+
+// Production Recast/Detour runtime and editor-scene baking helpers.
+export { RecastRuntime, NavError, BuildStatus } from './native.js';
+export type { NavBuildParams, Vec3Tuple } from './native.js';
+export { bakeNavigationFromScene, collectNavigationGeometry } from './scene-bake.js';
+export type { NavigationSourceMesh, BakedNavigationGeometry } from './scene-bake.js';
+export { NavigationAgent } from './navigation-agent.js';
+export type { NavigationAgentOptions, NavigationAgentState, NavigationObstacle } from './navigation-agent.js';
