@@ -145,3 +145,27 @@ test("a tool cannot be registered twice, and a write tool must have a plan", () 
   assert.throws(() => reg.register(sceneTools[0]), /already registered/);
   assert.throws(() => reg.register({ name: "bad", kind: "write", parse: (i) => i }), /needs a plan/);
 });
+
+test("an approval carries the scene version and an operation hash that differs for different operations", async () => {
+  const seen = [];
+  const store = new SceneStore(emptyScene());
+  const reg = new ToolRegistry(store, (req) => { seen.push(req); return true; });
+  for (const t of sceneTools) reg.register(t);
+  await reg.call(LOCAL, "entity_create", { name: "A" });
+  await reg.call(LOCAL, "entity_create", { name: "B" });
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].version, 1);
+  assert.equal(seen[1].version, 2, "the second approval is for the newer version");
+  assert.match(seen[0].opHash, /^[0-9a-f]{64}$/);
+  assert.notEqual(seen[0].opHash, seen[1].opHash, "different operations get different hashes");
+});
+
+test("the same operation planned on the same version hashes the same", async () => {
+  const seen = [];
+  const store = new SceneStore(emptyScene());
+  const reg = new ToolRegistry(store, (req) => { seen.push(req.opHash); return false; });
+  for (const t of sceneTools) reg.register(t);
+  await reg.call(LOCAL, "entity_create", { name: "Same" });
+  await reg.call(LOCAL, "entity_create", { name: "Same" });
+  assert.equal(seen[0], seen[1], "identical operations on identical scenes share a hash");
+});

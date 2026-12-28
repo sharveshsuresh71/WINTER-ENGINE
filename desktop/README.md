@@ -1,3 +1,6 @@
+> **Status: frozen.** This Tauri shell is kept in the repository but is no longer developed.
+> The official desktop application is Electron (`desktop-electron/`). Do not add features here.
+
 # WINTER ENGINE desktop editor
 
 Tauri 2 shell with a plain-JavaScript editor (`ui/`) and a Rust project backend (`src-tauri/`).

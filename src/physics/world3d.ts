@@ -202,6 +202,14 @@ export interface WorldMemoryStats {
  * distance: keeps two anchor points between minDistance and maxDistance. Omitted limits keep the
  * distance at creation time (Jolt's default).
  */
+export interface BodyDebug {
+  handle: Handle;
+  position: Vec3;
+  rotation: Quat;
+  linearVelocity: Vec3;
+  active: boolean;
+}
+
 export type ConstraintDesc =
   | { kind: "hinge"; a: Handle; b: Handle; anchor: Vec3; axis: Vec3; normal?: Vec3; limits?: [number, number] }
   | { kind: "distance"; a: Handle; b: Handle; anchorA: Vec3; anchorB: Vec3; minDistance?: number; maxDistance?: number };
@@ -211,6 +219,8 @@ export interface World3D {
   addBody(desc: BodyDesc): Handle;
   removeBody(handle: Handle): void;
   getPose(handle: Handle): { position: Vec3; rotation: Quat };
+  /** Read-only debug view of every rigid body: pose, velocity and whether Jolt considers it active. */
+  debugBodies(): BodyDebug[];
   setPose(handle: Handle, position: Vec3, rotation?: Quat): void;
   setLinearVelocity(handle: Handle, v: Vec3): void;
   raycast(origin: Vec3, direction: Vec3, maxDistance: number): RayHit | null;
@@ -451,6 +461,23 @@ export async function createWorld3D({
     const p = bi.GetPosition(body.GetID());
     const r = bi.GetRotation(body.GetID());
     return { position: [p.GetX(), p.GetY(), p.GetZ()] as Vec3, rotation: [r.GetX(), r.GetY(), r.GetZ(), r.GetW()] as Quat };
+  }
+
+  function debugBodies(): BodyDebug[] {
+    const out: BodyDebug[] = [];
+    for (const [handle, body] of bodies) {
+      const id = body.GetID();
+      const p = bi.GetPosition(id);
+      const r = bi.GetRotation(id);
+      out.push({
+        handle,
+        position: [p.GetX(), p.GetY(), p.GetZ()] as Vec3,
+        rotation: [r.GetX(), r.GetY(), r.GetZ(), r.GetW()] as Quat,
+        linearVelocity: readVec(bi.GetLinearVelocity(id)),
+        active: bi.IsActive(id) === true,
+      });
+    }
+    return out;
   }
 
   function setPose(handle: Handle, position: Vec3, rotation: Quat = [0, 0, 0, 1]): void {
@@ -1048,7 +1075,7 @@ export async function createWorld3D({
 
   return {
     fixedTimestep: FIXED,
-    addBody, removeBody, getPose, setPose, setLinearVelocity,
+    addBody, removeBody, getPose, debugBodies, setPose, setLinearVelocity,
     raycast, step, drainEvents, eventStats: () => queue.stats(), destroy,
     bodyCount: () => bodies.size + controllers.size,
     memoryStats: () => ({

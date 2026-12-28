@@ -27,11 +27,20 @@ export interface PlayCharacterSpec {
   jumpSpeed: number;  // m/s
 }
 
+/**
+ * A constraint on an entity joins that entity's body to the body of `target`. Anchors are world space
+ * at the start of play. Hinge: rotation about `axis`. Distance: keeps the two anchors between the limits.
+ */
+export type PlayConstraintSpec =
+  | { kind: 'hinge'; target: string; anchor: Vec3; axis: Vec3; limits?: [number, number] }
+  | { kind: 'distance'; target: string; anchorA: Vec3; anchorB: Vec3; minDistance?: number; maxDistance?: number };
+
 export interface PlayEntity {
   id: string;
   name: string;
   hasParent: boolean;
   body?: PlayBodySpec;
+  constraint?: PlayConstraintSpec;
   character?: PlayCharacterSpec;
   position: Vec3;   // world space, at rest
   rotation: Quat;
@@ -119,6 +128,7 @@ export class PlaySession {
     const session = new PlaySession(world);
     try {
       for (const e of physics) session.addEntity(world, e);
+      for (const e of entities) if (e.constraint) session.addConstraintFor(world, e);
     } catch (err) {
       session.stop();
       throw err;
@@ -162,6 +172,22 @@ export class PlaySession {
       this.moveSpeed = c.moveSpeed;
       // Start facing where the entity was authored (yaw about the Y axis).
       this.heading = 2 * Math.atan2(e.rotation[1], e.rotation[3]);
+    }
+  }
+
+  /** Joins this entity's body to its target's body. Both must have bodies; missing ones are reported, not skipped. */
+  addConstraintFor(world: World3D, e: PlayEntity): void {
+    const c = e.constraint!;
+    const a = this.bodies.get(e.id);
+    const b = this.bodies.get(c.target);
+    if (a === undefined) throw new Error(`constraint on \"${e.name}\" needs a body on the same entity`);
+    if (b === undefined) throw new Error(`constraint on \"${e.name}\" targets entity ${c.target}, which has no body`);
+    if (c.kind === 'hinge') {
+      world.addConstraint({ kind: 'hinge', a, b, anchor: c.anchor, axis: c.axis, limits: c.limits });
+    } else if (c.kind === 'distance') {
+      world.addConstraint({ kind: 'distance', a, b, anchorA: c.anchorA, anchorB: c.anchorB, minDistance: c.minDistance, maxDistance: c.maxDistance });
+    } else {
+      throw new Error(`unknown constraint kind on \"${e.name}\"`);
     }
   }
 

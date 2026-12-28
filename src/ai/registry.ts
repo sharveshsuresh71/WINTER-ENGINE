@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // One tool registry for every AI client (CLI agent, local models, MCP, remote ChatGPT).
 // One permission model, one approval path, one operation history with undo, and optimistic
 // concurrency so two clients cannot overwrite each other silently. No I/O here: the host
@@ -18,6 +19,10 @@ export interface WriteRequest {
   tool: string;
   resources: string[];
   summary: string;
+  /** Scene version the change was planned against. The commit is refused if the scene has moved on. */
+  version: number;
+  /** Hash of the exact operation (tool, input, planned scene). An approval is for this hash only. */
+  opHash: string;
 }
 export type Approver = (req: WriteRequest) => boolean | Promise<boolean>;
 
@@ -170,7 +175,8 @@ export class ToolRegistry {
       return this.finish(client, name, [], { ok: false, error: { code: "invalid_input", message: (err as Error).message } });
     }
     if (!client.autoApprove) {
-      const ok = await this.approve({ client: client.id, tool: name, resources: plan.resources, summary: plan.summary });
+      const opHash = operationHash(name, parsed, plan.next, version);
+      const ok = await this.approve({ client: client.id, tool: name, resources: plan.resources, summary: plan.summary, version, opHash });
       if (!ok) return this.finish(client, name, plan.resources, { ok: false, error: { code: "not_approved", message: `the change to ${plan.resources.join(", ")} was not approved` } });
     }
     try {
@@ -209,3 +215,8 @@ export class ToolRegistry {
 }
 
 export function clone<T>(v: T): T { return JSON.parse(JSON.stringify(v)); }
+
+/** Stable hash of one operation: the tool, its validated input, the planned scene and the base version. */
+export function operationHash(tool: string, input: unknown, next: unknown, version: number): string {
+  return createHash("sha256").update(JSON.stringify({ tool, input, next, version })).digest("hex");
+}

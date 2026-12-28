@@ -171,6 +171,35 @@ function validateAnimation(e) {
 }
 
 // Checks a scene'"'"'s internal consistency (port of validate_scene, without terrain checks yet).
+// A constraint joins this entity's body to another entity's body. Both must exist with bodies, the target
+// must differ from this entity, and the numbers must be finite. Checked when the scene is saved or loaded.
+function validateConstraint(e) {
+  if (!e.constraint) return;
+  const c = e.constraint;
+  if (!e.body) throw invalid(`entity ${e.id} has a constraint but no body`);
+  if (!Number.isInteger(c.target)) throw invalid(`entity ${e.id} constraint target must be an integer id`);
+  if (c.target === e.id) throw invalid(`entity ${e.id} cannot be constrained to itself`);
+  const vec = (v, n, name) => {
+    if (!Array.isArray(v) || v.length !== n || !v.every(isFiniteNum)) throw invalid(`entity ${e.id} constraint ${name} must be ${n} finite numbers`);
+  };
+  if (c.kind === "hinge") {
+    vec(c.anchor, 3, "anchor");
+    vec(c.axis, 3, "axis");
+    if (c.limits !== undefined) {
+      if (!Array.isArray(c.limits) || c.limits.length !== 2 || !c.limits.every(isFiniteNum) || c.limits[0] > c.limits[1]) {
+        throw invalid(`entity ${e.id} hinge limits must be [min, max] with min <= max`);
+      }
+    }
+  } else if (c.kind === "distance") {
+    vec(c.anchorA, 3, "anchorA");
+    vec(c.anchorB, 3, "anchorB");
+    if (c.minDistance !== undefined && (!isFiniteNum(c.minDistance) || c.minDistance < 0)) throw invalid(`entity ${e.id} minDistance must be a finite number >= 0`);
+    if (c.maxDistance !== undefined && (!isFiniteNum(c.maxDistance) || c.maxDistance < (c.minDistance ?? 0))) throw invalid(`entity ${e.id} maxDistance must be >= minDistance`);
+  } else {
+    throw invalid(`entity ${e.id} constraint kind must be hinge or distance`);
+  }
+}
+
 function validateScene(scene) {
   if (!scene || typeof scene !== "object") throw invalid("scene is not an object");
   if (scene.formatVersion !== SCENE_FORMAT_VERSION) {
@@ -185,6 +214,7 @@ function validateScene(scene) {
       throw invalid(`entity id ${e.id} is not below nextId ${scene.nextId}`);
     }
     validatePhysics(e);
+    validateConstraint(e);
     validateTerrain(e);
     validateAnimation(e);
     validateTexture(e);
@@ -195,6 +225,12 @@ function validateScene(scene) {
     const vals = [...(t.position || []), ...(t.rotation || []), ...(t.scale || [])];
     if (!vals.every(isFiniteNum)) throw invalid(`entity ${e.id} has a non-finite transform value`);
     if (e.mesh) safeRelative(e.mesh);
+  }
+  const withBody = new Set(scene.entities.filter((e) => e.body).map((e) => e.id));
+  for (const e of scene.entities) {
+    if (!e.constraint) continue;
+    if (!ids.has(e.constraint.target)) throw invalid(`entity ${e.id} constraint targets missing entity ${e.constraint.target}`);
+    if (!withBody.has(e.constraint.target)) throw invalid(`entity ${e.id} constraint targets entity ${e.constraint.target}, which has no body`);
   }
   const parents = new Map(scene.entities.map((e) => [e.id, e.parent ?? null]));
   for (const e of scene.entities) {

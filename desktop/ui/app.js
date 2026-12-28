@@ -396,6 +396,7 @@ function resolvePlayEntities() {
       hasParent: e.parent != null,
       body: e.body,
       character: e.character,
+      constraint: e.constraint,
       position: [...mat4.getTranslation(vec3.create(), m)],
       rotation: [...mat4.getRotation(quat.create(), m)],
       scale: [...mat4.getScaling(vec3.create(), m)],

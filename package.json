@@ -1,10 +1,10 @@
 {
-  "name": "@babylonjs/root",
+  "name": "winter-engine",
   "version": "1.0.0",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://github.com/BabylonJS/bjs-monorepo"
+    "url": "https://github.com/sharveshsuresh71/WINTER-ENGINE"
   },
   "devDependencies": {
     "@babylonjs/lite": "1.43.1",
