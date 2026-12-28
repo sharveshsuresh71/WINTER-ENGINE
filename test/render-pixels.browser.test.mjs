@@ -16,7 +16,9 @@ const types = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/ja
 function serve() {
   const server = createServer(async (req, res) => {
     try {
-      const path = join(root, decodeURIComponent(new URL(req.url, "http://x").pathname));
+      const reqPath = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      if (reqPath === "/favicon.ico") { res.writeHead(204); res.end(); return; }
+      const path = join(root, reqPath);
       if (!path.startsWith(root)) throw new Error("outside root");
       const body = await readFile(path);
       res.writeHead(200, { "content-type": types[extname(path)] ?? "application/octet-stream" });

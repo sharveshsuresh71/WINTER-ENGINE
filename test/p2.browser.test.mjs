@@ -57,6 +57,7 @@ test("exported game renders multiple terrains with shadows and persists gameplay
   scene = terrain.addTerrain(scene, "TerrainB", { size: [20, 20], resolution: 9, height: 4, seed: 2 });
   const idB = scene.entities[scene.entities.length - 1].id;
   scene = terrain.addEdit(scene, idB, { type: "paint", x: 10, z: 10, radius: 4, material: 1 });
+  scene.environment = { ...(scene.environment || {}), shadows: { enabled: true, quality: "medium" } };
   fs.writeFileSync(scenePath, JSON.stringify(scene, null, 2));
 
   const engineDir = path.resolve("desktop/ui/engine");
