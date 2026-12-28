@@ -9,6 +9,8 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { insideDir } from "./harness/inside.mjs";
+import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = join(root, "desktop", "ui");
@@ -65,7 +67,7 @@ function serve() {
       const file = path.startsWith(repoPrefix)
         ? join(root, decodeURIComponent(path.slice(repoPrefix.length)))
         : join(uiRoot, path === "/" ? "index.html" : path);
-      if (!file.startsWith(root + "/")) { res.writeHead(403).end(); return; }
+      if (!insideDir(root, file)) { res.writeHead(403).end(); return; }
       try {
         const body = await readFile(file);
         res.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
@@ -88,11 +90,11 @@ async function openEditor(t, sceneJson) {
   const browser = await launchBrowser();
   t.after(async () => { await browser.close(); server.close(); });
   const page = await browser.newPage();
-  const errors = [];
-  page.on("pageerror", (err) => errors.push(err.message));
+  const diag = trackPage(page);
+  const errors = diag.errors;
   await page.evaluateOnNewDocument(tauriMock(sceneJson));
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
-  await page.waitForFunction(() => window.winterEditor !== undefined, { timeout: 60000 });
+  await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
   page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push("console: " + m.text()); });
   await page.click("#btnOpen");
   try {

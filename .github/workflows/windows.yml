@@ -26,6 +26,9 @@ jobs:
       - name: Unit and engine tests
         timeout-minutes: 10
         run: npm test
+      - name: Build the Babylon bridge (dist/babylon-bridge.js, used by babylon.browser.test.mjs)
+        timeout-minutes: 5
+        run: npm run build:babylon-bridge
       - name: All browser integration tests
         timeout-minutes: 15
         env:
