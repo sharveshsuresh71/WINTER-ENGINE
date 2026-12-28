@@ -208,6 +208,126 @@ const TOOLS = [
       required: ["scene", "name"],
     },
   },
+  {
+    name: "inspect_project",
+    description: "Read the open project manifest, version, and scenes.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "list_scenes",
+    description: "List all scene files in the project's scenes/ directory.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "find_entities",
+    description: "Search entities in a scene by name substring.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, query: { type: "string" } }, required: ["scene"] },
+  },
+  {
+    name: "inspect_entity",
+    description: "Inspect a single entity in a scene by numeric id or exact name.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, id: { type: "number" }, name: { type: "string" } }, required: ["scene"] },
+  },
+  {
+    name: "inspect_assets",
+    description: "List all assets in the open project.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "validate_scene",
+    description: "Validate a scene JSON file against the engine schema.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: { scene: { type: "string" } }, required: ["scene"] },
+  },
+  {
+    name: "delete_entity",
+    description: "Delete an entity from a scene. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, id: { type: "number" }, recursive: { type: "boolean" } }, required: ["scene", "id"] },
+  },
+  {
+    name: "set_transform",
+    description: "Update an entity's position, rotation, or scale. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        scene: { type: "string" },
+        id: { type: "number" },
+        position: { type: "array", items: { type: "number" } },
+        rotation: { type: "array", items: { type: "number" } },
+        scale: { type: "array", items: { type: "number" } },
+      },
+      required: ["scene", "id"],
+    },
+  },
+  {
+    name: "rename_entity",
+    description: "Rename an entity in a scene. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, id: { type: "number" }, name: { type: "string" } }, required: ["scene", "id", "name"] },
+  },
+  {
+    name: "duplicate_entity",
+    description: "Duplicate an entity in a scene with a new ID. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, id: { type: "number" }, name: { type: "string" } }, required: ["scene", "id"] },
+  },
+  {
+    name: "set_component",
+    description: "Set or remove a component property on an entity. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: { scene: { type: "string" }, id: { type: "number" }, component: { type: "string" }, value: {} },
+      required: ["scene", "id", "component"],
+    },
+  },
+  {
+    name: "save_scene",
+    description: "Validate and atomically save a scene JSON object. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { scene: { type: "string" }, data: { type: "object" } }, required: ["scene", "data"] },
+  },
+  {
+    name: "run_build",
+    description: "Run the engine build (npm run build:winter). Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "run_tests",
+    description: "Run node --test on a specific test file inside the project. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { testFile: { type: "string" } } },
+  },
+  {
+    name: "get_diagnostics",
+    description: "Collect project diagnostics: manifest status, scene validation, missing assets, and runtime info.",
+    permission: "read-only",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "overwrite_asset",
+    description: "Safely overwrite an asset file inside assets/. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" }, encoding: { type: "string" } },
+      required: ["path", "content"],
+    },
+  },
+  {
+    name: "modify_project_config",
+    description: "Update fields in winter.project.json (or summer.json). Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: { type: "object", properties: { patch: { type: "object" } }, required: ["patch"] },
+  },
 ];
 
 // Port of readProjectFile.
@@ -269,12 +389,272 @@ function writeProjectFiles(root, input, approved) {
 const terrain = require("./terrain.cjs");
 const { referencedAssets } = require("./export-game.cjs");
 
-const PLANNED_TOOLS = [
-  "inspect_project", "list_scenes", "find_entities", "inspect_entity", "inspect_assets",
-  "validate_scene", "get_diagnostics", "delete_entity",
-  "set_transform", "set_component", "save_scene", "rename_entity", "duplicate_entity", "run_build",
-  "run_tests", "overwrite_asset", "modify_project_config",
-];
+const { spawnSync } = require("child_process");
+
+const PLANNED_TOOLS = [];
+
+function getDiagnosticsTool(root) {
+  const proj = project.openProject(root);
+  const scenesDir = project.resolveInProject(root, "scenes");
+  const sceneFiles = fs.existsSync(scenesDir)
+    ? fs.readdirSync(scenesDir).filter((f) => f.endsWith(".scene.json") || f.endsWith(".json")).sort()
+    : [];
+  const sceneIssues = [];
+  for (const f of sceneFiles) {
+    const rel = `scenes/${f}`;
+    try {
+      const scene = project.loadScene(root, rel);
+      project.validateScene(scene);
+      const missing = [];
+      for (const a of referencedAssets(scene)) {
+        try {
+          if (!fs.existsSync(project.resolveInProject(root, a))) missing.push(a);
+        } catch {
+          missing.push(a);
+        }
+      }
+      if (missing.length > 0) sceneIssues.push({ scene: rel, missingAssets: missing });
+    } catch (err) {
+      sceneIssues.push({ scene: rel, error: err.message });
+    }
+  }
+  return {
+    ok: true,
+    result: {
+      project: proj.name ?? proj.id ?? path.basename(root),
+      sceneCount: sceneFiles.length,
+      sceneIssues,
+      runtime: { node: process.version, platform: process.platform, arch: process.arch },
+    },
+  };
+}
+
+function overwriteAssetTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "overwrite_asset requires approval" };
+  if (!input || typeof input.path !== "string" || typeof input.content !== "string") {
+    return { ok: false, error: "path and content are required" };
+  }
+  const rel = project.safeRelative(input.path);
+  if (!rel.startsWith("assets/")) return { ok: false, error: "overwrite_asset only permits paths inside assets/" };
+  const target = project.resolveInProject(root, rel);
+  const enc = input.encoding === "base64" ? "base64" : "utf8";
+  const buf = Buffer.from(input.content, enc);
+  if (buf.length > MAX_FILE_BYTES) return { ok: false, error: `asset exceeds ${MAX_FILE_BYTES} bytes` };
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, buf);
+  fs.renameSync(tmp, target);
+  return { ok: true, result: { path: rel, bytes: buf.length } };
+}
+
+function modifyProjectConfigTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "modify_project_config requires approval" };
+  if (!input || !input.patch || typeof input.patch !== "object" || Array.isArray(input.patch)) {
+    return { ok: false, error: "patch object is required" };
+  }
+  const manifestName = fs.existsSync(path.join(root, project.PROJECT_FILE)) ? project.PROJECT_FILE : "summer.json";
+  const file = project.resolveInProject(root, manifestName);
+  const cfg = JSON.parse(fs.readFileSync(file, "utf8"));
+  const blocked = new Set(["__proto__", "constructor", "prototype"]);
+  const updatedKeys = [];
+  for (const [k, v] of Object.entries(input.patch)) {
+    if (blocked.has(k)) continue;
+    cfg[k] = v;
+    updatedKeys.push(k);
+  }
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2), "utf8");
+  fs.renameSync(tmp, file);
+  return { ok: true, result: { file: manifestName, updatedKeys } };
+}
+
+function isFiniteVec(arr, len) {
+  return Array.isArray(arr) && arr.length === len && arr.every((v) => typeof v === "number" && Number.isFinite(v));
+}
+
+function saveSceneValidated(root, sceneRel, scene) {
+  project.validateScene(scene);
+  return project.saveScene(root, sceneRel, scene);
+}
+
+function inspectProjectTool(root) {
+  return { ok: true, result: { project: project.openProject(root) } };
+}
+
+function listScenesTool(root) {
+  const dir = project.resolveInProject(root, "scenes");
+  if (!fs.existsSync(dir)) return { ok: true, result: { scenes: [] } };
+  const scenes = fs.readdirSync(dir)
+    .filter((f) => f.endsWith(".scene.json") || f.endsWith(".json"))
+    .sort()
+    .map((f) => `scenes/${f}`);
+  return { ok: true, result: { scenes } };
+}
+
+function findEntitiesTool(root, input) {
+  if (!input || typeof input.scene !== "string" || !input.scene) return { ok: false, error: "scene path is required" };
+  const scene = project.loadScene(root, input.scene);
+  const q = typeof input.query === "string" ? input.query.toLowerCase() : "";
+  const matches = scene.entities.filter((e) => !q || String(e.name || "").toLowerCase().includes(q));
+  return { ok: true, result: { entities: matches } };
+}
+
+function inspectEntityTool(root, input) {
+  if (!input || typeof input.scene !== "string" || !input.scene) return { ok: false, error: "scene path is required" };
+  const scene = project.loadScene(root, input.scene);
+  const entity = input.id !== undefined
+    ? scene.entities.find((e) => e.id === input.id)
+    : scene.entities.find((e) => e.name === input.name);
+  if (!entity) return { ok: false, error: "entity not found" };
+  return { ok: true, result: { entity } };
+}
+
+function inspectAssetsTool(root) {
+  return { ok: true, result: { assets: project.listAssets(root) } };
+}
+
+function validateSceneTool(root, input) {
+  if (!input || typeof input.scene !== "string" || !input.scene) return { ok: false, error: "scene path is required" };
+  const scene = project.loadScene(root, input.scene);
+  project.validateScene(scene);
+  return { ok: true, result: { valid: true, entityCount: scene.entities.length } };
+}
+
+function deleteEntityTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "delete_entity requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.id !== "number") return { ok: false, error: "scene and numeric id are required" };
+  const scene = project.loadScene(root, input.scene);
+  const idx = scene.entities.findIndex((e) => e.id === input.id);
+  if (idx === -1) return { ok: false, error: `entity ${input.id} not found` };
+  const children = scene.entities.filter((e) => e.parent === input.id);
+  if (children.length > 0 && !input.recursive) {
+    return { ok: false, error: `entity ${input.id} has ${children.length} child(ren); pass recursive: true to delete them` };
+  }
+  const toRemove = new Set([input.id]);
+  if (input.recursive) {
+    let added = true;
+    while (added) {
+      added = false;
+      for (const e of scene.entities) {
+        if (toRemove.has(e.parent) && !toRemove.has(e.id)) {
+          toRemove.add(e.id);
+          added = true;
+        }
+      }
+    }
+  }
+  scene.entities = scene.entities.filter((e) => !toRemove.has(e.id));
+  saveSceneValidated(root, input.scene, scene);
+  return { ok: true, result: { deleted: Array.from(toRemove) } };
+}
+
+function setTransformTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "set_transform requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.id !== "number") return { ok: false, error: "scene and numeric id are required" };
+  const scene = project.loadScene(root, input.scene);
+  const entity = scene.entities.find((e) => e.id === input.id);
+  if (!entity) return { ok: false, error: `entity ${input.id} not found` };
+  entity.transform = entity.transform || { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
+  if (input.position !== undefined) {
+    if (!isFiniteVec(input.position, 3)) return { ok: false, error: "position must be 3 finite numbers" };
+    entity.transform.position = input.position;
+  }
+  if (input.rotation !== undefined) {
+    if (!isFiniteVec(input.rotation, 4)) return { ok: false, error: "rotation must be 4 finite numbers (quaternion)" };
+    entity.transform.rotation = input.rotation;
+  }
+  if (input.scale !== undefined) {
+    if (!isFiniteVec(input.scale, 3)) return { ok: false, error: "scale must be 3 finite numbers" };
+    entity.transform.scale = input.scale;
+  }
+  saveSceneValidated(root, input.scene, scene);
+  return { ok: true, result: { entity } };
+}
+
+function renameEntityTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "rename_entity requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.id !== "number" || typeof input.name !== "string" || !input.name.trim()) {
+    return { ok: false, error: "scene, numeric id, and non-empty name are required" };
+  }
+  const scene = project.loadScene(root, input.scene);
+  const entity = scene.entities.find((e) => e.id === input.id);
+  if (!entity) return { ok: false, error: `entity ${input.id} not found` };
+  entity.name = input.name.trim();
+  saveSceneValidated(root, input.scene, scene);
+  return { ok: true, result: { entity } };
+}
+
+function duplicateEntityTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "duplicate_entity requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.id !== "number") return { ok: false, error: "scene and numeric id are required" };
+  const scene = project.loadScene(root, input.scene);
+  const src = scene.entities.find((e) => e.id === input.id);
+  if (!src) return { ok: false, error: `entity ${input.id} not found` };
+  const id = Math.max(scene.nextId ?? 1, ...scene.entities.map((e) => (typeof e.id === "number" ? e.id + 1 : 1)));
+  const copy = JSON.parse(JSON.stringify(src));
+  copy.id = id;
+  copy.name = typeof input.name === "string" && input.name.trim() ? input.name.trim() : `${src.name} Copy`;
+  scene.entities.push(copy);
+  scene.nextId = id + 1;
+  saveSceneValidated(root, input.scene, scene);
+  return { ok: true, result: { entity: copy } };
+}
+
+function setComponentTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "set_component requires approval" };
+  if (!input || typeof input.scene !== "string" || typeof input.id !== "number" || typeof input.component !== "string" || !input.component.trim()) {
+    return { ok: false, error: "scene, numeric id, and component name are required" };
+  }
+  const protectedKeys = new Set(["id", "name", "parent", "transform", "__proto__", "constructor", "prototype"]);
+  if (protectedKeys.has(input.component)) return { ok: false, error: `component "${input.component}" is protected` };
+  const scene = project.loadScene(root, input.scene);
+  const entity = scene.entities.find((e) => e.id === input.id);
+  if (!entity) return { ok: false, error: `entity ${input.id} not found` };
+  if (input.value === null || input.value === undefined) delete entity[input.component];
+  else entity[input.component] = input.value;
+  saveSceneValidated(root, input.scene, scene);
+  return { ok: true, result: { entity } };
+}
+
+function saveSceneTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "save_scene requires approval" };
+  if (!input || typeof input.scene !== "string" || !input.data || typeof input.data !== "object") {
+    return { ok: false, error: "scene path and data object are required" };
+  }
+  saveSceneValidated(root, input.scene, input.data);
+  return { ok: true, result: { saved: input.scene, entityCount: input.data.entities.length } };
+}
+
+function runBuildTool(root, approved) {
+  if (!approved) return { ok: false, error: "run_build requires approval" };
+  const res = spawnSync("npm", ["run", "build:winter"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+    shell: process.platform === "win32",
+  });
+  const ok = res.status === 0;
+  return ok
+    ? { ok: true, result: { status: 0, stdout: (res.stdout || "").slice(-4000) } }
+    : { ok: false, error: (res.stderr || res.stdout || "build failed").slice(-4000) };
+}
+
+function runTestsTool(root, input, approved) {
+  if (!approved) return { ok: false, error: "run_tests requires approval" };
+  if (!input || typeof input.testFile !== "string" || !input.testFile.trim()) {
+    return { ok: false, error: "testFile is required for run_tests" };
+  }
+  const safe = project.safeRelative(input.testFile.trim());
+  const res = spawnSync(process.execPath, ["--test", safe], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  const ok = res.status === 0;
+  return ok
+    ? { ok: true, result: { status: 0, stdout: (res.stdout || "").slice(-4000) } }
+    : { ok: false, error: (res.stderr || res.stdout || "tests failed").slice(-4000) };
+}
 
 function inspectSceneTool(root, input) {
   if (!input || typeof input.scene !== "string" || !input.scene) {
@@ -308,35 +688,35 @@ function createEntityTool(root, input, approved) {
   if (!input || typeof input.scene !== "string" || typeof input.name !== "string" || !input.name.trim()) {
     return { ok: false, error: "scene and name are required" };
   }
-  const full = project.resolveInProject(root, input.scene);
-  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
-  const id = scene.nextId ?? 1;
-  const entity = {
-    id,
-    name: input.name.trim(),
-    parent: input.parent ?? null,
-    transform: input.transform ?? { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] },
-  };
+  const scene = project.loadScene(root, input.scene);
+  const id = Math.max(scene.nextId ?? 1, ...scene.entities.map((e) => (typeof e.id === "number" ? e.id + 1 : 1)));
+  if (input.parent !== undefined && input.parent !== null && !scene.entities.some((e) => e.id === input.parent)) {
+    return { ok: false, error: `parent entity ${input.parent} does not exist` };
+  }
+  const transform = input.transform ?? { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
+  if (!isFiniteVec(transform.position, 3) || !isFiniteVec(transform.rotation, 4) || !isFiniteVec(transform.scale, 3)) {
+    return { ok: false, error: "invalid transform: position(3), rotation(4), and scale(3) must be finite numbers" };
+  }
+  const entity = { id, name: input.name.trim(), parent: input.parent ?? null, transform };
   scene.entities.push(entity);
   scene.nextId = id + 1;
-  fs.writeFileSync(full, JSON.stringify(scene, null, 2));
+  saveSceneValidated(root, input.scene, scene);
   return { ok: true, result: { entity } };
 }
 
 function addTerrainTool(root, input, approved) {
   if (!approved) return { ok: false, error: "add_terrain requires approval" };
-  if (!input || typeof input.scene !== "string" || typeof input.name !== "string") {
+  if (!input || typeof input.scene !== "string" || typeof input.name !== "string" || !input.name.trim()) {
     return { ok: false, error: "scene and name are required" };
   }
-  const full = project.resolveInProject(root, input.scene);
-  const scene = JSON.parse(fs.readFileSync(full, "utf8"));
-  const next = terrain.addTerrain(scene, input.name, {
+  const scene = project.loadScene(root, input.scene);
+  const next = terrain.addTerrain(scene, input.name.trim(), {
     size: input.size ?? [64, 64],
     resolution: input.resolution ?? 33,
     height: input.height ?? 16,
     seed: input.seed ?? 0,
   });
-  fs.writeFileSync(full, JSON.stringify(next, null, 2));
+  saveSceneValidated(root, input.scene, next);
   const created = next.entities[next.entities.length - 1];
   return { ok: true, result: { entity: created } };
 }
@@ -347,10 +727,27 @@ function executeTool(root, name, argsJson, approved) {
     if (name === "read_project_file") return readProjectFile(root, input);
     if (name === "write_project_file") return writeProjectFiles(root, input, approved === true);
     if (name === "list_tools") return { ok: true, result: { tools: TOOLS } };
+    if (name === "inspect_project") return inspectProjectTool(root);
+    if (name === "list_scenes") return listScenesTool(root);
+    if (name === "find_entities") return findEntitiesTool(root, input);
+    if (name === "inspect_entity") return inspectEntityTool(root, input);
+    if (name === "inspect_assets") return inspectAssetsTool(root);
+    if (name === "validate_scene") return validateSceneTool(root, input);
     if (name === "inspect_scene") return inspectSceneTool(root, input);
     if (name === "check_missing_assets") return checkMissingAssetsTool(root, input);
     if (name === "create_entity") return createEntityTool(root, input, approved === true);
     if (name === "add_terrain") return addTerrainTool(root, input, approved === true);
+    if (name === "delete_entity") return deleteEntityTool(root, input, approved === true);
+    if (name === "set_transform") return setTransformTool(root, input, approved === true);
+    if (name === "rename_entity") return renameEntityTool(root, input, approved === true);
+    if (name === "duplicate_entity") return duplicateEntityTool(root, input, approved === true);
+    if (name === "set_component") return setComponentTool(root, input, approved === true);
+    if (name === "save_scene") return saveSceneTool(root, input, approved === true);
+    if (name === "run_build") return runBuildTool(root, approved === true);
+    if (name === "run_tests") return runTestsTool(root, input, approved === true);
+    if (name === "get_diagnostics") return getDiagnosticsTool(root);
+    if (name === "overwrite_asset") return overwriteAssetTool(root, input, approved === true);
+    if (name === "modify_project_config") return modifyProjectConfigTool(root, input, approved === true);
     if (PLANNED_TOOLS.includes(name)) return { ok: false, error: `${name} is not available yet` };
     return { ok: false, error: `unknown tool ${name}` };
   } catch (err) {

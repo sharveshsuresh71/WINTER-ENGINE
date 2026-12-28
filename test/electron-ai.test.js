@@ -149,9 +149,9 @@ test("write tool refuses duplicate paths and symlink escapes", (t) => {
 });
 
 test("tools that are not ported yet say so clearly", () => {
-  const r = ai.executeTool("/tmp", "run_build", "{}", false);
+  const r = ai.executeTool("/tmp", "nonexistent_tool", "{}", false);
   assert.equal(r.ok, false);
-  assert.match(r.error, /not available yet/);
+  assert.match(r.error, /unknown tool/);
 });
 
 test("real AI engine tools inspect scenes, create entities, add terrain, and check missing assets", () => {
@@ -182,4 +182,45 @@ test("real AI engine tools inspect scenes, create entities, add terrain, and che
   const missing = ai.executeTool(root, "check_missing_assets", JSON.stringify({ scene: "scenes/main.scene.json" }), false);
   assert.equal(missing.ok, true);
   assert.deepEqual(missing.result.missing, []);
+
+  // Newly implemented tools
+  const projRes = ai.executeTool(root, "inspect_project", "{}", false);
+  assert.equal(projRes.ok, true);
+  const scenesRes = ai.executeTool(root, "list_scenes", "{}", false);
+  assert.equal(scenesRes.ok, true);
+  assert.ok(scenesRes.result.scenes.includes("scenes/main.scene.json"));
+  const findRes = ai.executeTool(root, "find_entities", JSON.stringify({ scene: "scenes/main.scene.json", query: "hero" }), false);
+  assert.equal(findRes.ok, true);
+  assert.equal(findRes.result.entities.length, 1);
+  const heroId = findRes.result.entities[0].id;
+  const oneRes = ai.executeTool(root, "inspect_entity", JSON.stringify({ scene: "scenes/main.scene.json", id: heroId }), false);
+  assert.equal(oneRes.ok, true);
+  assert.equal(oneRes.result.entity.name, "Hero");
+  const validRes = ai.executeTool(root, "validate_scene", JSON.stringify({ scene: "scenes/main.scene.json" }), false);
+  assert.equal(validRes.ok, true);
+  const txRes = ai.executeTool(root, "set_transform", JSON.stringify({ scene: "scenes/main.scene.json", id: heroId, position: [1, 2, 3] }), true);
+  assert.equal(txRes.ok, true);
+  assert.deepEqual(txRes.result.entity.transform.position, [1, 2, 3]);
+  const renRes = ai.executeTool(root, "rename_entity", JSON.stringify({ scene: "scenes/main.scene.json", id: heroId, name: "Player" }), true);
+  assert.equal(renRes.ok, true);
+  assert.equal(renRes.result.entity.name, "Player");
+  const dupRes = ai.executeTool(root, "duplicate_entity", JSON.stringify({ scene: "scenes/main.scene.json", id: heroId }), true);
+  assert.equal(dupRes.ok, true);
+  assert.notEqual(dupRes.result.entity.id, heroId);
+  const delRes = ai.executeTool(root, "delete_entity", JSON.stringify({ scene: "scenes/main.scene.json", id: dupRes.result.entity.id }), true);
+  assert.equal(delRes.ok, true);
+  assert.equal(ai.executeTool(root, "run_build", "{}", false).ok, false);
+  assert.equal(ai.executeTool(root, "run_tests", "{}", false).ok, false);
+  const diagRes = ai.executeTool(root, "get_diagnostics", "{}", false);
+  assert.equal(diagRes.ok, true);
+  assert.ok(diagRes.result.sceneCount >= 1);
+  assert.equal(ai.executeTool(root, "overwrite_asset", JSON.stringify({ path: "assets/test.txt", content: "hi" }), false).ok, false);
+  const assetRes = ai.executeTool(root, "overwrite_asset", JSON.stringify({ path: "assets/test.txt", content: "hi" }), true);
+  assert.equal(assetRes.ok, true);
+  assert.equal(assetRes.result.bytes, 2);
+  const outsideAsset = ai.executeTool(root, "overwrite_asset", JSON.stringify({ path: "scenes/evil.txt", content: "hi" }), true);
+  assert.equal(outsideAsset.ok, false);
+  const cfgRes = ai.executeTool(root, "modify_project_config", JSON.stringify({ patch: { description: "Updated" } }), true);
+  assert.equal(cfgRes.ok, true);
+  assert.ok(cfgRes.result.updatedKeys.includes("description"));
 });
