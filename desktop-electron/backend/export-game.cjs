@@ -25,7 +25,9 @@ const REQUIRED_ENGINE_FILES = [
 const JOLT_DIR = "vendor/jolt";
 const JOLT_ENTRY = `${JOLT_DIR}/jolt-physics.js`;
 const IMPORT_MAP = { "jolt-physics": `./engine/${JOLT_ENTRY}` };
-const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js", "terrain.js", "gameplay-state.js"];
+// icon.png is linked by the player page (<link rel="icon">), so it ships with the page. It is binary and copied as bytes.
+const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js", "terrain.js", "gameplay-state.js", "icon.png"];
+const isBinaryPlayerFile = (f) => f.endsWith(".png");
 const MANIFEST_FILE = "export-manifest.json";
 const BARE_IMPORTS_OK = new Set(Object.keys(IMPORT_MAP));
 
@@ -245,7 +247,9 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
   // The player page is prepared now, so a page that cannot be used stops the export before any write.
   const pagePlayer = {};
   for (const f of PLAYER_FILES) {
-    const text = fs.readFileSync(path.join(playerDir, f), "utf8");
+    const raw = fs.readFileSync(path.join(playerDir, f));
+    if (isBinaryPlayerFile(f)) { pagePlayer[f] = raw; continue; }
+    const text = raw.toString("utf8");
     pagePlayer[f] = f === "index.html" ? playerHtml(text) : text;
   }
   const target = path.resolve(dest);

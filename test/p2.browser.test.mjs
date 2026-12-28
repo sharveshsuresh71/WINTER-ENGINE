@@ -78,6 +78,10 @@ test("exported game renders multiple terrains with shadows and persists gameplay
   try {
     const page = await browser.newPage();
     const errors = [];
+    // Every failed response and failed request, with its URL, so a missing asset is named in the failure.
+    const failed = [];
+    page.on("response", (r) => { if (r.status() >= 400) failed.push(`${r.status()} ${r.url()}`); });
+    page.on("requestfailed", (r) => failed.push(`failed ${r.url()}: ${r.failure()?.errorText ?? "unknown"}`));
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(msg.text());
@@ -113,6 +117,7 @@ test("exported game renders multiple terrains with shadows and persists gameplay
     const recovered = await page.evaluate(() => window.__winterGameplay.getState());
     assert.equal(recovered.checkpoint, null);
     assert.deepEqual(recovered.inventory, {});
+    assert.deepEqual(failed, [], "exported game requested resources that were not served");
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

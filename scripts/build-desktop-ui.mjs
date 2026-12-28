@@ -2,7 +2,7 @@
 // Babylon editor bundles. The engine is built only if dist/ is missing, since dist/ is gitignored.
 // profiler.js is copied from dist/ with its node-only import removed, because browsers cannot load it.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,4 +33,13 @@ if (!existsSync(join(joltDist, "jolt-physics.js"))) {
   process.exit(1);
 }
 cpSync(joltDist, join(ui, "engine/vendor/jolt"), { recursive: true, force: true });
+// The Ozz runtime (app.js loads ./engine/wasm/ozz.wasm). It is built into assets/wasm, not dist/, so copy it
+// explicitly. Without it the editor's Play mode fails to create the animation runtime.
+const ozzWasm = join(root, "assets/wasm/ozz.wasm");
+if (!existsSync(ozzWasm)) {
+  console.error("assets/wasm/ozz.wasm is missing. It is required by the editor's Ozz animation runtime.");
+  process.exit(1);
+}
+mkdirSync(join(ui, "engine/wasm"), { recursive: true });
+copyFileSync(ozzWasm, join(ui, "engine/wasm/ozz.wasm"));
 console.log("desktop/ui is ready: compiled engine copied from dist/");

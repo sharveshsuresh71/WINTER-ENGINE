@@ -83,8 +83,14 @@ test("third-person demo: character stands on terrain, camera follows, input move
     if (ev1.leftGround > ev0.leftGround) break;
   }
   await page.keyboard.up("Space");
-  await new Promise(r => setTimeout(r, 1200));
-  ev1 = await page.evaluate(() => window.thirdPerson.events());
+  // Poll for the landing, like the takeoff above, instead of a fixed sleep: airtime depends on the frame
+  // rate, so a fixed wait is a race under load. The same assertions apply once the landing is reported.
+  const landDeadline = Date.now() + 5000;
+  while (Date.now() < landDeadline) {
+    ev1 = await page.evaluate(() => window.thirdPerson.events());
+    if (ev1.landed > ev0.landed) break;
+    await new Promise(r => setTimeout(r, 50));
+  }
   assert.ok(ev1.leftGround > ev0.leftGround, `takeoff reported after jump (${ev0.leftGround} -> ${ev1.leftGround})`);
   assert.ok(ev1.landed > ev0.landed, `landing reported after the jump (${ev0.landed} -> ${ev1.landed})`);
   assert.ok(ev1.contacts >= 1, `contact events reported, got ${ev1.contacts}`);
