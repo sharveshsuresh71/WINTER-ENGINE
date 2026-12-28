@@ -46,7 +46,6 @@ const envBloom = input({ type: "number", step: "0.05", min: "0", max: "1", value
 const envExposure = input({ type: "number", step: "0.1", min: "0.1", max: "8", value: "1" });
 const envTone = el("select", {}, ...["none", "aces", "reinhard"].map((t) => el("option", { value: t, textContent: t })));
 const envLight = input({ type: "number", step: "0.1", min: "0", max: "10", value: "1" });
-const assetSel = el("select", { style: "flex:1;" });
 const tName = input({ value: "Ground" });
 const tSize = input({ value: "40", type: "number" });
 const tRes = input({ value: "32", type: "number" });
@@ -82,14 +81,7 @@ function buildPanel() {
         return res;
       }))
     ),
-    section("Assets and terrain",
-      field("Asset", assetSel),
-      button("Place asset at origin", () => run("Place asset", async () => {
-        if (!assetSel.value) throw new Error("choose an asset");
-        await call("scene_place_asset", { path: need(), scene: current.scenePath, asset: assetSel.value, position: [0, 0, 0] });
-        reload();
-        return assetSel.value;
-      })),
+    section("Terrain",
       field("Terrain name", tName), field("Size (m)", tSize), field("Resolution", tRes), field("Height (m)", tHeight), field("Seed", tSeed),
       button("Add terrain", () => run("Terrain", async () => {
         await call("terrain_add", { path: need(), scene: current.scenePath, name: tName.value, definition: {
@@ -113,16 +105,6 @@ function buildPanel() {
   );
   const anchor = document.getElementById("console");
   if (anchor) anchor.before(panel); else document.body.append(panel);
-}
-
-async function refreshAssets() {
-  assetSel.replaceChildren();
-  try {
-    const list = await call("asset_details", { path: need() });
-    for (const a of list.filter((x) => x.kind === "mesh" || x.kind === "texture" || x.kind === "audio")) {
-      assetSel.append(el("option", { value: a.path, textContent: `${a.path} (${a.kind})` }));
-    }
-  } catch { /* no project open */ }
 }
 
 // ---- crash recovery ----
@@ -153,7 +135,6 @@ window.addEventListener("winter:project", async (e) => {
   startHeartbeat();
   const snapshot = await call("recovery_check", { path: current.root, scene: current.scenePath }).catch(() => null);
   if (snapshot) showRecovery(snapshot);
-  refreshAssets();
 });
 
 let recoveryTimer = null;

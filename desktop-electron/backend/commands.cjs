@@ -59,6 +59,8 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     project_archive_export: ({ path: root, dest }) => archive.exportProjectArchive({ projectRoot: text(root, "path"), dest: text(dest, "destination") }),
     project_archive_open: ({ zip, dest }) => archive.openProjectArchive({ zipPath: text(zip, "archive file", 4000), dest: text(dest, "destination") }),
     asset_details: ({ path: root }) => assetWorkflow.listAssetDetails(text(root, "path")),
+    asset_tree: ({ path: root }) => assetWorkflow.listAssetTree(text(root, "path")),
+    asset_usage: ({ path: root }) => assetWorkflow.assetUsage(text(root, "path")),
     scene_place_asset: ({ path: root, scene, asset, position }) => {
       const next = assetWorkflow.placeAsset(project.loadScene(text(root, "path"), text(scene, "scene", 300)), text(asset, "asset", 500), position);
       project.saveScene(root, scene, next);

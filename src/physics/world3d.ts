@@ -196,6 +196,16 @@ export interface WorldMemoryStats {
   controllers: number;
 }
 
+/**
+ * Constraints join two live rigid bodies. Anchors and axes are in world space at creation time.
+ * hinge: rotation about one axis (e.g. a door or a pendulum). limits are radians, [min, max].
+ * distance: keeps two anchor points between minDistance and maxDistance. Omitted limits keep the
+ * distance at creation time (Jolt's default).
+ */
+export type ConstraintDesc =
+  | { kind: "hinge"; a: Handle; b: Handle; anchor: Vec3; axis: Vec3; normal?: Vec3; limits?: [number, number] }
+  | { kind: "distance"; a: Handle; b: Handle; anchorA: Vec3; anchorB: Vec3; minDistance?: number; maxDistance?: number };
+
 export interface World3D {
   readonly fixedTimestep: number;
   addBody(desc: BodyDesc): Handle;
@@ -222,6 +232,9 @@ export interface World3D {
   /** Debug geometry for every live controller. */
   debugCharacters(): CharacterDebug[];
   addHeightField(desc: HeightFieldDesc): Handle;
+  addConstraint(desc: ConstraintDesc): Handle;
+  removeConstraint(handle: Handle): void;
+  constraintCount(): number;
 }
 
 const DEFAULT_FIXED_TIMESTEP = 1 / 60;
@@ -425,6 +438,7 @@ export async function createWorld3D({
   function removeBody(handle: Handle): void {
     const body = bodies.get(handle);
     if (!body) return;
+    removeConstraintsOf(handle);
     bi.RemoveBody(body.GetID());
     bi.DestroyBody(body.GetID());
     bodies.delete(handle);
@@ -910,6 +924,106 @@ export async function createWorld3D({
     return queue.drain();
   }
 
+  // Constraints. Each one is kept with the two body handles it joins, so removing a body removes its
+  // constraints first; Jolt must not be left holding a constraint to a freed body.
+  const constraints = new Map<Handle, { joltConstraint: any; a: Handle; b: Handle }>();
+  let nextConstraintHandle = 1;
+
+  function requireDistinctLiveBodies(a: Handle, b: Handle): [any, any] {
+    if (a === b) throw new RangeError("a constraint needs two different bodies");
+    const ba = bodies.get(a);
+    const bb = bodies.get(b);
+    if (!ba || !bb) throw new RangeError("a constraint needs two live bodies; add both before constraining them");
+    return [ba, bb];
+  }
+
+  function unitOrThrow(name: string, v: Vec3): Vec3 {
+    requireVec(name, v, 3);
+    const len = Math.hypot(v[0], v[1], v[2]);
+    if (!(len > 1e-9)) throw new RangeError(`${name} must not be the zero vector`);
+    return [v[0] / len, v[1] / len, v[2] / len];
+  }
+
+  // A unit vector perpendicular to `axis`, used as the hinge's normal axis when none is given.
+  function perpendicularTo(axis: Vec3): Vec3 {
+    const ref: Vec3 = Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const c: Vec3 = [axis[1] * ref[2] - axis[2] * ref[1], axis[2] * ref[0] - axis[0] * ref[2], axis[0] * ref[1] - axis[1] * ref[0]];
+    const len = Math.hypot(c[0], c[1], c[2]);
+    return [c[0] / len, c[1] / len, c[2] / len];
+  }
+
+  function addConstraint(desc: ConstraintDesc): Handle {
+    assertAlive();
+    const [ba, bb] = requireDistinctLiveBodies(desc.a, desc.b);
+    let settings: any;
+    if (desc.kind === "hinge") {
+      requireVec("hinge anchor", desc.anchor, 3);
+      const axis = unitOrThrow("hinge axis", desc.axis);
+      const normal = desc.normal ? unitOrThrow("hinge normal", desc.normal) : perpendicularTo(axis);
+      settings = new jolt.HingeConstraintSettings();
+      settings.mSpace = jolt.EConstraintSpace_WorldSpace;
+      settings.mPoint1 = new jolt.RVec3(...desc.anchor);
+      settings.mPoint2 = new jolt.RVec3(...desc.anchor);
+      settings.mHingeAxis1 = new jolt.Vec3(...axis);
+      settings.mHingeAxis2 = new jolt.Vec3(...axis);
+      settings.mNormalAxis1 = new jolt.Vec3(...normal);
+      settings.mNormalAxis2 = new jolt.Vec3(...normal);
+      if (desc.limits) {
+        const [lo, hi] = desc.limits;
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) throw new RangeError(`hinge limits must be finite, with min <= max, got [${lo}, ${hi}]`);
+        settings.mLimitsMin = lo;
+        settings.mLimitsMax = hi;
+      }
+    } else if (desc.kind === "distance") {
+      requireVec("distance anchorA", desc.anchorA, 3);
+      requireVec("distance anchorB", desc.anchorB, 3);
+      if (desc.minDistance !== undefined) requireNonNegative("minDistance", desc.minDistance);
+      if (desc.maxDistance !== undefined) requireNonNegative("maxDistance", desc.maxDistance);
+      if (desc.minDistance !== undefined && desc.maxDistance !== undefined && desc.minDistance > desc.maxDistance) {
+        throw new RangeError(`minDistance (${desc.minDistance}) must not exceed maxDistance (${desc.maxDistance})`);
+      }
+      settings = new jolt.DistanceConstraintSettings();
+      settings.mSpace = jolt.EConstraintSpace_WorldSpace;
+      settings.mPoint1 = new jolt.RVec3(...desc.anchorA);
+      settings.mPoint2 = new jolt.RVec3(...desc.anchorB);
+      // Jolt treats a negative limit as "keep the distance at creation time".
+      settings.mMinDistance = desc.minDistance ?? -1;
+      settings.mMaxDistance = desc.maxDistance ?? -1;
+    } else {
+      throw new RangeError(`unknown constraint kind: ${String((desc as any).kind)}`);
+    }
+    const joltConstraint = settings.Create(ba, bb);
+    jolt.destroy(settings);
+    system.AddConstraint(joltConstraint);
+    // A body at rest may be asleep; wake both so the constraint acts on the next step.
+    bi.ActivateBody(ba.GetID());
+    bi.ActivateBody(bb.GetID());
+    const handle = nextConstraintHandle++;
+    constraints.set(handle, { joltConstraint, a: desc.a, b: desc.b });
+    return handle;
+  }
+
+  // Jolt frees the constraint inside RemoveConstraint (the reference count is 1 and owned by the
+  // system call), so the pointer must not be touched afterwards. Calling destroy() on it again
+  // fails inside the WASM module. Both bodies are woken: a body at rest is asleep, and removing
+  // the constraint would otherwise leave it hanging.
+  function removeConstraint(handle: Handle): void {
+    const rec = constraints.get(handle);
+    if (!rec) return;
+    constraints.delete(handle);
+    system.RemoveConstraint(rec.joltConstraint);
+    const ba = bodies.get(rec.a);
+    const bb = bodies.get(rec.b);
+    if (ba) bi.ActivateBody(ba.GetID());
+    if (bb) bi.ActivateBody(bb.GetID());
+  }
+
+  function removeConstraintsOf(body: Handle): void {
+    for (const [h, rec] of [...constraints]) {
+      if (rec.a === body || rec.b === body) removeConstraint(h);
+    }
+  }
+
   // Idempotent: a second call is a no-op, so the WASM interface is freed exactly once.
   let disposed = false;
   function destroy(): void {
@@ -917,6 +1031,7 @@ export async function createWorld3D({
     disposed = true;
     queue.clear();
     for (const rec of [...controllers.values()]) disposeController(rec);
+    for (const h of [...constraints.keys()]) removeConstraint(h);
     for (const h of [...bodies.keys()]) removeBody(h);
     jolt.destroy(charVsChar);
     jolt.destroy(charBpFilter);
@@ -943,5 +1058,6 @@ export async function createWorld3D({
     }),
     createCharacterController: (opts?) => { assertAlive(); return createCharacterController(opts); },
     addCharacter, moveCharacter, characterState, debugCharacter, debugCharacters, addHeightField,
+    addConstraint, removeConstraint, constraintCount: () => constraints.size,
   };
 }

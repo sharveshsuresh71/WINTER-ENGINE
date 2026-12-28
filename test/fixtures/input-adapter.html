@@ -1,0 +1,20 @@
+<!doctype html>
+<html><body>
+<input id="field" type="text">
+<canvas id="view" width="200" height="100"></canvas>
+<script type="module">
+import { InputState } from "/dist/core/input.js";
+import { attachBrowserInput } from "/dist/core/input-browser.js";
+const state = new InputState();
+const canvas = document.getElementById("view");
+let adapter = attachBrowserInput(state, { canvas, lookRequiresLock: true, getGamepads: () => window.__pads ?? [] });
+window.inputTest = {
+  state,
+  pollGamepads: () => adapter.pollGamepads(),
+  locked: () => adapter.lockedToCanvas(),
+  // A second adapter with looking that does not need the pointer lock (headless browsers cannot grant it).
+  useUnlockedLook: () => { adapter.detach(); adapter = attachBrowserInput(state, { canvas, lookRequiresLock: false, mouseSensitivity: 0.01, getGamepads: () => window.__pads ?? [] }); },
+};
+window.inputReady = true;
+</script>
+</body></html>

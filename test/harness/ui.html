@@ -1,0 +1,44 @@
+<!doctype html>
+<html><body style="margin:0;background:#000">
+<canvas id="c" width="200" height="120"></canvas>
+<script type="module">
+import { UiRenderer } from "/dist/ui/ui-renderer.js";
+import { FontManager } from "/dist/ui/font-manager.js";
+import { layoutUi, UiInteraction, buildDrawList } from "/dist/ui/ui.js";
+const canvas = document.getElementById("c");
+const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: true });
+const renderer = gl ? new UiRenderer(gl) : null;
+const fonts = new FontManager();
+// Draws a draw list over a black frame and returns what the renderer reports.
+function draw(items) {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  return renderer.draw(items, { w: canvas.width, h: canvas.height });
+}
+// RGBA of one pixel, top-left origin, as the browser shows it.
+function pixel(x, y) {
+  const px = new Uint8Array(4);
+  gl.readPixels(x, canvas.height - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return [...px];
+}
+window.uiHarness = {
+  ok: !!gl,
+  gl,
+  renderer,
+  fonts,
+  draw,
+  pixel,
+  async loadFont(key, url) {
+    const loaded = await fonts.load(key, url);
+    for (const [page, bitmap] of loaded.pages) renderer.setTexture(`${key}:${page}`, bitmap);
+    return loaded.font.glyphs.size;
+  },
+  layoutUi, UiInteraction, buildDrawList,
+  ctx(fontKey, reports) {
+    return { fonts: new Map(fontKey ? [[fontKey, fonts.get(fontKey)?.font]].filter(([, f]) => f) : []), fontPageKey: (f, p) => `${f}:${p}`, report: (m) => reports.push(m) };
+  },
+};
+window.uiReady = true;
+</script>
+</body></html>

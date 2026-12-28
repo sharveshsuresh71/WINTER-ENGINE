@@ -139,6 +139,15 @@ export class Renderer {
     if (!gl) throw new Error("WebGL 2 is not available in this browser or GPU driver.");
     this.gl = gl;
     this.canvas = canvas;
+    // A canvas that is sized only by its backing store (no inline or stylesheet size) has a CSS box equal to
+    // its backing store. Render scale changes the backing store, so that box would feed back into the next
+    // resize and shrink the canvas each time. Pin such a canvas to the size it has now. A canvas sized by CSS
+    // or by its layout (the editor viewport is 100% of its container) has a CSS box of its own and is left alone.
+    const sizedByBackingStore = canvas.clientWidth === canvas.width && canvas.clientHeight === canvas.height;
+    if (sizedByBackingStore && canvas.style.width === "" && canvas.style.height === "" && canvas.width > 0 && canvas.height > 0) {
+      canvas.style.width = `${canvas.width}px`;
+      canvas.style.height = `${canvas.height}px`;
+    }
     this.buildGlState();
     canvas.addEventListener("webglcontextlost", this.handleContextLost, false);
     canvas.addEventListener("webglcontextrestored", this.handleContextRestored, false);

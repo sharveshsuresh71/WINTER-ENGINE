@@ -1,0 +1,70 @@
+<!doctype html>
+<html><body style="margin:0;background:#000">
+<canvas id="c" width="256" height="256"></canvas>
+<script type="module">
+import { Renderer } from "/dist/render/renderer.js";
+import { createMesh } from "/dist/render/gl.js";
+import { boxGeometry, planeGeometry, sphereGeometry } from "/dist/render/geometry.js";
+import { PerspectiveCamera } from "/dist/render/camera.js";
+import { modelMatrix } from "/dist/render/math.js";
+import { detectGraphics, chooseQuality, QualityController } from "/dist/render/gpu-capabilities.js";
+import { PRESETS } from "/dist/render/quality.js";
+
+const canvas = document.getElementById("c");
+const renderer = new Renderer(canvas);
+const gl = renderer.gl;
+const meshes = { sphere: createMesh(gl, sphereGeometry(0.8, 32)), box: createMesh(gl, boxGeometry(1, 1, 1)), floor: createMesh(gl, planeGeometry(20)) };
+const camera = new PerspectiveCamera();
+camera.position = [0, 1.6, 6];
+camera.target = [0, 0.6, 0];
+camera.far = 100;
+const light = { direction: [-0.4, -1, -0.3], color: [1, 1, 1], ambient: [0.05, 0.05, 0.05] };
+
+// A fixed scene with one emissive sphere (bloom has something to act on) and a lit floor.
+function drawScene() {
+  const draws = [
+    { mesh: meshes.floor, model: modelMatrix([0, 0, 0], 0, 1), material: { color: [0.6, 0.6, 0.6], roughness: 0.8, metallic: 0 } },
+    { mesh: meshes.sphere, model: modelMatrix([-1, 1, 0], 0, 1), material: { color: [0.9, 0.2, 0.2], roughness: 0.4, metallic: 0 } },
+    { mesh: meshes.sphere, model: modelMatrix([1.2, 0.8, 0.5], 0, 0.6), material: { color: [0.1, 0.1, 0.1], roughness: 0.5, metallic: 0, emissive: [4, 4, 1] } },
+  ];
+  renderer.setClearColor(0.02, 0.02, 0.03, 1);
+  renderer.resize();
+  renderer.beginFrame(camera, light);
+  for (const d of draws) renderer.drawMesh(d.mesh, d.model, d.material);
+  renderer.endFrame();
+}
+
+// Renders one frame and returns its pixels as a hash and a mean luminance. The frame is read back from GL.
+function frameStats() {
+  // The drawing buffer changes size with the render scale, so read back its current size.
+  const bw = gl.drawingBufferWidth, bh = gl.drawingBufferHeight;
+  const px = new Uint8Array(bw * bh * 4);
+  gl.readPixels(0, 0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let h = 2166136261;
+  let lum = 0;
+  for (let i = 0; i < px.length; i++) {
+    h ^= px[i];
+    h = Math.imul(h, 16777619) >>> 0;
+    if ((i & 3) === 0) lum += (px[i] + px[i + 1] + px[i + 2]) / 3;
+  }
+  return { hash: h.toString(16).padStart(8, "0"), meanLuma: lum / (bw * bh), width: bw, height: bh };
+}
+
+const controller = new QualityController(renderer, "low");
+window.qualityHarness = {
+  gl: !!gl,
+  detect: () => detectGraphics(),
+  choose: (caps, override) => chooseQuality(caps, override),
+  // Renders the scene at a tier, through the controller, and reports what the renderer applied.
+  renderAt(tier) {
+    const applied = controller.set(tier);
+    drawScene();
+    const stats = frameStats();
+    return { tier: controller.tier, renderScale: applied.renderScale, bloomRequested: applied.bloomRequested, ssaoRequested: applied.ssaoRequested, shadowMapSize: applied.shadowMap ? applied.shadowMap.size : 0, ...stats, glError: gl.getError() };
+  },
+  history: () => controller.history(),
+  presets: () => PRESETS,
+};
+window.qualityReady = true;
+</script>
+</body></html>

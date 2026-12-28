@@ -1,0 +1,12 @@
+info face="Test" size=12 bold=0 italic=0 charset="" unicode=1 stretchH=100 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1
+common lineHeight=14 base=11 scaleW=64 scaleH=64 pages=1 packed=0
+page id=0 file="nope.png"
+chars count=6
+char id=63 x=0 y=0 width=10 height=12 xoffset=0 yoffset=1 xadvance=10 page=0 chnl=15
+char id=65 x=10 y=0 width=10 height=12 xoffset=0 yoffset=1 xadvance=10 page=0 chnl=15
+char id=86 x=20 y=0 width=10 height=12 xoffset=0 yoffset=1 xadvance=10 page=0 chnl=15
+char id=32 x=0 y=12 width=0 height=0 xoffset=0 yoffset=0 xadvance=4 page=0 chnl=15
+char id=66 x=10 y=12 width=10 height=12 xoffset=0 yoffset=1 xadvance=10 page=0 chnl=15
+char id=10 x=20 y=12 width=0 height=0 xoffset=0 yoffset=0 xadvance=0 page=0 chnl=15
+kernings count=1
+kerning first=65 second=86 amount=-2
