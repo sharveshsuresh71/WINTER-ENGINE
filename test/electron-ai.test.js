@@ -237,3 +237,28 @@ test("actual ai.TOOLS registry has 24 tools with enforced permissions", () => {
     assert.equal(tool.permission, expected, `unexpected permission for ${tool.name}`);
   }
 });
+
+test("runtime enforcement: every approval-required tool rejects approved=false", async () => {
+  const root = tempDir("ai-perm-enforce");
+  project.createProject(root, "PermDemo");
+  const sampleArgs = {
+    write_project_file: { files: [{ path: "notes.txt", content: "x" }] },
+    create_entity: { scene: "scenes/main.scene.json", name: "Denied" },
+    add_terrain: { scene: "scenes/main.scene.json", name: "DeniedTerrain" },
+    delete_entity: { scene: "scenes/main.scene.json", id: 1 },
+    set_transform: { scene: "scenes/main.scene.json", id: 1, position: [0, 0, 0] },
+    rename_entity: { scene: "scenes/main.scene.json", id: 1, name: "Denied" },
+    duplicate_entity: { scene: "scenes/main.scene.json", id: 1 },
+    set_component: { scene: "scenes/main.scene.json", id: 1, component: "tag", value: "x" },
+    save_scene: { scene: "scenes/main.scene.json", data: { entities: [] } },
+    run_build: {},
+    run_tests: { testFile: "test/toolchain.test.js" },
+    overwrite_asset: { path: "assets/x.txt", content: "x" },
+    modify_project_config: { patch: { description: "x" } },
+  };
+  for (const tool of ai.TOOLS.filter((t) => t.permission === "approval-required")) {
+    const args = JSON.stringify(sampleArgs[tool.name] ?? {});
+    const res = await ai.executeToolAsync(root, tool.name, args, false);
+    assert.equal(res.ok, false, `expected ${tool.name} to be denied without approval`);
+  }
+});

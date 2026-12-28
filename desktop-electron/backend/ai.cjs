@@ -755,6 +755,19 @@ function executeTool(root, name, argsJson, approved) {
   }
 }
 
+function killTree(child) {
+  if (!child || !child.pid) return;
+  if (process.platform === "win32") {
+    try {
+      spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch {
+      try { child.kill(); } catch { /* ignore */ }
+    }
+  } else {
+    try { child.kill("SIGTERM"); } catch { /* ignore */ }
+  }
+}
+
 function runBuildToolAsync(root, approved) {
   if (!approved) return Promise.resolve({ ok: false, error: "run_build requires approval" });
   return new Promise((resolve) => {
@@ -764,16 +777,17 @@ function runBuildToolAsync(root, approved) {
     });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const done = (payload) => { if (!settled) { settled = true; clearTimeout(timer); resolve(payload); } };
     const timer = setTimeout(() => {
-      child.kill();
-      resolve({ ok: false, error: "build timed out after 120s" });
+      killTree(child);
+      done({ ok: false, error: "build timed out after 120s" });
     }, 120_000);
     child.stdout?.on("data", (d) => { stdout = (stdout + d).slice(-4000); });
     child.stderr?.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
-    child.on("error", (err) => { clearTimeout(timer); resolve({ ok: false, error: err.message }); });
+    child.on("error", (err) => done({ ok: false, error: err.message }));
     child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve(code === 0
+      done(code === 0
         ? { ok: true, result: { status: 0, stdout } }
         : { ok: false, error: stderr || stdout || `build failed (exit ${code})` });
     });
@@ -790,16 +804,17 @@ function runTestsToolAsync(root, input, approved) {
     const child = spawn(process.execPath, ["--test", safe], { cwd: root });
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    const done = (payload) => { if (!settled) { settled = true; clearTimeout(timer); resolve(payload); } };
     const timer = setTimeout(() => {
-      child.kill();
-      resolve({ ok: false, error: "tests timed out after 120s" });
+      killTree(child);
+      done({ ok: false, error: "tests timed out after 120s" });
     }, 120_000);
     child.stdout?.on("data", (d) => { stdout = (stdout + d).slice(-4000); });
     child.stderr?.on("data", (d) => { stderr = (stderr + d).slice(-4000); });
-    child.on("error", (err) => { clearTimeout(timer); resolve({ ok: false, error: err.message }); });
+    child.on("error", (err) => done({ ok: false, error: err.message }));
     child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve(code === 0
+      done(code === 0
         ? { ok: true, result: { status: 0, stdout } }
         : { ok: false, error: stderr || stdout || `tests failed (exit ${code})` });
     });

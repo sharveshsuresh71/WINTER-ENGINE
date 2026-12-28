@@ -18,5 +18,13 @@ const files = readdirSync(testDir)
   .sort();
 
 console.log(`Running ${files.length} engine unit test files`);
-const run = spawnSync(process.execPath, ["--test", ...files], { cwd: root, stdio: "inherit" });
+const run = spawnSync(process.execPath, ["--test", "--test-timeout=60000", "--test-force-exit", ...files], {
+  cwd: root,
+  stdio: "inherit",
+  timeout: 300_000,
+});
+if (run.error) {
+  console.error("Test runner error:", run.error.message);
+  process.exit(1);
+}
 process.exit(run.status ?? 1);
