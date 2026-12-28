@@ -13,7 +13,7 @@ if (build.status !== 0) process.exit(build.status ?? 1);
 const testDir = join(root, "test");
 const files = readdirSync(testDir)
   .filter(f => /\.test\.(js|mjs)$/.test(f))
-  .filter(f => !/\.browser\.test\.mjs$/.test(f) && !/\.live\.test\.mjs$/.test(f))
+  .filter(f => !/[-.]browser\.test\.(js|mjs)$/.test(f) && !/[-.]live\.test\.(js|mjs)$/.test(f))
   .map(f => join("test", f))
   .sort();
 

@@ -35,6 +35,7 @@ export async function resolveChromeExecutable() {
 }
 
 export async function launchChrome(puppeteer) {
+  const lib = puppeteer ?? (await import("puppeteer-core")).default;
   const executablePath = await resolveChromeExecutable();
   const usingBundled = platform() === "linux" && !process.env.CHROME_PATH && !process.env.PUPPETEER_EXECUTABLE_PATH;
   const bundledArgs = usingBundled ? (await import("@sparticuz/chromium")).default.args : [];
@@ -48,7 +49,7 @@ export async function launchChrome(puppeteer) {
     "--ignore-gpu-blocklist",
   ];
   try {
-    return await puppeteer.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });
+    return await lib.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });
   } catch (err) {
     throw new Error(`Chrome failed to start from ${executablePath}: ${err.message}`);
   }

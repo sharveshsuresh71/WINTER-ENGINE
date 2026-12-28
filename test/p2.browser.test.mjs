@@ -6,6 +6,7 @@ import os from "node:os";
 import http from "node:http";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
+import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 
 const require = createRequire(import.meta.url);
@@ -72,7 +73,7 @@ test("exported game renders multiple terrains with shadows and persists gameplay
   assert.ok(res.files.includes("gameplay-state.js"));
 
   const { server, url } = await serveDir(outDir);
-  const browser = await launchChrome();
+  const browser = await launchChrome(puppeteer);
   try {
     const page = await browser.newPage();
     const errors = [];
