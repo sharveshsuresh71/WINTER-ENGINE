@@ -59,6 +59,8 @@ export interface ScriptDiagnostic {
     scriptId: string;
     phase: "compile" | "start" | "update" | "event" | "stop";
     message: string;
+    /** First lines of the error's stack trace, when the error has one. */
+    stack?: string;
     time: number;
 }
 
@@ -109,6 +111,21 @@ export class RuntimeScriptSystem {
         if (!active) return false;
         if (active.started && active.hooks.onStop) this.invoke(active, "stop", (api) => active.hooks.onStop!(api));
         this.scripts.delete(id);
+        return true;
+    }
+
+    /**
+     * Clears a script's failed state and runs its start hook again. Use after the script was fixed or
+     * after the cause of the failure is gone. Returns false when the script had not failed.
+     */
+    retry(id: string): boolean {
+        const script = this.require(id);
+        if (!script.failed) return false;
+        script.failed = false;
+        script.started = false;
+        if (script.definition.enabled === false) return true;
+        if (script.hooks.onStart && !this.invoke(script, "start", (api) => script.hooks.onStart!(api))) return true;
+        script.started = true;
         return true;
     }
 
@@ -186,7 +203,10 @@ export class RuntimeScriptSystem {
 
     private record(scriptId: string, phase: ScriptDiagnostic["phase"], error: unknown): void {
         const message = error instanceof Error ? error.message : String(error);
-        this.diagnostics.push({ scriptId, phase, message, time: this.elapsed });
+        const stack = error instanceof Error && typeof error.stack === "string"
+            ? error.stack.split("\n").slice(0, 6).join("\n")
+            : undefined;
+        this.diagnostics.push({ scriptId, phase, message, stack, time: this.elapsed });
         if (this.diagnostics.length > this.maxDiagnostics) this.diagnostics.splice(0, this.diagnostics.length - this.maxDiagnostics);
     }
 

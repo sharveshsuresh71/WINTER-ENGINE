@@ -12,7 +12,7 @@
 // engine owns, in reverse order of ownership.
 import { FixedLoop } from "../core/loop.js";
 import { World } from "../core/ecs.js";
-import { KNOWN_COMPONENTS, loadWorldFromScene, serializeWorld, type Scene } from "../core/scene.js";
+import { loadWorldFromScene, serializeWorld, validateScene, type Scene } from "../core/scene.js";
 import { createWorld3D, type World3D } from "../physics/world3d.js";
 import { profiler } from "./profiler.js";
 import { createServiceRegistry, type ServiceRegistry } from "./services.js";
@@ -196,11 +196,7 @@ export async function createEngine(options: EngineOptions = {}): Promise<WinterE
       if (scene?.format !== "winter-scene" || scene.version !== 1) {
         throw new Error("Not a Winter scene (version 1).");
       }
-      for (const e of scene.entities) {
-        for (const type of Object.keys(e.components)) {
-          if (!KNOWN_COMPONENTS.has(type)) throw new Error(`Unknown component "${type}" in scene`);
-        }
-      }
+      validateScene(scene);
       for (const id of [...world.alive]) world.destroyEntity(id);
       return loadWorldFromScene(world, scene);
     },

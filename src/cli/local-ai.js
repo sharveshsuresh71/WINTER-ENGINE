@@ -82,6 +82,10 @@ function projectSystemContext(projectRoot) {
   ].join('\n');
 }
 
+/**
+ * @param {{host?: string, baseURL?: string, model?: string, projectRoot?: string, prompt?: string,
+ *   maxSteps?: number, fetchImpl?: any, toolExecutor?: any, toolDefinitions?: any, requestTimeoutMs?: number}} [options]
+ */
 export async function runLocalAgent({ host = 'ollama', baseURL, model, projectRoot, prompt, maxSteps = 4, fetchImpl = fetch, toolExecutor, toolDefinitions, requestTimeoutMs = 120000 } = {}) {
   if (!model || !projectRoot || !prompt) throw new Error('model, projectRoot and prompt are required.');
   const found = await discoverLocalModels(host, { baseURL, fetchImpl });

@@ -44,8 +44,10 @@ export function applyQuality(renderer: Renderer, preset: QualityPreset, previous
     if (previous?.shadowMap && previous.shadowMap.size === preset.shadowMapSize) {
       shadowMap = previous.shadowMap;
     } else {
-      previous?.shadowMap?.dispose();
+      // Create the new map before releasing the old one. If creation throws, the previous map
+      // is still valid and still owned by the caller, so nothing is left pointing at a disposed map.
       shadowMap = new DirectionalShadowMap(renderer.gl, preset.shadowMapSize);
+      previous?.shadowMap?.dispose();
     }
   } else {
     previous?.shadowMap?.dispose();

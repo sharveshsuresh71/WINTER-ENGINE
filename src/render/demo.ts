@@ -75,7 +75,10 @@ const SHADOW_HALF_EXTENT = 60;
 export function lightViewProjection(direction: Vec3, center: Vec3, halfExtent: number): Mat4 {
   const d = normalize(direction);
   const eye: Vec3 = [center[0] - d[0] * 200, center[1] - d[1] * 200, center[2] - d[2] * 200];
-  const view = lookAt(eye, center, [0, 1, 0]);
+  // The up vector must not be parallel to the light direction. A straight-down light with up = +Y
+  // gives a degenerate view matrix (measured: zero scale, no shadows), so use +Z near vertical.
+  const up: Vec3 = Math.abs(d[1]) > 0.99 ? [0, 0, 1] : [0, 1, 0];
+  const view = lookAt(eye, center, up);
   const proj = orthographic(-halfExtent, halfExtent, -halfExtent, halfExtent, 1, 400);
   return multiply(proj, view);
 }

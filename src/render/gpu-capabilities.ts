@@ -9,9 +9,11 @@ import { applyQuality, AppliedQuality } from "./quality-apply.js";
 import type { Renderer } from "./renderer.js";
 
 export interface WebGpuInfo {
+  /** true when the adapter is a software or fallback renderer. */
+  software?: boolean;
   available: boolean;
   /** Set when an adapter was granted. */
-  adapter?: { features: string[]; maxTextureDimension2D: number };
+  adapter?: { features: string[]; maxTextureDimension2D: number; vendor: string; architecture: string; description: string; isFallbackAdapter: boolean };
   /** Why WebGPU is not available, when it is not. */
   reason?: string;
 }
@@ -53,11 +55,20 @@ async function probeWebGpu(gpu: DetectOptions["gpu"]): Promise<WebGpuInfo> {
   try {
     const adapter = await gpu.requestAdapter();
     if (!adapter) return { available: false, reason: "WebGPU is present but no adapter was granted" };
+    // adapter.info (vendor, architecture, description) and isFallbackAdapter are what identify a
+    // software renderer on WebGPU. The WebGL renderer-string check does not apply here.
+    const info = (adapter as any).info ?? {};
+    const fallback = adapter.isFallbackAdapter === true;
     return {
       available: true,
+      software: fallback || /swiftshader|llvmpipe|software/i.test(`${info.description ?? ""} ${info.vendor ?? ""}`),
       adapter: {
         features: [...(adapter.features ?? [])].map(String).sort(),
         maxTextureDimension2D: Number(adapter.limits?.maxTextureDimension2D ?? 0),
+        vendor: String(info.vendor ?? ""),
+        architecture: String(info.architecture ?? ""),
+        description: String(info.description ?? ""),
+        isFallbackAdapter: fallback,
       },
     };
   } catch (err) {
@@ -153,7 +164,10 @@ export function chooseQuality(caps: GraphicsCapabilities, override?: QualityTier
 export class QualityController {
   private applied: AppliedQuality;
   private tierNow: QualityTier;
+  // Only the most recent changes are kept, so a long session that switches often does not grow memory.
+  static readonly HISTORY_LIMIT = 100;
   private log: { from: QualityTier; to: QualityTier }[] = [];
+  private changes = 0;
 
   constructor(private renderer: Renderer, initial: QualityTier) {
     this.tierNow = initial;
@@ -162,13 +176,18 @@ export class QualityController {
 
   get tier(): QualityTier { return this.tierNow; }
   get current(): AppliedQuality { return this.applied; }
+  /** The most recent changes (up to HISTORY_LIMIT). */
   history(): readonly { from: QualityTier; to: QualityTier }[] { return this.log; }
+  /** Total number of tier changes since construction, including those no longer in history(). */
+  changeCount(): number { return this.changes; }
 
   set(tier: QualityTier): AppliedQuality {
     if (!(tier in PRESETS)) throw new Error(`unknown quality tier "${tier}"`);
     if (tier === this.tierNow) return this.applied;
     this.applied = applyQuality(this.renderer, PRESETS[tier], this.applied);
     this.log.push({ from: this.tierNow, to: tier });
+    this.changes++;
+    if (this.log.length > QualityController.HISTORY_LIMIT) this.log.splice(0, this.log.length - QualityController.HISTORY_LIMIT);
     this.tierNow = tier;
     return this.applied;
   }

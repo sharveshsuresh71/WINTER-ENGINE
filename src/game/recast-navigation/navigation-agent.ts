@@ -12,7 +12,6 @@ export interface NavigationAgentOptions {
 }
 export interface NavigationAgentState { position: Vec3Tuple; velocity: Vec3Tuple; destination: Vec3Tuple | null; moving: boolean; path: Vec3Tuple[]; waypointIndex: number }
 const length = (v: Vec3Tuple) => Math.hypot(v[0], v[1], v[2]);
-const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 /** Runtime navigation agent with Detour path queries, acceleration-limited steering and local obstacle avoidance. */
 export class NavigationAgent {

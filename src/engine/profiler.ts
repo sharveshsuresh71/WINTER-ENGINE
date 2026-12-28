@@ -103,6 +103,38 @@ export class Profiler {
   }
 }
 
+/** Memory use now, in bytes. Uses Node's process.memoryUsage() or the browser's performance.memory. Null when neither exists. */
+export function memoryUsage(): { heapUsed: number; heapTotal: number } | null {
+  const proc = (globalThis as any).process;
+  if (proc && typeof proc.memoryUsage === "function") {
+    const m = proc.memoryUsage();
+    return { heapUsed: m.heapUsed, heapTotal: m.heapTotal };
+  }
+  const pm = (globalThis as any).performance?.memory;
+  if (pm && typeof pm.usedJSHeapSize === "number") {
+    return { heapUsed: pm.usedJSHeapSize, heapTotal: pm.totalJSHeapSize };
+  }
+  return null;
+}
+
+/** Frame samples slower than thresholdMs, newest last. Use to find hitches. */
+export function slowFrames(profiler: Profiler, thresholdMs: number): ProfileSample[] {
+  return profiler.samplesFor("frame").filter((s) => s.duration > thresholdMs);
+}
+
+/** A plain-text overlay for the frame report: frame times, the slowest operations, and heap use. */
+export function formatOverlay(report: ProfileReport, heap: { heapUsed: number } | null = null): string {
+  const lines: string[] = [];
+  lines.push(`frames ${report.frameCount} | avg ${report.averageFrameTime.toFixed(2)} ms | min ${report.minFrameTime.toFixed(2)} | max ${report.maxFrameTime.toFixed(2)}`);
+  const top = Object.entries(report.samples)
+    .filter(([name]) => name !== "frame")
+    .sort((a, b) => b[1].total - a[1].total)
+    .slice(0, 3);
+  for (const [name, st] of top) lines.push(`${name}: avg ${st.average.toFixed(2)} ms over ${st.count}`);
+  if (heap) lines.push(`heap ${(heap.heapUsed / 1048576).toFixed(1)} MiB`);
+  return lines.join("\n");
+}
+
 /** Global profiler instance shared across the engine. */
 export const profiler = new Profiler();
 

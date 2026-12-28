@@ -29,8 +29,8 @@ export function validateUiDocument(value: unknown): UiDocumentIssue[] {
 
 /** Small editor-facing document model with atomic edits and undo/redo. */
 export class UiAuthoringDocument {
-  private undoStack: UiNode[][] = [];
-  private redoStack: UiNode[][] = [];
+  private undoStack: UiNode[] = [];
+  private redoStack: UiNode[] = [];
   constructor(private current: UiDocument) {
     const issues = validateUiDocument(current);
     if (issues.length) throw new Error(issues.map(x => `${x.path}: ${x.message}`).join("; "));
