@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Builds the smoke game from the compiled engine and runs it in Electron's Chromium under Xvfb.
-# Needs: npx tsc build (dist/), a Jolt package (JOLT_DIST, defaults to node_modules/jolt-physics/dist),
-# desktop-electron/node_modules (electron), and xvfb-run. Result: evidence/electron-game-smoke.json
+# Builds the smoke game from the built editor engine and runs it in Electron's Chromium under Xvfb.
+# Needs: `npm run desktop:ui` (desktop/ui/engine: compiled engine, Jolt under vendor/jolt, and the
+# browser-safe profiler.js the exporter requires), desktop-electron/node_modules (electron), and xvfb-run.
+# Result: evidence/electron-game-smoke.json
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-JOLT_DIST="${JOLT_DIST:-$ROOT/node_modules/jolt-physics/dist}"
+ENGINE_SRC="${WINTER_ENGINE_DIR:-$ROOT/desktop/ui/engine}"
+if [ ! -f "$ENGINE_SRC/profiler.js" ] || [ ! -f "$ENGINE_SRC/vendor/jolt/jolt-physics.js" ]; then
+  echo "the editor engine is not built: run 'npm run desktop:ui' first (missing files under $ENGINE_SRC)" >&2
+  exit 1
+fi
 WORK="$(mktemp -d)"
 ENGINE="$WORK/engine"
 GAME="$WORK/game"
-cp -r "$ROOT/dist" "$ENGINE"
-mkdir -p "$ENGINE/vendor/jolt"
-cp "$JOLT_DIST"/* "$ENGINE/vendor/jolt/"
+cp -r "$ENGINE_SRC" "$ENGINE"
 node "$ROOT/scripts/build-smoke-game.cjs" "$ENGINE" "$GAME"
 mkdir -p "$ROOT/evidence"
 OUT="$ROOT/evidence/electron-game-smoke.json"

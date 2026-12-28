@@ -1,5 +1,9 @@
 # Status (run 14): no partial items
 
+> **Historical snapshot.** Some "NOT DONE" lines below (animation state machine and blending, UI document
+> round-trip, parts of the sandbox and AI registry wiring) were addressed in later runs. See
+> [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md) for the current evidence-based status of items 37-116.
+
 Totals from this session's full run (`node scripts/run-engine-tests.mjs`): 772 tests, 770 pass, 0 fail, 2 skipped (by the tests themselves). Exit 0.
 Build: `npm run build:winter`, 0 TypeScript errors.
 

@@ -1,8 +1,8 @@
 // Tools panel for the backend features: backup and restore, project archives, crash recovery,
-// environment settings, asset placement, terrain, gameplay saves, scripts, and diagnostics.
-// It talks to the backend only through the editor's command bridge (window.__TAURI__.core.invoke),
+// environment settings, asset placement, terrain, gameplay saves, scripts, physics diagnostics and
+// editor diagnostics. It talks to the backend only through the editor's command bridge (bridge.js),
 // and it uses textContent for anything it shows, so project data is never parsed as HTML.
-const call = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+import { invoke as call } from "./bridge.js";
 const current = { root: null, scenePath: null };
 
 function el(tag, props = {}, ...children) {
@@ -55,6 +55,51 @@ const slot = input({ value: "slot1" });
 const scriptBox = el("textarea", { rows: 5, style: "width:100%;font-family:monospace;font-size:11px;", value: "function update(state, log) {\n  state.flags.visited = true;\n  log('script ran');\n  return state;\n}" });
 const recoveryBox = el("div", { id: "toolsRecovery", style: "display:none;background:#5a3b00;color:#fff;padding:6px;margin:4px 0;" });
 
+// ---- physics diagnostics ---------------------------------------------------------------------------
+// Live view of the running Play session: world counts, event queue, collected physics errors,
+// contact pairs and step timing. Read from the editor's own hook (window.winterEditor.physics),
+// which is in this page, so no backend command is involved.
+const physStats = el("pre", { id: "physStats", textContent: "Not playing. Press Play to collect live physics data.", style: "max-height:160px;overflow:auto;background:#111;color:#ddd;padding:6px;margin:4px 0;font-size:11px;white-space:pre-wrap;" });
+const physAuto = el("input", { type: "checkbox", checked: true });
+
+function renderPhysics() {
+  const hook = window.winterEditor && typeof window.winterEditor.physics === "function" ? window.winterEditor.physics() : null;
+  if (!hook) {
+    physStats.textContent = "The editor hook is not ready yet.";
+    return;
+  }
+  if (!hook.playing) {
+    physStats.textContent = hook.lastError
+      ? `Physics last failed: ${hook.lastError.message}\n(${hook.lastError.at})`
+      : "Not playing. Press Play to collect live physics data.";
+    physStats.style.color = hook.lastError ? "#e0686b" : "#ddd";
+    return;
+  }
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`;
+  const lines = [];
+  lines.push(`Bodies: ${hook.bodies}   Constraints: ${hook.constraints}   Grounded: ${hook.grounded}`);
+  lines.push(`WASM heap: ${mb(hook.wasmHeapBytes)}`);
+  if (hook.eventStats) lines.push(`Events queued: ${hook.eventStats.queued}   dropped: ${hook.eventStats.dropped} (critical ${hook.eventStats.droppedCritical})`);
+  if (hook.physicsStepMs) lines.push(`Physics step: avg ${hook.physicsStepMs.average.toFixed(2)} ms   max ${hook.physicsStepMs.max.toFixed(2)} ms   (${hook.physicsStepMs.count} steps)`);
+  if (hook.constraintList && hook.constraintList.length) {
+    lines.push("Constraints:");
+    for (const c of hook.constraintList) lines.push(`  ${c.entityName} --${c.kind}--> ${c.targetName}`);
+  }
+  if (hook.contacts && hook.contacts.length) {
+    lines.push("Contacts (top pairs):");
+    for (const p of hook.contacts) lines.push(`  ${p.a} <-> ${p.b}: ${p.count}`);
+  }
+  if (hook.errors && hook.errors.length) {
+    lines.push(`Physics errors (${hook.errors.length}):`);
+    for (const err of hook.errors.slice(-5)) lines.push(`  step ${err.step} [${err.phase}]: ${err.message}`);
+  }
+  if (hook.failed) lines.push("!! The simulation failed; Play stops and the errors above stay readable.");
+  physStats.textContent = lines.join("\n");
+  physStats.style.color = hook.errors && hook.errors.length ? "#e0686b" : "#ddd";
+}
+
+setInterval(() => { if (physAuto.checked) renderPhysics(); }, 700);
+
 function buildPanel() {
   const panel = el("section", { id: "toolsPanel", className: "panel", style: "padding:6px;overflow:auto;" },
     el("h2", { textContent: "Tools" }),
@@ -96,6 +141,12 @@ function buildPanel() {
       button("List saves", () => run("Saves", () => call("gameplay_save_list", { path: need() }))),
       scriptBox,
       button("Run script (sandboxed)", () => run("Script", () => call("script_run", { source: scriptBox.value, state: { formatVersion: 1, checkpoint: null, inventory: {}, quests: {}, flags: {} } })))
+    ),
+    section("Physics",
+      physStats,
+      field("Auto-refresh", physAuto),
+      button("Refresh now", () => renderPhysics()),
+      button("Physics report", () => show(window.winterEditor && window.winterEditor.physics ? window.winterEditor.physics() : { error: "editor hook not ready" }))
     ),
     section("Diagnostics",
       button("Show diagnostics", () => run("Diagnostics", () => call("diagnostics_snapshot", {}))),

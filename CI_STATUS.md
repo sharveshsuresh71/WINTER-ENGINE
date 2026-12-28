@@ -1,5 +1,10 @@
 # Windows CI fixes: status
 
+> **Historical snapshot (Dec 2026).** The counts below are from an early Linux run. Current status of roadmap
+> items 37-116, including the two Windows path failures fixed in `test/local-ai.test.mjs` and `test/winter.test.js`
+> and the Windows unit run (105 files, 808 tests, 796 pass, 0 fail), is in
+> [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md). GitHub Actions itself was not re-run here.
+
 Verified on Linux (Ubuntu 24.04, Node 22, Chromium 158):
 - `npm run build:winter` (TypeScript engine build) exits 0 with no errors.
 - `node scripts/run-engine-tests.mjs`: 342 tests, 340 pass, 0 fail, 2 skipped.

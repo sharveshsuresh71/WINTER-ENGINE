@@ -101,7 +101,8 @@ function worldMatrices(scene, poses = new Map()) {
   return memo;
 }
 
-// Scene entities that take part in physics. Their stored transform is their rest pose.
+// Scene entities that take part in physics. Their stored transform is their rest pose. Constraints
+// are forwarded like the editor does, so an exported game runs the same joints the scene was authored with.
 function playEntities(scene) {
   return scene.entities.filter((e) => e.body || e.character).map((e) => ({
     id: e.id,
@@ -109,6 +110,7 @@ function playEntities(scene) {
     hasParent: e.parent !== null && e.parent !== undefined,
     body: e.body,
     character: e.character,
+    constraint: e.constraint,
     position: [...e.transform.position],
     rotation: [...e.transform.rotation],
     scale: [...e.transform.scale],
@@ -181,10 +183,21 @@ async function start() {
     maxTextureSize: Number(renderer.gl.getParameter(renderer.gl.MAX_TEXTURE_SIZE) || 2048),
   };
   const resolvedQuality = resolvePreset(gpuInfo, game.quality);
-  const quality = applyQuality(renderer, resolvedQuality.preset);
-  // Project-level shadow opt-out always wins over automatic GPU quality.
-  let shadowMap = env.shadows.enabled ? (quality.shadowMap ?? null) : null;
-  if (!env.shadows.enabled && quality.shadowMap) quality.shadowMap.dispose();
+  // The project's shadow setting decides whether shadows render and how large the map is; the
+  // automatic GPU tier only supplies the other defaults (render scale, bloom, SSAO). Without this
+  // a scene that explicitly enables shadows lost them on a software/unrecognised renderer, whose
+  // low tier has no shadow map. Sizes are clamped to the GPU's texture limit.
+  const SHADOW_MAP_SIZES = { low: 512, medium: 1024, high: 2048 };
+  const shadowPreset = { ...resolvedQuality.preset };
+  if (env.shadows.enabled) {
+    shadowPreset.shadows = true;
+    shadowPreset.shadowMapSize = Math.min(SHADOW_MAP_SIZES[env.shadows.quality] ?? 1024, gpuInfo.maxTextureSize);
+  } else {
+    shadowPreset.shadows = false;
+    shadowPreset.shadowMapSize = 0;
+  }
+  const quality = applyQuality(renderer, shadowPreset);
+  const shadowMap = quality.shadowMap ?? null;
   document.body.dataset.quality = resolvedQuality.preset.tier;
   document.body.dataset.qualityReason = resolvedQuality.reason;
   document.body.dataset.gpu = gpuInfo.renderer || "WebGL renderer details unavailable";

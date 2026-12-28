@@ -13,10 +13,54 @@ const gameplayState = require("./gameplay-state.cjs");
 const scriptSandbox = require("./script-sandbox.cjs");
 const terrain = require("./terrain.cjs");
 const debugPanel = require("./debug-panel.cjs");
+const { requirePath } = require("./sanitize.cjs");
 
 const text = (v, name, max = 1000) => {
   if (typeof v !== "string" || v.length === 0 || v.length > max) throw new Error(`${name} must be text of 1 to ${max} characters`);
   return v;
+};
+
+// Path-like arguments of every command that takes one, checked before the handler runs. A wrong
+// type or an empty string fails here with a clear message instead of a filesystem TypeError deep
+// inside a backend module. Project-internal safety (traversal, symlinks) is project.cjs's job.
+const PATH_ARGS = {
+  project_create: ["path"],
+  project_open: ["path"],
+  scene_load: ["path"],
+  scene_save: ["path"],
+  scene_missing_assets: ["path"],
+  asset_list: ["path"],
+  asset_read: ["path"],
+  asset_import: ["path", "source"],
+  editor_doc_save: ["path"],
+  editor_doc_load: ["path"],
+  editor_doc_list: ["path"],
+  project_threejs_launch: ["path"],
+  project_save_as: ["path", "dest"],
+  project_rename: ["path"],
+  project_export_game: ["path", "dest"],
+  project_backup: ["path", "dest"],
+  project_restore: ["zip", "dest"],
+  project_archive_export: ["path", "dest"],
+  project_archive_open: ["zip", "dest"],
+  asset_details: ["path"],
+  asset_tree: ["path"],
+  asset_usage: ["path"],
+  scene_place_asset: ["path"],
+  scene_set_environment: ["path"],
+  scene_set_material: ["path"],
+  gameplay_save_write: ["path"],
+  gameplay_save_read: ["path"],
+  gameplay_save_list: ["path"],
+  terrain_add: ["path"],
+  terrain_edit: ["path"],
+  terrain_build: ["path"],
+  session_begin: ["path"],
+  session_touch: ["path"],
+  session_end: ["path"],
+  recovery_write: ["path"],
+  recovery_check: ["path"],
+  recovery_discard: ["path"],
 };
 
 function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport, tracker, logDir }) {
@@ -114,8 +158,10 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
   return function invoke(cmd, args = {}) {
     const h = handlers[cmd];
     if (!h) throw new Error(`unknown command ${cmd}`);
-    return h(args || {});
+    const a = args || {};
+    for (const key of PATH_ARGS[cmd] || []) requirePath(a[key], key);
+    return h(a);
   };
 }
 
-module.exports = { createInvoker };
+module.exports = { createInvoker, PATH_ARGS };

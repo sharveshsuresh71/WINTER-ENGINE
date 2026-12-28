@@ -1,5 +1,9 @@
 # Windows desktop build status
 
+> **Historical (Tauri-era).** The editor of record is now Electron (`desktop-electron/` with `desktop/ui/`); the
+> Tauri shell under `desktop/` is no longer the primary target. The installer/clean-machine rows below were never
+> verified on Windows. For current status see [FINAL_COMPLETION_REPORT.md](../FINAL_COMPLETION_REPORT.md).
+
 Built here on Linux with cross-compilation (x86_64-pc-windows-gnu), not on Windows.
 
 | Step | Result | Evidence |

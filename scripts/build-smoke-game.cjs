@@ -2,7 +2,7 @@
 // Builds a small real game from the engine build: a floor, a player character that falls onto it and a
 // dynamic box. Exports it with the same exporter the app uses and verifies the folder.
 // usage: node scripts/build-smoke-game.cjs <engineDir> <outDir>
-//   engineDir: the compiled engine (dist/ plus vendor/jolt, see scripts/smoke-game.sh)
+//   engineDir: the built editor engine folder (desktop/ui/engine, prepared by `npm run desktop:ui`)
 "use strict";
 const fs = require("fs");
 const path = require("path");

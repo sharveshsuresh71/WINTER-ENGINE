@@ -1,5 +1,10 @@
 # WINTER-ENGINE master completion report
 
+> **Superseded in part (Dec 2026).** This file is a historical snapshot from an earlier run. Several rows below
+> ("Editor scene model and AI bridge: NOT IMPLEMENTED", "AI game creation, build-repair loop: NOT IMPLEMENTED",
+> "Network not restricted", the test counts) no longer describe the working copy. The current, evidence-based
+> status for the remaining-fix roadmap items 37-116 is in [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
+
 Honest status as of this session. Source inspected and tests run; nothing here is inflated.
 Repository is NOT a git repository, so protection is a checksum baseline:
 WINTER_BASELINE_MANIFEST.sha256 (sha256 of source, tests and desktop UI files as they were at the start of this turn).

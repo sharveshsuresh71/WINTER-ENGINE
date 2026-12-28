@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseReply, safeTarget, applyFiles } from "../dist/cli/apply.js";
 import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack, chatgptMcpSetup } from "../dist/cli/configs.js";
 import { getProvider } from "../dist/cli/providers.js";
@@ -29,8 +29,9 @@ test("OpenCode config uses the shared MCP backend and current V2 server schema",
   assert.equal(server.type, "local");
   assert.ok(Array.isArray(server.command));
   assert.match(server.command.at(-1), /desktop-electron[\\/]mcp[\\/]server\.cjs$/);
-  assert.equal(server.environment.WINTER_MCP_ROOTS, "/p");
-  assert.equal(server.cwd, "/p");
+  // The generated config resolves the project root; on Windows that is a drive path (C:\p).
+  assert.equal(server.environment.WINTER_MCP_ROOTS, resolve("/p"));
+  assert.equal(server.cwd, resolve("/p"));
   assert.equal(server.disabled, false);
 });
 

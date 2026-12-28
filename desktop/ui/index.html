@@ -105,6 +105,15 @@
       <label>Lose, attack range</label><div class="row2"><input id="enL" type="number" step="0.1" disabled><input id="enA" type="number" step="0.1" disabled></div>
       <label>Cooldown, damage</label><div class="row2"><input id="enC" type="number" step="0.1" disabled><input id="enDmg" type="number" step="0.1" disabled></div>
       <label>Patrol radius</label><input id="enR" type="number" step="0.1" disabled>
+      <label>Constraint</label><label class="chk"><input id="kOn" type="checkbox" disabled> join another body</label>
+      <label>Kind, target</label><div class="row2"><select id="kKind" disabled><option value="hinge">hinge</option><option value="distance">distance</option></select><select id="kTarget" disabled></select></div>
+      <label id="kAnchorLabel" style="display:none">Anchor</label><div class="row3" id="kAnchorRow" style="display:none"><input id="kAx" type="number" step="0.1" disabled><input id="kAy" type="number" step="0.1" disabled><input id="kAz" type="number" step="0.1" disabled></div>
+      <label id="kAxisLabel" style="display:none">Hinge axis</label><div class="row3" id="kAxisRow" style="display:none"><input id="kXx" type="number" step="0.1" disabled><input id="kXy" type="number" step="0.1" disabled><input id="kXz" type="number" step="0.1" disabled></div>
+      <label id="kLimLabel" style="display:none">Limits (deg)</label><div class="row2" id="kLimRow" style="display:none"><input id="kLimMin" type="number" step="5" disabled><input id="kLimMax" type="number" step="5" disabled></div>
+      <label id="kAnchorALabel" style="display:none">Anchor A</label><div class="row3" id="kAnchorARow" style="display:none"><input id="kAnx" type="number" step="0.1" disabled><input id="kAny" type="number" step="0.1" disabled><input id="kAnz" type="number" step="0.1" disabled></div>
+      <label id="kAnchorBLabel" style="display:none">Anchor B</label><div class="row3" id="kAnchorBRow" style="display:none"><input id="kBx" type="number" step="0.1" disabled><input id="kBy" type="number" step="0.1" disabled><input id="kBz" type="number" step="0.1" disabled></div>
+      <label id="kDistLabel" style="display:none">Min, max dist</label><div class="row2" id="kDistRow" style="display:none"><input id="kMinD" type="number" step="0.1" min="0" disabled><input id="kMaxD" type="number" step="0.1" min="0" disabled></div>
+      <label></label><div><button id="kRemove" disabled title="Remove the constraint from this entity">Remove constraint</button></div>
       <div class="full ro" id="fNote"></div>
     </div>
   </section>

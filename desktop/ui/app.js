@@ -1,6 +1,7 @@
 // WINTER ENGINE desktop editor. Renders and simulates with the engine's own modules, copied into
-// ./engine by scripts/build-desktop-ui.mjs. Project and asset I/O go through the Rust commands in
-// src-tauri. Play mode runs the engine's 3D physics world (Jolt, WASM) on a snapshot of the scene.
+// ./engine by scripts/build-desktop-ui.mjs. Project and asset I/O go through the desktop shell's
+// command bridge (./bridge.js: Electron IPC, or Tauri when built for Tauri). Play mode runs the
+// engine's 3D physics world (Jolt, WASM) on a snapshot of the scene.
 import { Renderer } from "./engine/render/renderer.js";
 import { PerspectiveCamera } from "./engine/render/camera.js";
 import { parseGltf } from "./engine/render/gltf.js";
@@ -20,8 +21,12 @@ import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
 import { Health } from "./engine/game/gameplay/combat.js";
 import { AudioCueRouter } from "./engine/game/gameplay/audio-cues.js";
 import { profiler } from "./engine/profiler.js";
+import { invoke, showOpenDialog, onMenuAction, openExternal, getPathForFile } from "./bridge.js";
+import {
+  constraintTargets, defaultConstraint, validateConstraint, pruneConstraints,
+  degreesToRadians, radiansToDegrees, listConstraints,
+} from "./constraints.js";
 
-const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
 
@@ -31,22 +36,11 @@ const editorInputAdapter = attachBrowserInput(editorInput, { target: window, bou
   "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space",
 ] });
 
-// ---- Tauri file dialog helpers -------------------------------------------------------------------
+// ---- native folder dialog --------------------------------------------------------------------------
+// The desktop shell shows the dialog and returns the chosen path, or null when cancelled. There is
+// no text-input fallback: a folder typed into a prompt is exactly the kind of path a dialog prevents.
 async function showOpenFolderDialog() {
-  try {
-    // Tauri 2.x uses window.__TAURI__.dialog for file operations
-    // Fallback to prompt if dialog not available
-    const result = await window.__TAURI__.dialog.showOpenDialog({
-      properties: ['openDirectory'],
-      title: 'Select Project Folder'
-    });
-    if (result.canceled) return null;
-    return result.filePaths[0];
-  } catch (e) {
-    // Fallback: simple prompt
-    const path = prompt('Enter project folder path:', '');
-    return path ? path : null;
-  }
+  return showOpenDialog({ properties: ["openDirectory"], title: "Select Project Folder" });
 }
 
 // ---- state -------------------------------------------------------------------------------------
@@ -76,6 +70,8 @@ const play = {
   cueRouter: null,  // routes gameplay events to cue sounds
   wasGrounded: false,
   airborneY: 0,
+  contactCounts: new Map(), // "idA|idB" (sorted) -> contactAdded count, for the physics panel
+  unsubscribeEvents: null, // removes the Play event subscription on Stop
 };
 const isPlaying = () => play.session !== null;
 
@@ -424,6 +420,15 @@ async function startPlay() {
     session.stop();
     throw err;
   }
+  // Contact pairs between rigid bodies, counted per Play, feed the physics diagnostics panel.
+  // The subscription is removed on Stop, so a stopped session keeps no references.
+  play.contactCounts = new Map();
+  play.lastPhysicsError = null;
+  play.unsubscribeEvents = session.onEvent((ev) => {
+    if (!ev || ev.type !== "contactAdded") return;
+    const key = [ev.aId ?? "?", ev.bId ?? "?"].sort().join("|");
+    play.contactCounts.set(key, (play.contactCounts.get(key) || 0) + 1);
+  });
   Object.assign(play, {
     session, snapshot, anims, keys: new Set(), last: performance.now(), audio: audioEngine,
     enemies: enemyStart.enemies, enemyPoses: enemyStart.poses, heroHealth: enemyStart.heroHealth, heroDefeated: false,
@@ -579,6 +584,8 @@ function stopPlay() {
   play.anims = new Map();
   play.enemies = new Map(); play.enemyPoses = new Map(); play.heroHealth = null;
   play.cueRouter = null; play.wasGrounded = false; play.airborneY = 0;
+  if (play.unsubscribeEvents) { play.unsubscribeEvents(); play.unsubscribeEvents = null; }
+  play.contactCounts = new Map();
   play.session.stop();
   state.scene = play.snapshot;
   play.session = null; play.snapshot = null; play.keys = new Set();
@@ -622,7 +629,18 @@ function playTick(now) {
   const forward = -moveY;
   const right = moveX;
   const jump = editorInput.justPressed("jump");
-  play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw), jump });
+  try {
+    play.session.step(dt, { direction: cameraRelativeDirection(forward, right, yaw), jump });
+  } catch (err) {
+    // A physics failure (a Jolt error collected by the world, a bad constraint at step time) stops
+    // Play cleanly instead of throwing every frame. The collected errors stay readable in the
+    // Tools panel's Physics section until the next Play.
+    play.lastPhysicsError = { message: errText(err), at: new Date().toISOString() };
+    log(`Physics failed during Play: ${errText(err)}`, "error");
+    log("See Tools panel > Physics for the collected physics errors. Fix the scene and Play again.", "warn");
+    stopPlay();
+    return;
+  }
   if (jump) play.cueRouter?.handle({ type: "jump" });
   editorInput.endTick();
   for (const a of play.anims.values()) a.update(dt);
@@ -678,6 +696,37 @@ window.winterEditor = {
     const charId = isPlaying() ? play.session.characterEntityId : null;
     const c = charId != null ? state.scene.entities.find((x) => x.id === charId) : null;
     return { bodies: named, character: c ? overrides.get(c.id)?.position ?? null : null, grounded: isPlaying() && play.session.grounded };
+  },
+  // Live physics diagnostics for the Tools panel: world counts, event queue, collected errors,
+  // contact pairs seen this Play, the scene's constraints, and the physics step timing.
+  physics: () => {
+    if (!isPlaying()) return { playing: false, lastError: play.lastPhysicsError ?? null };
+    const s = play.session;
+    const world = s.world;
+    const nameOf = (id) => state.scene.entities.find((e) => String(e.id) === String(id))?.name ?? `#${id}`;
+    const contacts = [...play.contactCounts.entries()]
+      .map(([k, count]) => {
+        const [a, b] = k.split("|");
+        return { a: nameOf(a), b: nameOf(b), count };
+      })
+      .sort((x, y) => y.count - x.count)
+      .slice(0, 12);
+    const rep = profiler.report();
+    const stepSample = rep.samples["play_session_step"];
+    return {
+      playing: true,
+      bodies: world ? world.bodyCount() : 0,
+      constraints: world ? world.constraintCount() : 0,
+      wasmHeapBytes: world ? world.memoryStats().wasmHeapBytes : 0,
+      eventStats: world ? world.eventStats() : null,
+      errors: world && typeof world.errors === "function" ? world.errors() : [],
+      failed: s.failed === true,
+      contacts,
+      constraintList: listConstraints(state.scene),
+      physicsStepMs: stepSample ? { average: stepSample.average, max: stepSample.max, count: stepSample.count } : null,
+      grounded: s.grounded,
+      lastError: play.lastPhysicsError ?? null,
+    };
   },
 };
 
@@ -748,16 +797,16 @@ async function openThreejsProject(root, manifest) {
   state.root = root;
   state.manifest = manifest;
   state.scenePath = manifest.defaultScene;
-  // Launch the Vite dev server via the Tauri command and open the preview URL.
+  // Start the project's local preview server, then open it in the system browser. The editor
+  // window itself never navigates away: the preview belongs to the project, not to the editor.
   try {
     const url = await invoke("project_threejs_launch", { path: root });
-    // Navigate the main window to the Vite preview URL.
-    // This replaces the current Tauri webview content with the Three.js project.
-    window.__TAURI__.shell.openExternal(url).catch(() => {
-      // Fallback: set window.location if shell.openExternal fails
-      window.location.href = url;
-    });
-    log(`Opened Three.js project "${manifest.name}" — Vite preview at ${url}`);
+    try {
+      await openExternal(url);
+      log(`Opened Three.js project "${manifest.name}" — preview at ${url} in the browser`);
+    } catch {
+      log(`Three.js project "${manifest.name}" is serving at ${url} — open that address in a browser`, "warn");
+    }
   } catch (e) {
     log(`Failed to launch Three.js project: ${errText(e)}`, "error");
   }
@@ -831,6 +880,10 @@ function deleteSelected() {
     }
   }
   state.scene.entities = state.scene.entities.filter((e) => !doomed.has(e.id));
+  // Constraints that pointed at a deleted entity (or sat on an entity without a body) would fail
+  // scene validation; clear them now so a delete never leaves the scene unsavable.
+  const pruned = pruneConstraints(state.scene, doomed);
+  if (pruned.length) log(`Cleared ${pruned.length} constraint${pruned.length === 1 ? "" : "s"} that no longer had a target`);
   log(`Deleted ${doomed.size} entit${doomed.size === 1 ? "y" : "ies"}`);
   state.selected = null;
   markDirty();
@@ -909,6 +962,184 @@ function refreshEnemyOptions(e) {
   $("enOn").checked = !!en.speed;
 }
 
+// ---- constraint authoring ---------------------------------------------------------------------------
+// The inspector writes the scene schema the backend validates (constraints.js): a hinge joins the
+// entity's body to another body at a world-space anchor and axis; a distance constraint holds two
+// anchors between limits. Hinge limits are shown in degrees and stored as radians.
+const CONSTRAINT_FIELDS = ["kAx", "kAy", "kAz", "kXx", "kXy", "kXz", "kLimMin", "kLimMax", "kAnx", "kAny", "kAnz", "kBx", "kBy", "kBz", "kMinD", "kMaxD"];
+// Label and row of every constraint sub-field, toggled by kind below.
+const CONSTRAINT_ROWS = {
+  kAnchorLabel: "hinge", kAnchorRow: "hinge",
+  kAxisLabel: "hinge", kAxisRow: "hinge",
+  kLimLabel: "hinge", kLimRow: "hinge",
+  kAnchorALabel: "distance", kAnchorARow: "distance",
+  kAnchorBLabel: "distance", kAnchorBRow: "distance",
+  kDistLabel: "distance", kDistRow: "distance",
+};
+
+function refreshConstraintUI(e) {
+  const canJoin = !!e && !isPlaying() && !!e.body;
+  const c = e ? e.constraint : null;
+  $("kOn").disabled = !canJoin;
+  $("kOn").checked = !!c;
+  const show = !!c;
+  $("kKind").disabled = !show;
+  $("kTarget").disabled = !show;
+  $("kRemove").disabled = !show;
+  $("kKind").value = c ? c.kind : "hinge";
+  const sel = $("kTarget");
+  sel.textContent = "";
+  if (c) {
+    const targets = constraintTargets(state.scene, e);
+    for (const t of targets) sel.appendChild(new Option(`${t.name} (#${t.id})`, String(t.id)));
+    if (!targets.some((t) => String(t.id) === String(c.target))) sel.appendChild(new Option(`missing (#${c.target})`, String(c.target)));
+    sel.value = String(c.target);
+  }
+  const hinge = show && c.kind === "hinge";
+  const dist = show && c.kind === "distance";
+  for (const [id, kind] of Object.entries(CONSTRAINT_ROWS)) {
+    $(id).style.display = (kind === "hinge" && hinge) || (kind === "distance" && dist) ? "" : "none";
+  }
+  const fill = (id, v) => { $(id).value = v == null ? "" : v; };
+  for (const id of CONSTRAINT_FIELDS) fill(id, "");
+  if (hinge) {
+    fill("kAx", c.anchor?.[0]); fill("kAy", c.anchor?.[1]); fill("kAz", c.anchor?.[2]);
+    fill("kXx", c.axis?.[0]); fill("kXy", c.axis?.[1]); fill("kXz", c.axis?.[2]);
+    const deg = radiansToDegrees(c.limits);
+    fill("kLimMin", deg.min); fill("kLimMax", deg.max);
+  } else if (dist) {
+    fill("kAnx", c.anchorA?.[0]); fill("kAny", c.anchorA?.[1]); fill("kAnz", c.anchorA?.[2]);
+    fill("kBx", c.anchorB?.[0]); fill("kBy", c.anchorB?.[1]); fill("kBz", c.anchorB?.[2]);
+    fill("kMinD", c.minDistance ?? ""); fill("kMaxD", c.maxDistance ?? "");
+  }
+}
+
+$("kOn").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e) return;
+  if ($("kOn").checked) {
+    if (!e.body) {
+      $("kOn").checked = false;
+      log("A constraint needs a body on the same entity", "warn");
+      return;
+    }
+    const built = defaultConstraint(state.scene, e, $("kKind").value || "hinge");
+    if (!built.ok) {
+      $("kOn").checked = false;
+      log(built.error, "warn");
+      return;
+    }
+    e.constraint = built.constraint;
+    log(`Constraint added: ${built.constraint.kind} joining "${e.name}" to entity ${built.constraint.target}`);
+  } else {
+    e.constraint = null;
+    log("Constraint removed");
+  }
+  markDirty();
+});
+
+$("kKind").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e?.constraint) return;
+  const built = defaultConstraint(state.scene, e, $("kKind").value, e.constraint.target);
+  if (!built.ok) {
+    log(built.error, "warn");
+    refreshInspector();
+    return;
+  }
+  e.constraint = built.constraint;
+  markDirty();
+});
+
+$("kTarget").addEventListener("change", () => {
+  const e = selectedEntity();
+  if (!e?.constraint) return;
+  const t = Number($("kTarget").value);
+  if (!Number.isInteger(t)) { refreshInspector(); return; }
+  e.constraint.target = t;
+  // The far anchor follows the new target's body centre; the near anchor stays on this entity.
+  const target = state.scene.entities.find((x) => x.id === t);
+  if (target && e.constraint.kind === "distance") e.constraint.anchorB = [...target.transform.position];
+  const check = validateConstraint(state.scene, e);
+  if (!check.ok) {
+    log(check.error, "warn");
+    refreshInspector();
+    return;
+  }
+  markDirty();
+});
+
+$("kRemove").addEventListener("click", () => {
+  const e = selectedEntity();
+  if (!e?.constraint) return;
+  e.constraint = null;
+  log("Constraint removed");
+  markDirty();
+});
+
+// One shared reader for the constraint number fields: finite numbers only, applied through a
+// validator that mutates nothing until the whole edit is known to be good.
+function bindConstraintNumber(ids, apply) {
+  for (const id of ids) {
+    $(id).addEventListener("change", () => {
+      const e = selectedEntity();
+      if (!e?.constraint) { refreshInspector(); return; }
+      const values = ids.map((i) => $(i).value);
+      const nums = values.map((v) => (v.trim() === "" ? null : Number(v)));
+      if (nums.some((v) => v !== null && !Number.isFinite(v))) {
+        refreshInspector();
+        log("Enter finite numbers", "warn");
+        return;
+      }
+      try {
+        apply(e.constraint, nums);
+      } catch (err) {
+        refreshInspector();
+        log(errText(err), "warn");
+        return;
+      }
+      const check = validateConstraint(state.scene, e);
+      if (!check.ok) {
+        refreshInspector();
+        log(check.error, "warn");
+        return;
+      }
+      markDirty();
+    });
+  }
+}
+
+// Empty slots keep the stored value; the shared validator runs after every edit.
+bindConstraintNumber(["kAx", "kAy", "kAz"], (c, [x, y, z]) => {
+  const cur = Array.isArray(c.anchor) ? c.anchor : [0, 0, 0];
+  c.anchor = [x ?? cur[0], y ?? cur[1], z ?? cur[2]];
+});
+bindConstraintNumber(["kXx", "kXy", "kXz"], (c, [x, y, z]) => {
+  const cur = Array.isArray(c.axis) ? c.axis : [0, 1, 0];
+  const axis = [x ?? cur[0], y ?? cur[1], z ?? cur[2]];
+  if (Math.hypot(axis[0], axis[1], axis[2]) <= 1e-9) throw new Error("hinge axis must not be the zero vector");
+  c.axis = axis;
+});
+bindConstraintNumber(["kLimMin", "kLimMax"], (c, [lo, hi]) => {
+  const limits = degreesToRadians(lo, hi);
+  if (limits === undefined) delete c.limits;
+  else c.limits = limits;
+});
+bindConstraintNumber(["kAnx", "kAny", "kAnz"], (c, [x, y, z]) => {
+  const cur = Array.isArray(c.anchorA) ? c.anchorA : [0, 0, 0];
+  c.anchorA = [x ?? cur[0], y ?? cur[1], z ?? cur[2]];
+});
+bindConstraintNumber(["kBx", "kBy", "kBz"], (c, [x, y, z]) => {
+  const cur = Array.isArray(c.anchorB) ? c.anchorB : [0, 0, 0];
+  c.anchorB = [x ?? cur[0], y ?? cur[1], z ?? cur[2]];
+});
+bindConstraintNumber(["kMinD", "kMaxD"], (c, [min, max]) => {
+  if (min !== null && min < 0) throw new Error("minDistance must be 0 or more");
+  if (max !== null && min !== null && max < min) throw new Error("maxDistance must be >= minDistance");
+  if (min === null) delete c.minDistance; else c.minDistance = min;
+  if (max === null) delete c.maxDistance; else c.maxDistance = max;
+});
+
 const SHAPE_FIELDS = {
   box: { label: "Half size", n: 3 },
   sphere: { label: "Radius", n: 1 },
@@ -926,7 +1157,8 @@ function bodyValues(b) {
 function refreshInspector() {
   const e = selectedEntity();
   const on = !!e && !isPlaying();
-  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop", "anSkel", "anClip", "enOn", "enS", "enD", "enL", "enA", "enC", "enDmg", "enR"];
+  const editable = ["fName", "px", "py", "pz", "sx", "sy", "sz", "fMesh", "btnResetRot", "bMotion", "bShape", "b1", "b2", "b3", "cOn", "cR", "cH", "cS", "cJ", "aAsset", "aVol", "aLoop", "anSkel", "anClip", "enOn", "enS", "enD", "enL", "enA", "enC", "enDmg", "enR",
+    "kOn", "kKind", "kTarget", "kAx", "kAy", "kAz", "kXx", "kXy", "kXz", "kLimMin", "kLimMax", "kAnx", "kAny", "kAnz", "kBx", "kBy", "kBz", "kMinD", "kMaxD", "kRemove"];
   for (const id of editable) $(id).disabled = !on;
   $("btnAddChild").disabled = !on;
   $("btnDelete").disabled = !on;
@@ -941,6 +1173,9 @@ function refreshInspector() {
     $("aVol").value = ""; $("aLoop").checked = false; $("aAsset").textContent = "";
     $("anSkel").value = ""; $("anClip").value = "";
     $("enOn").checked = false; ["enS","enD","enL","enA","enC","enDmg","enR"].forEach((id) => { $(id).value = ""; });
+    $("kOn").checked = false; $("kKind").value = "hinge"; $("kTarget").textContent = "";
+    ["kAx","kAy","kAz","kXx","kXy","kXz","kLimMin","kLimMax","kAnx","kAny","kAnz","kBx","kBy","kBz","kMinD","kMaxD"].forEach((id) => { $(id).value = ""; });
+    for (const id of Object.keys(CONSTRAINT_ROWS)) $(id).style.display = "none";
     $("fParent").textContent = "none";
     $("fRot").textContent = "";
     $("fMesh").textContent = "";
@@ -960,6 +1195,7 @@ function refreshInspector() {
   $("aLoop").checked = !!e.audio?.looped;
   refreshAnimationOptions(e);
   refreshEnemyOptions(e);
+  refreshConstraintUI(e);
 
   $("bMotion").value = e.body ? e.body.motion : "";
   const shape = e.body ? e.body.shape : "box";
@@ -1030,8 +1266,14 @@ $("bMotion").addEventListener("change", () => {
   const e = selectedEntity();
   if (!e) return;
   const motion = $("bMotion").value;
-  if (!motion) e.body = null;
-  else {
+  if (!motion) {
+    e.body = null;
+    // A constraint needs a body on both sides; removing this body removes the constraint.
+    if (e.constraint) {
+      e.constraint = null;
+      log("Constraint removed with the body");
+    }
+  } else {
     e.character = null;
     e.body = e.body ?? { motion, shape: "box", ...structuredClone(DEFAULT_BODY.box) };
     e.body.motion = motion;
@@ -1050,8 +1292,15 @@ $("bShape").addEventListener("change", () => {
 $("cOn").addEventListener("change", () => {
   const e = selectedEntity();
   if (!e) return;
-  if ($("cOn").checked) { e.body = null; e.character = structuredClone(DEFAULT_CHARACTER); }
-  else e.character = null;
+  if ($("cOn").checked) {
+    e.body = null;
+    // A character replaces the body; the constraint (if any) goes with it.
+    if (e.constraint) {
+      e.constraint = null;
+      log("Constraint removed: a character replaces the body");
+    }
+    e.character = structuredClone(DEFAULT_CHARACTER);
+  } else e.character = null;
   markDirty();
 });
 
@@ -1178,39 +1427,40 @@ $("btnOpen").addEventListener("click", async () => {
   openRoot($("projPath").value.trim());
 });
 
-// Drag-and-drop project folder support
-const acceptedExtensions = ['.project', '.json', '.zip'];
+// Drag-and-drop of a project folder (or a dropped winter.project.json / summer.json, which names
+// the folder). The OS path comes from the shell bridge: Electron removed File.path, so the dropped
+// File is resolved through webUtils.getPathForFile in the preload instead.
 function handleDragOver(e) { e.preventDefault(); }
+function droppedProjectPath(e) {
+  const files = e.dataTransfer && e.dataTransfer.files;
+  if (!files || files.length === 0) return null;
+  const file = files[0];
+  let p = getPathForFile(file);
+  if (!p) {
+    log("Drag-and-drop needs a desktop shell that reports file paths", "warn");
+    return null;
+  }
+  // A dropped manifest stands for its folder.
+  const base = p.split(/[\\/]/).pop();
+  if (base === "winter.project.json" || base === "summer.json") p = p.slice(0, p.length - base.length - 1);
+  return p;
+}
+function applyDroppedPath(e) {
+  e.preventDefault();
+  const p = droppedProjectPath(e);
+  if (!p) return;
+  $("projPath").value = p;
+  $("projPath").dispatchEvent(new Event("input", { bubbles: true }));
+  log(`Dropped ${p}. Press Open project (or Ctrl+O) to open it.`);
+}
 $("projPath").addEventListener("dragenter", handleDragOver);
 $("projPath").addEventListener("dragover", handleDragOver);
 $("projPath").addEventListener("dragleave", handleDragOver);
-$("projPath").addEventListener("drop", (e) => {
-  e.preventDefault();
-  const dt = e.dataTransfer;
-  const files = dt.files;
-  if (files && files[0]) {
-    const ext = `.${files[0].name.split('.').pop()}`;
-    if (acceptedExtensions.includes(ext)) {
-      $("projPath").value = files[0].path;
-      $("projPath").dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }
-});
-// Allow whole-window drag-and-drop of project folders
+$("projPath").addEventListener("drop", applyDroppedPath);
+// Whole-window drop, so a folder can be dropped anywhere on the editor.
 window.addEventListener("dragenter", (e) => e.preventDefault());
 window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => {
-  e.preventDefault();
-  const dt = e.dataTransfer;
-  const files = dt.files;
-  if (files && files[0]) {
-    const ext = `.${files[0].name.split('.').pop()}`;
-    if (acceptedExtensions.includes(ext)) {
-      $("projPath").value = files[0].path;
-      $("projPath").dispatchEvent(new Event('input', { bubbles: true }));
-    }
-  }
-});
+window.addEventListener("drop", applyDroppedPath);
 $("btnImport").addEventListener("click", run(importAsset));
 $("btnSave").addEventListener("click", run(saveScene));
 $("btnAdd").addEventListener("click", run(() => addEntity(null)));
@@ -1684,13 +1934,15 @@ log("WINTER ENGINE editor ready. Create or open a project to begin.");
 requestAnimationFrame(frame);
 
 // Menu and keyboard actions from the desktop shell. Buttons reuse the same handlers as the toolbar.
-if (window.winterMenu) {
-  const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors" };
-  window.winterMenu.onAction(async (msg) => {
+// The subscription goes through the bridge, so it works under Electron (window.winter.menu) and
+// under Tauri alike; outside a shell there is no native menu and nothing is subscribed.
+const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors" };
+try {
+  onMenuAction(async (msg) => {
     try {
-      if (msg.action in actionButtons) return $(actionButtons[msg.action]).click();
-      if (msg.action === "open-path") return await openRoot(msg.path);
-      if (msg.action === "save-as") {
+      if (msg && msg.action in actionButtons) return $(actionButtons[msg.action]).click();
+      if (msg && msg.action === "open-path") return await openRoot(msg.path);
+      if (msg && msg.action === "save-as") {
         if (!state.root) throw new Error("open a project first");
         const result = await invoke("project_save_as", { path: state.root, dest: msg.dest });
         log(`Saved a copy of the project to ${result.path} (${result.files} files)`);
@@ -1700,4 +1952,6 @@ if (window.winterMenu) {
       log(`${errText(err)}`, "error");
     }
   });
+} catch {
+  // No desktop shell (plain browser): the toolbar and keyboard shortcuts still work.
 }

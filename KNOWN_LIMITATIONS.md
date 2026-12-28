@@ -1,5 +1,10 @@
 # WINTER ENGINE — Known Limitations
 
+> **Stale checklist (Dec 2026 note).** Many items ticked below (PBR materials, bloom/SSAO, skeletal animation,
+> state machines, IK, scripting and more) now exist as engine modules with tests; the editor of record is Electron
+> (`desktop-electron/` + `desktop/ui/`). Do not read this list as current status. See
+> [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md) for what is done, partial, not done or unverified.
+
 This document records what is intentionally not implemented, what is pending, and what has been identified as out of scope for this phase of development.
 
 ## Rendering Limitations

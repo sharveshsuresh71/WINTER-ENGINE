@@ -1,5 +1,10 @@
 # WINTER Engine: shared AI registry (items 114-133, 141-149)
 
+> **Update (Dec 2026).** Items 146-149 below ("NOT done") are now covered by `src/ai/game-builder.ts` with
+> tests in `test/ai-game-builder.test.js` (natural-language planning, asset selection, build-repair loop with
+> approval and rollback, runtime diagnosis, performance analysis and debugging brief). The old CLI/MCP servers
+> are still not migrated onto the registry. See [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
+
 Apply by copying folders over the repo. Cumulative with the fixed-run7 zip.
 
 ## Design decisions made here

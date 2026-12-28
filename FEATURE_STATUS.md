@@ -1,5 +1,11 @@
 # Winter Engine: native feature status (0.4.0)
 
+> **Stale snapshot (Dec 2026 note).** This table describes an early 0.4.0 tree (it still lists shadows,
+> post-processing, LOD, skeletal animation and scripting as Missing, and describes the editor as Tauri-only).
+> The editor of record is now Electron (`desktop-electron/` + `desktop/ui/`), and many of those modules exist with
+> tests. Do not use this file as a completion claim. For the current status of roadmap items 37-116 see
+> [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
+
 A feature is "done" only with passing tests and a runtime demo. Status below reflects tests that run in this repo.
 
 

@@ -1,4 +1,4 @@
-import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc } from '../../physics/world3d.js';
+import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc, PhysicsError } from '../../physics/world3d.js';
 import { profiler } from '../../engine/profiler.js';
 
 /**
@@ -76,7 +76,9 @@ export const MAX_STEP_SECONDS = 0.05;
 export type PlayEvent =
   | { type: 'characterLanded'; entityId: string }
   | { type: 'characterLeftGround'; entityId: string }
-  | { type: 'characterContact'; entityId: string; otherId: string | null };
+  | { type: 'characterContact'; entityId: string; otherId: string | null }
+  /** Two rigid bodies started touching. Ids are null for a body this session does not own. */
+  | { type: 'contactAdded'; aId: string | null; bId: string | null };
 
 export type PlayEventListener = (event: PlayEvent) => void;
 
@@ -110,6 +112,8 @@ export class PlaySession {
   private _grounded = false;
   private _overrides = new Map<string, PlayPose>();
   private heading = 0;   // character yaw, radians; 0 faces +z
+  private _failed = false;
+  private errorSnapshot: PhysicsError[] = [];
 
   private constructor(world: World3D) {
     this.worldRef = world;
@@ -195,6 +199,20 @@ export class PlaySession {
   get grounded(): boolean { return this._grounded; }
   get world(): World3D | null { return this.worldRef; }
   get characterEntityId(): string | null { return this.characterId; }
+  /**
+   * True once the simulation has failed (a physics error was collected). The session keeps this
+   * after stop(), so a caller can ask what happened to a session it just stopped.
+   */
+  get failed(): boolean { return this._failed; }
+  /**
+   * Runtime physics errors collected by the world, oldest first. While the world is alive this
+   * reads it directly; after a failure the last known list is kept so it can still be reported.
+   */
+  get errors(): PhysicsError[] {
+    const world = this.worldRef;
+    if (world && typeof world.errors === 'function') return world.errors();
+    return this.errorSnapshot;
+  }
   /** Simulated poses for this frame, keyed by entity id. Static bodies are not included. */
   get overrides(): ReadonlyMap<string, PlayPose> { return this._overrides; }
   get bodyCount(): number { return this.bodies.size; }
@@ -223,6 +241,12 @@ export class PlaySession {
         if (entityId !== undefined) {
           event = { type: 'characterContact', entityId, otherId: raw.body !== undefined ? (this.idByHandle.get(raw.body) ?? null) : null };
         }
+      } else if (raw.type === 'contactAdded') {
+        event = {
+          type: 'contactAdded',
+          aId: raw.a !== undefined ? (this.idByHandle.get(raw.a) ?? null) : null,
+          bId: raw.b !== undefined ? (this.idByHandle.get(raw.b) ?? null) : null,
+        };
       }
       if (!event) continue;
       for (const l of [...this.listeners]) {
@@ -245,7 +269,19 @@ export class PlaySession {
       // Turn to face the direction of travel; standing still keeps the last heading.
       if (Math.hypot(dir[0], dir[1]) > 1e-6) this.heading = Math.atan2(dir[0], dir[1]);
     }
-    world.step(step);
+    try {
+      world.step(step);
+    } catch (err) {
+      // The world records the error and refuses to step again. Keep the collected list for the
+      // report, flag the session as failed, and let the caller (the editor) stop Play cleanly.
+      this._failed = true;
+      try {
+        this.errorSnapshot = typeof world.errors === 'function' ? world.errors() : [];
+      } catch {
+        this.errorSnapshot = [];
+      }
+      throw err;
+    }
     this.dispatch();
     for (const [id, handle] of this.bodies) {
       if (this.motions.get(id) === 'static') continue;

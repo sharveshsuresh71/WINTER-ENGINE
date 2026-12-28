@@ -41,7 +41,11 @@ result saved under evidence/. Nothing is marked verified that was not run.
 
 ## Limits to keep in mind
 - Shadows, bloom and tone mapping are checked for being on, not for how they look.
-- The sandbox does not stop network access from a script; an OS-level container would be needed for that.
+- Script sandbox network limit (updated Dec 2026, see FINAL_COMPLETION_REPORT.md): the sandbox now runs gameplay
+  scripts in a child process under Node's permission model with no network grant. On Node 22.13+ (tested on Node 26)
+  sockets fail with ERR_ACCESS_DENIED. Electron 33 bundles Node 20.18, whose permission model has no network resource;
+  when no newer Node is available the sandbox falls back to Electron's own Node mode with `--experimental-permission`
+  and `runtimeInfo().networkIsolated` reports false. The vm context exposes no network API and no host objects.
 - Windows is not covered by any run here.
 
 ## Dependency note

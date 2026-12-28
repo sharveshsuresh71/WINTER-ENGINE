@@ -1,8 +1,8 @@
 // Asset browser: folders, search, kind filter, metadata with checksum, scene usage, texture preview,
 // import through the native file dialog, place into the scene, and drag-to-viewport. It talks to the
-// backend only through the editor's command bridge (window.__TAURI__), and uses textContent for
+// backend only through the editor's command bridge (bridge.js), and uses textContent for
 // anything it shows, so project data is never parsed as HTML.
-const call = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+import { invoke as call, showOpenDialog } from "./bridge.js";
 const DRAG_TYPE = "application/x-winter-asset";
 const KINDS = ["all", "mesh", "texture", "audio", "animation", "other"];
 
@@ -180,9 +180,9 @@ async function importFromDialog() {
   clearMessage();
   try {
     if (!st.root) throw new Error("open a project first");
-    const result = await window.__TAURI__.dialog.showOpenDialog({ properties: ["openFile"], title: "Import asset" });
-    if (!result || result.canceled || !result.filePaths || !result.filePaths[0]) return;
-    const rel = await call("asset_import", { path: st.root, source: result.filePaths[0] });
+    const source = await showOpenDialog({ properties: ["openFile"], title: "Import asset" });
+    if (!source) return;
+    const rel = await call("asset_import", { path: st.root, source });
     await refresh();
     select(rel);
   } catch (err) {

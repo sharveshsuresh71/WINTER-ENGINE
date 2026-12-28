@@ -1,5 +1,14 @@
 # AI architecture: completion status
 
+> **Update (Dec 2026).** This is a historical audit from before the registry was wired to anything. Since then:
+> local model tool calls run through the shared registry (`src/ai/local-agent.ts`, `test/ai-local-agent.test.js`,
+> mock servers); natural-language game creation, diagnosis, performance analysis and the approval+rollback repair
+> loop exist in `src/ai/game-builder.ts` (`test/ai-game-builder.test.js`); the gameplay script sandbox exists in
+> `desktop-electron/backend/script-sandbox.cjs` + `script-runner.cjs` with host-object escape and network-denial
+> tests. Still NOT DONE: migrating MCP / old Electron AI / CLI onto the registry, a live editor bridge, runtime
+> control, a browser Worker sandbox, and replacing `new Function` in `src/game/runtime/script-runtime.ts`.
+> See [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md) for items 37-116.
+
 Classification: COMPLETE (implemented and tested), PARTIAL (implemented, not integrated or not fully accepted),
 NOT IMPLEMENTED, BLOCKED (external access or infrastructure required).
 

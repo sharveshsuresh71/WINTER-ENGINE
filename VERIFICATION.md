@@ -1,5 +1,9 @@
 # WINTER — v12 verification
 
+> **Historical snapshot.** This file describes an earlier v12 tree (Tauri-era editor, 390 unit tests). It is not a
+> current status. For roadmap items 37-116 and the latest Windows test evidence see
+> [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
+
 ## Environment
 - Clean `npm ci` (406 packages). Build exit 0. Rust `cargo check` (desktop/src-tauri) passed earlier on Rust 1.92 (compile only).
 

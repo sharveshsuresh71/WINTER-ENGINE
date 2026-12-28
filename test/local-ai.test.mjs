@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
 import { discoverLocalModels, localAgentToolDefinitions, runLocalAgent } from '../src/cli/local-ai.js';
 
 function jsonResponse(body, status = 200) {
@@ -73,7 +74,8 @@ test('local agent uses project inspection tools and returns the model answer', a
   });
   assert.equal(result.answer, 'The project contains hero.glb.');
   assert.equal(result.toolsUsed, 1);
-  assert.deepEqual(calls, [{ name: 'winter_list_assets', args: { path: '/games/demo' } }]);
+  // The agent forces path-scoped tools to the resolved project root; on Windows that is a drive path.
+  assert.deepEqual(calls, [{ name: 'winter_list_assets', args: { path: resolve('/games/demo') } }]);
 });
 
 test('local agent rejects unknown models and any write-tool request', async () => {

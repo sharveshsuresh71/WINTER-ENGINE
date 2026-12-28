@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "WINTER ENGINE desktop editor on Electron. Needs no Rust toolchain.",
+  "author": "WINTER ENGINE",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
@@ -16,7 +17,10 @@
   "build": {
     "appId": "dev.winter.engine",
     "productName": "WINTER ENGINE",
-    "directories": { "output": "release" },
+    "directories": {
+      "output": "release"
+    },
+    "afterPack": "scripts/after-pack.cjs",
     "files": [
       "main.cjs",
       "preload.cjs",
@@ -27,7 +31,21 @@
       "icon.png",
       "package.json"
     ],
-    "win": { "target": ["nsis"], "icon": "icon.ico" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
   }
 }

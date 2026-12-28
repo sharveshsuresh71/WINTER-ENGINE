@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-28T07:46:16.684Z",
+  "generatedAt": "2026-12-28T13:03:29.855Z",
   "automatedSteps": 12,
   "automatedPassed": true,
   "steps": [
     {
       "name": "create project",
       "ok": true,
-      "detail": "project at C:\\Users\\sweth\\AppData\\Local\\Temp\\winter-tda-accept-nj2PhJ\\AcceptanceGame"
+      "detail": "project at C:\\Users\\sweth\\AppData\\Local\\Temp\\winter-tda-accept-cT52Cz\\AcceptanceGame"
     },
     {
       "name": "import assets",
@@ -46,7 +46,7 @@
     {
       "name": "export the game and verify it",
       "ok": true,
-      "detail": "23 files, all checksums match"
+      "detail": "28 files, all checksums match"
     },
     {
       "name": "backup, then restore into a new folder",

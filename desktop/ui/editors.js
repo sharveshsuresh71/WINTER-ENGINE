@@ -47,7 +47,7 @@ const nameInput = document.getElementById("editorDocName");
 const docList = document.getElementById("editorDocList");
 let active = null; // { key, engine, scene, target, loadObs }
 
-const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+import { invoke } from "./bridge.js";
 const projectRoot = () => (typeof window.winterProjectRoot === "function" ? window.winterProjectRoot() : null);
 const setStatus = msg => { if (status) status.textContent = msg; };
 

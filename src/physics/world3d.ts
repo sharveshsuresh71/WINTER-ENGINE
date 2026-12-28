@@ -77,6 +77,55 @@ const CRITICAL_EVENT_TYPES: ReadonlySet<WorldEvent["type"]> = new Set(["characte
 export interface EventQueueStats { queued: number; dropped: number; droppedCritical: number }
 
 /**
+ * One collected runtime physics error. The simulation loop records what it cannot recover from
+ * instead of letting a WASM fault escape as an unhandled exception: the world then refuses to step
+ * again (a failed Jolt step leaves the heap in an unknown state), and the editor or game can read
+ * the list, show it to the user and stop the session cleanly.
+ */
+export interface PhysicsError {
+  /** ISO timestamp when the error was recorded. */
+  at: string;
+  /** Fixed simulation step the error came from (steps run since the world was created). */
+  step: number;
+  /** What was running when it happened, e.g. "step". */
+  phase: string;
+  message: string;
+  stack?: string;
+}
+
+/**
+ * Bounded error log, oldest entries dropped first. Exported so the policy can be tested on its own
+ * (test/physics-error-collection.test.js); the world keeps one instance.
+ */
+export function createPhysicsErrorLog(max = 50) {
+  if (!Number.isInteger(max) || max < 1) throw new RangeError("max must be an integer >= 1");
+  let items: PhysicsError[] = [];
+  return {
+    record(err: unknown, step: number, phase: string): PhysicsError {
+      const entry: PhysicsError = {
+        at: new Date().toISOString(),
+        step,
+        phase,
+        message: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      };
+      items.push(entry);
+      if (items.length > max) items = items.slice(items.length - max);
+      return { ...entry }; // callers get a copy; the log is never mutated from outside
+    },
+    list(): PhysicsError[] {
+      return items.map((e) => ({ ...e }));
+    },
+    clear(): void {
+      items = [];
+    },
+    count(): number {
+      return items.length;
+    },
+  };
+}
+
+/**
  * Bounded event queue. Holds at most `max` events between drains.
  * Overflow policy:
  *  - An ordinary event (contact start, character contact) that arrives on a full queue is dropped.
@@ -214,6 +263,21 @@ export type ConstraintDesc =
   | { kind: "hinge"; a: Handle; b: Handle; anchor: Vec3; axis: Vec3; normal?: Vec3; limits?: [number, number] }
   | { kind: "distance"; a: Handle; b: Handle; anchorA: Vec3; anchorB: Vec3; minDistance?: number; maxDistance?: number };
 
+/** Read-only debug view of one live constraint: the two body handles it joins and its parameters. */
+export interface ConstraintDebug {
+  handle: Handle;
+  kind: "hinge" | "distance";
+  a: Handle;
+  b: Handle;
+  anchor?: Vec3;
+  axis?: Vec3;
+  limits?: [number, number] | null;
+  anchorA?: Vec3;
+  anchorB?: Vec3;
+  minDistance?: number | null;
+  maxDistance?: number | null;
+}
+
 export interface World3D {
   readonly fixedTimestep: number;
   addBody(desc: BodyDesc): Handle;
@@ -245,6 +309,14 @@ export interface World3D {
   addConstraint(desc: ConstraintDesc): Handle;
   removeConstraint(handle: Handle): void;
   constraintCount(): number;
+  /** Debug view of every live constraint: handles, kind and parameters. */
+  debugConstraints(): ConstraintDebug[];
+  /** Runtime errors collected from the simulation loop, oldest first, bounded (default 50). */
+  errors(): PhysicsError[];
+  /** True once a simulation step has failed. The world then refuses to step again. */
+  failed(): boolean;
+  /** Clears the collected error list. The world stays stopped: a failed WASM step is never retried. */
+  clearErrors(): void;
 }
 
 const DEFAULT_FIXED_TIMESTEP = 1 / 60;
@@ -272,6 +344,11 @@ export async function createWorld3D({
   fixedTimestep = DEFAULT_FIXED_TIMESTEP,
 } = {}): Promise<World3D> {
   const queue = createEventQueue(maxEvents);
+  // Runtime error collection. A failed simulation step is recorded here; the world then refuses to
+  // step again, because a Jolt WASM fault leaves the heap in an unknown state and retrying corrupts
+  // further. Readers (editor, game) show errors() and stop the session.
+  const errorLog = createPhysicsErrorLog();
+  let stepFailed: PhysicsError | null = null;
   requireVec("gravity", gravity, 3);
   requirePositive("fixedTimestep", fixedTimestep);
   const FIXED = fixedTimestep;
@@ -935,10 +1012,23 @@ export async function createWorld3D({
     if (!Number.isInteger(substeps) || substeps < 1) {
       throw new RangeError(`substeps must be an integer >= 1, got ${String(substeps)}`);
     }
+    if (stepFailed) {
+      throw new Error(
+        `physics simulation failed at step ${stepFailed.step}: ${stepFailed.message}; ` +
+        "the world is stopped and will not step again; create a new world",
+      );
+    }
     accumulator += dt;
     let n = 0;
     while (accumulator >= FIXED - STEP_EPSILON && n < MAX_FIXED_STEPS_PER_CALL) {
-      simulateFixed(substeps);
+      try {
+        simulateFixed(substeps);
+      } catch (err) {
+        // Record, stop, and let the caller see the original error. The world is never stepped again.
+        stepFailed = errorLog.record(err, totalFixedSteps, "step");
+        accumulator = 0;
+        throw err;
+      }
       accumulator -= FIXED;
       n++;
     }
@@ -952,8 +1042,9 @@ export async function createWorld3D({
   }
 
   // Constraints. Each one is kept with the two body handles it joins, so removing a body removes its
-  // constraints first; Jolt must not be left holding a constraint to a freed body.
-  const constraints = new Map<Handle, { joltConstraint: any; a: Handle; b: Handle }>();
+  // constraints first; Jolt must not be left holding a constraint to a freed body. The kind and a
+  // copy of the parameters are kept for the debug view; they are never read back by Jolt.
+  const constraints = new Map<Handle, { joltConstraint: any; a: Handle; b: Handle; kind: "hinge" | "distance"; info: Record<string, unknown> }>();
   let nextConstraintHandle = 1;
 
   function requireDistinctLiveBodies(a: Handle, b: Handle): [any, any] {
@@ -1026,8 +1117,28 @@ export async function createWorld3D({
     bi.ActivateBody(ba.GetID());
     bi.ActivateBody(bb.GetID());
     const handle = nextConstraintHandle++;
-    constraints.set(handle, { joltConstraint, a: desc.a, b: desc.b });
+    const info: Record<string, unknown> = desc.kind === "hinge"
+      ? { anchor: [...desc.anchor] as Vec3, axis: [...desc.axis] as Vec3, limits: desc.limits ? ([desc.limits[0], desc.limits[1]] as [number, number]) : null }
+      : {
+          anchorA: [...desc.anchorA] as Vec3,
+          anchorB: [...desc.anchorB] as Vec3,
+          minDistance: desc.minDistance ?? null,
+          maxDistance: desc.maxDistance ?? null,
+        };
+    constraints.set(handle, { joltConstraint, a: desc.a, b: desc.b, kind: desc.kind, info });
     return handle;
+  }
+
+  function debugConstraints(): ConstraintDebug[] {
+    assertAlive();
+    const out: ConstraintDebug[] = [];
+    for (const [handle, rec] of constraints) {
+      const base = { handle, kind: rec.kind, a: rec.a, b: rec.b };
+      out.push(rec.kind === "hinge"
+        ? { ...base, ...(rec.info as { anchor: Vec3; axis: Vec3; limits: [number, number] | null }) }
+        : { ...base, ...(rec.info as { anchorA: Vec3; anchorB: Vec3; minDistance: number | null; maxDistance: number | null }) });
+    }
+    return out;
   }
 
   // Jolt frees the constraint inside RemoveConstraint (the reference count is 1 and owned by the
@@ -1085,6 +1196,9 @@ export async function createWorld3D({
     }),
     createCharacterController: (opts?) => { assertAlive(); return createCharacterController(opts); },
     addCharacter, moveCharacter, characterState, debugCharacter, debugCharacters, addHeightField,
-    addConstraint, removeConstraint, constraintCount: () => constraints.size,
+    addConstraint, removeConstraint, constraintCount: () => constraints.size, debugConstraints,
+    errors: () => errorLog.list(),
+    failed: () => stepFailed !== null,
+    clearErrors: () => errorLog.clear(),
   };
 }

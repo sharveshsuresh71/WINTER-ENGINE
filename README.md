@@ -26,7 +26,12 @@ npm test
 - ChatGPT's web app has no public engine API. Winter does not log in to or automate ChatGPT. It writes the prompt and applies the reply you paste back.
 - `apply` only writes inside the project folder. Absolute paths and `..` escapes are rejected.
 - The MCP tools are read-only (`winter_project_info`, `winter_read_file`).
-- Zero runtime dependencies. Requires Node 18 or newer.
+- Zero runtime dependencies. Requires Node 18 or newer for the CLI. The engine, test suite and Electron editor
+  (`desktop-electron/` + `desktop/ui/`) target a current Node (this tree was built and tested on Node 26). The
+  gameplay script sandbox (`desktop-electron/backend/script-sandbox.cjs`) needs Node 22.13+ for OS-level network
+  denial by the permission model; Electron 33 bundles Node 20.18 and is reported as `networkIsolated: false`.
+- Status of roadmap items 37-116 (done / partial / not done / not verified) and test evidence:
+  [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
 
 
 ## Upgrade pass: bundled runtimes

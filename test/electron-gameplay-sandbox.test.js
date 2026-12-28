@@ -180,3 +180,55 @@ test("a script with an endless loop is stopped and reported with the time limit"
   assert.equal(out.ok, false);
   assert.match(out.error, /ran longer than 500 ms/);
 });
+
+test("a script cannot escape the sandbox through a host function or object constructor", () => {
+  // Regression: the old runner passed a host `log` function and host state object into the vm context.
+  // `log.constructor.constructor` was the host Function and let the script run `process.exit` or worse.
+  for (const source of [
+    "var p = log.constructor.constructor('return process')(); log(p.version); return state;",
+    "var p = ({}).constructor.constructor('return process')(); log(p.version); return state;",
+    "var p = log.constructor.constructor('return process')().permission; log(String(p)); return state;",
+  ]) {
+    const out = runnerRun(update(source));
+    assert.equal(out.ok, false, "the escape must not run");
+    assert.match(out.error, /Code generation from strings disallowed/);
+  }
+});
+
+test("the runner process cannot reach the network under the Node permission model", () => {
+  // Node 26's permission model covers network access: `--permission` without `--allow-net` denies sockets.
+  // The runner is spawned with exactly those flags (see script-sandbox.cjs), so even a sandbox escape
+  // inside the process cannot open a connection.
+  const probe = spawnSync(
+    process.execPath,
+    ["--permission", "-e", "const net=require('net'); const s=net.connect(80,'127.0.0.1'); s.on('error',e=>{console.log(e.code);process.exit(0)}); setTimeout(()=>{console.log('NO_ERROR');process.exit(0)},400);"],
+    { encoding: "utf8", timeout: 5000 }
+  );
+  assert.equal(probe.stdout.trim(), "ERR_ACCESS_DENIED");
+  const sandboxSource = readFileSync(new URL("../desktop-electron/backend/script-sandbox.cjs", import.meta.url), "utf8");
+  assert.match(sandboxSource, /"--permission"/);
+  assert.ok(!/--allow-net/.test(sandboxSource.replace(/\/\/.*$/gm, "")), "the sandbox must never pass --allow-net");
+});
+
+test("the sandbox picks a permission-model runtime and reports truthfully whether it denies sockets", () => {
+  // Inside Electron the sandbox prefers a system Node (network permission) and falls back to
+  // Electron's own Node mode with --experimental-permission (no network resource on Electron 33's
+  // Node 20.18), reporting networkIsolated: false in that case.
+  const info = sandbox.runtimeInfo();
+  assert.equal(info.available, true, JSON.stringify(info));
+  assert.ok(["--permission", "--experimental-permission"].includes(info.flag));
+  assert.match(info.node, /^\d+\.\d+\.\d+/);
+  if (!process.versions.electron) {
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    const nodeHasNetPermission = major >= 24 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13);
+    if (nodeHasNetPermission) {
+      assert.equal(info.networkIsolated, true, `the chosen runtime (${info.runtime} ${info.node}) must really deny sockets`);
+    }
+  }
+});
+
+test("the runner rejects a result larger than the output cap", () => {
+  const big = runnerRun(update("state.flags.big = true; state.extra = 'x'.repeat(3000000); return state;"));
+  assert.equal(big.ok, false);
+  assert.match(big.error, /larger than|unreadable|invalid|flag/);
+});
