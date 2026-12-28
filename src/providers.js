@@ -14,13 +14,13 @@ export const PROVIDERS = {
   },
   "chatgpt-web": {
     label: "ChatGPT (web)",
-    transport: "manual-bridge",
-    summary: "ChatGPT's web app has no public engine API, so Winter writes a ready-to-paste prompt pack and reads your pasted reply back.",
+    transport: "mcp-http",
+    summary: "ChatGPT connects to WINTER through an authenticated remote MCP HTTP endpoint or supported secure tunnel.",
   },
 };
 
 export const LOCAL_MODEL_DEFAULTS = {
-  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen2.5-coder:14b" },
+  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen2.5-coder:7b" },
   "lm-studio": { baseURL: "http://localhost:1234/v1", model: "local-model" },
   "llama.cpp": { baseURL: "http://localhost:8080/v1", model: "local-model" },
 };

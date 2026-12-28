@@ -1,7 +1,7 @@
 // Provider registry: every AI front-end WINTER ENGINE can drive.
 // Each provider says how it connects, so the CLI can generate the right config.
 
-export type Transport = "mcp-stdio" | "manual-bridge";
+export type Transport = "mcp-stdio" | "mcp-http" | "manual-bridge";
 
 export interface ProviderInfo {
   label: string;
@@ -22,8 +22,8 @@ export const PROVIDERS: Record<string, ProviderInfo> = {
   },
   "chatgpt-web": {
     label: "ChatGPT (web)",
-    transport: "manual-bridge",
-    summary: "ChatGPT's web app has no public engine API, so WINTER ENGINE writes a ready-to-paste prompt pack and reads your pasted reply back.",
+    transport: "mcp-http",
+    summary: "ChatGPT connects to WINTER through an authenticated remote MCP HTTP endpoint or supported secure tunnel.",
   },
 };
 
@@ -33,7 +33,7 @@ export interface LocalModelDefault {
 }
 
 export const LOCAL_MODEL_DEFAULTS: Record<string, LocalModelDefault> = {
-  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen2.5-coder:14b" },
+  ollama: { baseURL: "http://localhost:11434/v1", model: "qwen2.5-coder:7b" },
   "lm-studio": { baseURL: "http://localhost:1234/v1", model: "local-model" },
   "llama.cpp": { baseURL: "http://localhost:8080/v1", model: "local-model" },
 };

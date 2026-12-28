@@ -2,7 +2,9 @@
 // WINTER ENGINE CLI.
 //   winter providers
 //   winter setup <claude-desktop|opencode|chatgpt-web> [--project DIR] [--local ollama|lm-studio|llama.cpp] [--out DIR]
-//   winter prompt "<task>"          write a ChatGPT prompt pack
+//   winter models [provider]        discover local Ollama/LM Studio/llama.cpp models
+//   winter ask "<task>" --model ID  ask a local model with read-only project MCP tools
+//   winter prompt "<task>"          write a legacy ChatGPT prompt pack
 //   winter apply <reply.md> [--project DIR]
 //   winter new <folder> [--no-skills] [--no-plugins]
 //   winter skills add | update [--from DIR]
@@ -10,11 +12,12 @@
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PROVIDERS, getProvider } from "./providers.js";
-import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack, type ConfigFile } from "./configs.js";
+import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack, chatgptMcpSetup, type ConfigFile } from "./configs.js";
 import { parseReply, applyFiles } from "./apply.js";
 import { VERSION } from "./version.js";
 import { startStdioServer } from "./mcp.js";
 import { createProject, updateSkills, copySkills, BUNDLED_SKILLS } from "./project.js";
+import { discoverLocalModels, runLocalAgent } from "./local-ai.js";
 
 export interface ParsedArgs {
   flags: Record<string, string | true>;
@@ -61,9 +64,38 @@ async function main(): Promise<void> {
       let out: ConfigFile;
       if (provider.id === "claude-desktop") out = claudeDesktopConfig(project);
       else if (provider.id === "opencode") out = opencodeConfig(project, { localModel: str(flags.local) || "ollama" });
-      else throw new Error("chatgpt-web has no config. Use `winter prompt \"<task>\"` instead.");
+      else {
+        const dir = resolve(str(flags.out) || join(project, "winter-out"));
+        for (const file of chatgptMcpSetup(project)) {
+          const path = await writeConfig(file, dir);
+          console.log(`Wrote ${path}\n${file.note}`);
+        }
+        return;
+      }
       const path = await writeConfig(out, resolve(str(flags.out) || join(project, "winter-out")));
       console.log(`Wrote ${path}\n${out.note}`);
+      return;
+    }
+    case "models": {
+      const host = positional[0] || str(flags.provider) || "ollama";
+      const result = await discoverLocalModels(host, { baseURL: str(flags.url) });
+      console.log(`${result.label}: ${result.models.length} model(s) at ${result.baseURL}`);
+      for (const model of result.models) console.log(`  ${model.id}`);
+      if (!result.models.length) console.log("  No models found. Download/load a model in your provider, then run this command again.");
+      return;
+    }
+    case "ask": {
+      const prompt = positional.join(" ").trim();
+      if (!prompt) throw new Error('Usage: winter ask "<question>" --provider ollama --model <installed-model>');
+      const result = await runLocalAgent({
+        host: str(flags.provider) || "ollama",
+        baseURL: str(flags.url),
+        model: str(flags.model),
+        projectRoot: project,
+        prompt,
+      });
+      console.log(result.answer);
+      console.log(`\n[${result.host} / ${result.model}; ${result.toolsUsed} read-only tool call(s)]`);
       return;
     }
     case "prompt": {
@@ -106,7 +138,7 @@ async function main(): Promise<void> {
       return;
     }
     default:
-      console.log(`WINTER ENGINE ${VERSION}\nCommands: new, skills, providers, setup, prompt, apply, mcp`);
+      console.log(`WINTER ENGINE ${VERSION}\nCommands: new, skills, providers, setup, models, ask, prompt, apply, mcp`);
   }
 }
 

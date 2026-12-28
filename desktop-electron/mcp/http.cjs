@@ -13,6 +13,34 @@ const http = require("http");
 const crypto = require("crypto");
 const { dispatch } = require("./server.cjs");
 
+// Until the shared approval/rollback layer is complete, remote ChatGPT sessions
+// receive inspection-only tools. Local desktop clients retain their existing tool set.
+const READ_ONLY_TOOLS = new Set([
+  "winter_open_project",
+  "winter_load_scene",
+  "winter_validate_scene",
+  "winter_missing_assets",
+  "winter_list_assets",
+  "winter_list_editor_docs",
+  "winter_load_editor_doc",
+]);
+
+function dispatchHttp(msg) {
+  if (msg?.method === "tools/list") {
+    const response = dispatch(msg);
+    if (response?.result?.tools) response.result.tools = response.result.tools.filter((tool) => READ_ONLY_TOOLS.has(tool.name));
+    return response;
+  }
+  if (msg?.method === "tools/call" && !READ_ONLY_TOOLS.has(msg?.params?.name)) {
+    return {
+      jsonrpc: "2.0",
+      id: msg.id ?? null,
+      result: { content: [{ type: "text", text: `Tool ${msg?.params?.name || "unknown"} is disabled on remote ChatGPT connections until approval and rollback are implemented.` }], isError: true },
+    };
+  }
+  return dispatch(msg);
+}
+
 const MAX_BODY = 1024 * 1024;
 
 function tokenOk(header, token) {
@@ -66,7 +94,7 @@ function createHttpServer({ token }) {
     const batch = Array.isArray(parsed);
     const replies = (batch ? parsed : [parsed]).map((m) => {
       try {
-        return dispatch(m);
+        return dispatchHttp(m);
       } catch (e) {
         return { jsonrpc: "2.0", id: m && m.id !== undefined ? m.id : null, error: { code: -32603, message: e.message } };
       }
@@ -91,4 +119,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { createHttpServer, tokenOk };
+module.exports = { createHttpServer, tokenOk, dispatchHttp, READ_ONLY_TOOLS };

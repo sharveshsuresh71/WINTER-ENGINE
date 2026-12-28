@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseReply, safeTarget, applyFiles } from "../dist/cli/apply.js";
-import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack } from "../dist/cli/configs.js";
+import { claudeDesktopConfig, opencodeConfig, chatgptPromptPack, chatgptMcpSetup } from "../dist/cli/configs.js";
 import { getProvider } from "../dist/cli/providers.js";
 import { callTool } from "../dist/cli/mcp.js";
 
@@ -16,18 +16,36 @@ test("all three providers are registered", () => {
 test("Claude Desktop config points at the Winter MCP server", () => {
   const out = claudeDesktopConfig("/p");
   const json = JSON.parse(out.content);
-  assert.equal(json.mcpServers["winter-engine"].command, "node");
+  const server = json.mcpServers["winter-engine"];
+  assert.equal(server.command, "node");
+  assert.match(server.args[0], /desktop-electron[\\/]mcp[\\/]server\.cjs$/);
+  assert.ok(server.env.WINTER_MCP_ROOTS);
 });
 
-test("OpenCode config uses a local OpenAI-compatible model and MCP", () => {
+test("OpenCode config uses the shared MCP backend and current V2 server schema", () => {
   const out = JSON.parse(opencodeConfig("/p", { localModel: "lm-studio" }).content);
   assert.equal(out.provider["winter-local"].options.baseURL, "http://localhost:1234/v1");
-  assert.equal(out.mcp["winter-engine"].type, "local");
-  assert.ok(Array.isArray(out.mcp["winter-engine"].command));
+  const server = out.mcp.servers["winter-engine"];
+  assert.equal(server.type, "local");
+  assert.ok(Array.isArray(server.command));
+  assert.match(server.command.at(-1), /desktop-electron[\\/]mcp[\\/]server\.cjs$/);
+  assert.equal(server.environment.WINTER_MCP_ROOTS, "/p");
+  assert.equal(server.cwd, "/p");
+  assert.equal(server.disabled, false);
 });
 
 test("OpenCode config rejects unknown local hosts", () => {
   assert.throws(() => opencodeConfig("/p", { localModel: "mystery" }));
+});
+
+test("ChatGPT MCP setup creates a private token launcher and remote connection guide", () => {
+  const files = chatgptMcpSetup("/game/project");
+  assert.deepEqual(files.map((f) => f.file), ["chatgpt-connect.ps1", "CHATGPT_CONNECT.md"]);
+  assert.match(files[0].content, /WINTER_MCP_TOKEN/);
+  assert.match(files[0].content, /WINTER_MCP_ROOTS/);
+  assert.match(files[0].content, /http\.cjs/);
+  assert.match(files[1].content, /read-only inspection tools/);
+  assert.match(files[1].content, /Secure MCP Tunnel/);
 });
 
 test("ChatGPT prompt pack includes the task and the reply format", () => {
