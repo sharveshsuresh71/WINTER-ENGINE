@@ -1,7 +1,7 @@
 // Maps the command names the editor UI calls onto the backend. Build one invoker per app run.
 "use strict";
 const project = require("./project.cjs");
-const { exportGame } = require("./export-game.cjs");
+const { exportGame, refreshExport } = require("./export-game.cjs");
 const { createAiCommands } = require("./ai.cjs");
 const preview = require("./preview.cjs");
 const backup = require("./backup.cjs");
@@ -46,6 +46,9 @@ const PATH_ARGS = {
   asset_details: ["path"],
   asset_tree: ["path"],
   asset_usage: ["path"],
+  asset_scan: ["path"],
+  asset_reimport: ["path"], // `source` is optional, so it is checked inside the handler
+  export_refresh: ["path", "dest"],
   scene_place_asset: ["path"],
   scene_set_environment: ["path"],
   scene_set_material: ["path"],
@@ -105,6 +108,20 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     asset_details: ({ path: root }) => assetWorkflow.listAssetDetails(text(root, "path")),
     asset_tree: ({ path: root }) => assetWorkflow.listAssetTree(text(root, "path")),
     asset_usage: ({ path: root }) => assetWorkflow.assetUsage(text(root, "path")),
+    // Reimport: a read-only report of which source assets changed since they were imported.
+    asset_scan: ({ path: root }) => assetWorkflow.scanAssets(text(root, "path")),
+    // Reimports one asset (asset, optionally overriding the recorded source) or every changed,
+    // new or missing asset when `asset` is omitted. Failures come back as report entries.
+    asset_reimport: ({ path: root, asset, source }) => {
+      if (source !== undefined && source !== null) requirePath(source, "source");
+      return assetWorkflow.reimportAssets(
+        text(root, "path"),
+        asset === undefined || asset === null ? null : text(asset, "asset", 500),
+        source ?? null
+      );
+    },
+    // Refreshes an already-exported game's copy of the project's changed files.
+    export_refresh: ({ path: root, dest }) => refreshExport({ projectRoot: text(root, "path"), dest: text(dest, "destination") }),
     scene_place_asset: ({ path: root, scene, asset, position }) => {
       const next = assetWorkflow.placeAsset(project.loadScene(text(root, "path"), text(scene, "scene", 300)), text(asset, "asset", 500), position);
       project.saveScene(root, scene, next);

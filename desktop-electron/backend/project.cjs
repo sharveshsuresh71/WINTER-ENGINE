@@ -3,6 +3,9 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+
+const sha256 = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
 
 const PROJECT_FILE = "winter.project.json";
 const PROJECT_FORMAT_VERSION = 1;
@@ -422,18 +425,85 @@ function sanitizeFileName(source) {
   return `${clean}.${ext}`;
 }
 
-function importAsset(root, source) {
+// Asset records. importAsset has always recorded an asset by copying it into assets/; the hash of
+// the bytes it copied is recorded next to the rest of the project's own record, in the manifest
+// (manifest.assets[rel] = { sha256, bytes, source, version, importedAt }). That is the only place
+// the hash lives: the manifest is the project's one record file, so no second store is invented.
+function manifestFile(root) {
+  if (fs.existsSync(path.join(root, PROJECT_FILE))) return PROJECT_FILE;
+  if (fs.existsSync(path.join(root, "summer.json"))) return "summer.json";
+  throw invalid("this folder is not a WINTER project");
+}
+
+function readManifestObject(root) {
+  const file = resolveInProject(root, manifestFile(root));
+  let m;
+  try {
+    m = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new ProjectError("parse", e.message);
+  }
+  if (!m || typeof m !== "object" || Array.isArray(m)) throw invalid("project manifest is not an object");
+  return { file, m };
+}
+
+// The content hash recorded at import time for every asset: { "assets/x.glb": { sha256, ... } }.
+function assetRecords(root) {
+  const { m } = readManifestObject(root);
+  return m.assets && typeof m.assets === "object" && !Array.isArray(m.assets) ? m.assets : {};
+}
+
+function writeAssetRecords(root, records) {
+  const { file, m } = readManifestObject(root);
+  m.assets = records;
+  atomicWrite(file, JSON.stringify(m, null, 2));
+}
+
+// Records (or re-records, bumping the version) the content hash of one asset.
+function recordAsset(root, rel, { sha256: hash, bytes, source }) {
+  const records = assetRecords(root);
+  const prior = records[rel];
+  records[rel] = {
+    path: rel,
+    sha256: hash,
+    bytes,
+    source: typeof source === "string" && source ? source : (prior && prior.source) || null,
+    version: ((prior && prior.version) || 0) + 1,
+    importedAt: new Date().toISOString(),
+  };
+  writeAssetRecords(root, records);
+  return records[rel];
+}
+
+// Reads and validates a source file for import: name, type, size and header checks. Returns the
+// sanitized project file name and the bytes. Every failure is a ProjectError whose message the UI
+// can show; a missing or unreadable path is reported as text, never as a raw filesystem error.
+function readSourceAsset(root, source) {
   requireProject(root);
+  if (typeof source !== "string" || source.length === 0) throw invalid("no source file was given");
   const fileName = sanitizeFileName(source);
-  const meta = fs.lstatSync(source);
-  if (meta.isSymbolicLink()) throw unsafe("source is a symbolic link");
-  if (!meta.isFile()) throw invalid("source is not a file");
-  if (meta.size > MAX_GLB_BYTES) throw invalid(`file is larger than ${MAX_GLB_BYTES >> 20} MiB`);
-  const bytes = fs.readFileSync(source);
+  let meta;
+  let bytes;
+  try {
+    meta = fs.lstatSync(source);
+    if (meta.isSymbolicLink()) throw unsafe("source is a symbolic link");
+    if (!meta.isFile()) throw invalid("source is not a file");
+    if (meta.size > MAX_GLB_BYTES) throw invalid(`file is larger than ${MAX_GLB_BYTES >> 20} MiB`);
+    bytes = fs.readFileSync(source);
+  } catch (e) {
+    if (e instanceof ProjectError) throw e;
+    if (e.code === "ENOENT") throw invalid(`source file ${source} does not exist`);
+    throw invalid(`source file ${source} cannot be read: ${e.message}`);
+  }
   const ext = fileName.slice(fileName.lastIndexOf(".") + 1);
   if (ext === "glb") checkGlbHeader(bytes);
   else if (ext === "ozz") checkOzzHeader(bytes);
   else checkHeader(ext, bytes);
+  return { fileName, bytes };
+}
+
+function importAsset(root, source) {
+  const { fileName, bytes } = readSourceAsset(root, source);
   const assetsDir = resolveInProject(root, "assets");
   if (!fs.existsSync(assetsDir) || !fs.statSync(assetsDir).isDirectory()) {
     throw invalid("project has no assets folder");
@@ -448,7 +518,39 @@ function importAsset(root, source) {
   fs.rmSync(tmp, { force: true });
   fs.writeFileSync(tmp, bytes, { flag: "wx" });
   fs.renameSync(tmp, dest);
+  // Record the hash of exactly the bytes that were written, so a later scan can tell whether the
+  // source file changed. The record is written after the asset file, never before it.
+  recordAsset(root, rel, { sha256: sha256(bytes), bytes: bytes.length, source: path.resolve(source) });
   return rel;
+}
+
+// Replaces an already-imported asset with fresh bytes from its source file (asset reimport). The
+// source is fully validated before anything in the project is touched, and the swap is a rename
+// over the old file, so a failed reimport leaves the previously working asset exactly as it was
+// and reports a ProjectError instead of a raw filesystem error.
+function reimportAsset(root, rel, source) {
+  requireProject(root);
+  const safe = safeRelative(rel);
+  if (!safe.startsWith("assets/")) throw unsafe(`${rel} is outside assets/`);
+  const { fileName, bytes } = readSourceAsset(root, source);
+  if (fileName !== path.basename(safe)) {
+    throw invalid(`source file ${fileName} does not match asset ${safe}`);
+  }
+  const assetsDir = resolveInProject(root, "assets");
+  if (!fs.existsSync(assetsDir) || !fs.statSync(assetsDir).isDirectory()) {
+    throw invalid("project has no assets folder");
+  }
+  const dest = resolveInProject(root, safe);
+  const tmp = path.join(path.dirname(dest), `.${fileName}.reimport.tmp`);
+  fs.rmSync(tmp, { force: true });
+  try {
+    fs.writeFileSync(tmp, bytes, { flag: "wx" });
+    fs.renameSync(tmp, dest); // replaces the working asset in one step
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw invalid(`could not replace ${safe}: ${e.message}`);
+  }
+  return recordAsset(root, safe, { sha256: sha256(bytes), bytes: bytes.length, source: path.resolve(source) });
 }
 
 // Port of list_assets: top level of assets/ only, symlinks skipped, models, OZZ and audio only.
@@ -551,6 +653,9 @@ module.exports = {
   loadScene,
   saveScene,
   importAsset,
+  reimportAsset,
+  assetRecords,
+  recordAsset,
   listAssets,
   readAsset,
   missingAssets,

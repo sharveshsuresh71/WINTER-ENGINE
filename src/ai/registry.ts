@@ -73,7 +73,22 @@ export interface SceneEntity {
   name: string;
   parent: number | null;
   transform: any;
-  components: Record<string, any>;
+  // The project scene stores each component as a TOP-LEVEL field, which is what
+  // desktop-electron/backend/project.cjs validates and what play-session.ts and the exported player
+  // read. These are the fields the backend recognises; `components` is kept optional because the
+  // separate `winter-scene` v1 document format (src/core/scene.ts) uses a components map, and older
+  // scenes may still carry one. Nothing in the engine reads `components` on a project scene.
+  mesh?: string;
+  texture?: string;
+  material?: Record<string, any>;
+  body?: Record<string, any>;
+  character?: Record<string, any>;
+  terrain?: Record<string, any>;
+  animation?: Record<string, any>;
+  constraint?: Record<string, any>;
+  audio?: any;
+  enemy?: any;
+  components?: Record<string, any>;
 }
 
 export interface SceneDoc {

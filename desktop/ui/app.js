@@ -1770,6 +1770,13 @@ async function aiHandleToolCall(toolName, input) {
     aiState.toolResults.push({ tool: toolName, result, error: result.error, time: Date.now() });
     aiAddExecutionHistoryRow(toolName, input, result);
 
+    // A successful write changes files on disk, so reload the project the same way the Tools panel
+    // does after it edits. Without this the AI's changes are correct on disk but invisible in the
+    // viewport and inspector until the project is reopened by hand.
+    if (result.ok && toolDef.permission !== "read-only") {
+      window.dispatchEvent(new Event("winter:reload"));
+    }
+
     const payload = result.result !== undefined ? result.result : result;
     const payloadStr = JSON.stringify(payload) || "";
     const resultSummary = result.ok

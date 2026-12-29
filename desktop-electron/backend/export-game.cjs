@@ -2,7 +2,8 @@
 // compiled engine files the player imports (found by following the import graph), the physics
 // runtime and a player page. The folder runs from any static web server, without the editor.
 // The source project is not changed. Every exported file is listed with its SHA-256 in
-// export-manifest.json, and the folder is verified before export returns.
+// export-manifest.json, and the folder is verified before export returns. refreshExport updates
+// an existing export's copies of the project files from those recorded hashes.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -290,6 +291,57 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
   return { dest: target, files: [...sorted, MANIFEST_FILE].sort(), assets: referencedAssets(scene).length, verified: check.files };
 }
 
+// Refreshes an already-exported game's copies of the files that came out of the project (assets
+// and scenes). The export's own manifest already records the sha256 of every file it wrote, so a
+// refresh compares those hashes with the project's current bytes and copies only what differs.
+// Nothing is written when nothing changed, and a source file that is gone from the project is
+// reported without deleting the copy the exported game is running from.
+function refreshExport({ projectRoot, dest }) {
+  project.openProject(projectRoot); // a clear "not a WINTER project" instead of per-file ENOENTs
+  const target = path.resolve(dest);
+  const manifestPath = path.join(target, MANIFEST_FILE);
+  if (!fs.existsSync(manifestPath)) throw new Error(`${dest} is not an exported game: ${MANIFEST_FILE} was not found`);
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  } catch (e) {
+    throw new Error(`${MANIFEST_FILE} is not valid JSON: ${e.message}`);
+  }
+  if (!manifest || !Array.isArray(manifest.files)) throw new Error(`${MANIFEST_FILE} has no file list`);
+
+  const copied = [];
+  const missing = [];
+  for (const entry of manifest.files) {
+    // Only assets and scenes come from the project; engine and player files come from their own
+    // sources and are left alone by a refresh.
+    if (!/^(assets|scenes)\//.test(entry.path)) continue;
+    const from = path.join(projectRoot, ...entry.path.split("/"));
+    let buf;
+    try {
+      buf = fs.readFileSync(from);
+    } catch {
+      missing.push(entry.path);
+      continue;
+    }
+    const hash = sha256(buf);
+    if (hash === entry.sha256 && buf.length === (entry.bytes ?? buf.length)) continue; // unchanged
+    const to = path.join(target, ...entry.path.split("/"));
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.writeFileSync(to, buf);
+    entry.sha256 = hash;
+    entry.bytes = buf.length;
+    copied.push(entry.path);
+  }
+
+  if (copied.length === 0) return { dest: target, changed: false, copied: [], missing, verified: true, problems: [] };
+
+  manifest.files.sort((a, b) => a.path.localeCompare(b.path));
+  fs.writeFileSync(manifestPath, JSON.stringify({ formatVersion: manifest.formatVersion ?? 1, files: manifest.files }, null, 2));
+  const check = verifyExport(target);
+  // The refresh never deletes an export: a problem is reported so the caller can decide.
+  return { dest: target, changed: true, copied: copied.sort(), missing, verified: check.ok, problems: check.problems };
+}
+
 // Lists every local file a page imports (./engine/... paths), so tests can confirm nothing is missing.
 function importsOf(file) {
   const text = fs.readFileSync(file, "utf8");
@@ -300,6 +352,7 @@ function importsOf(file) {
 
 module.exports = {
   exportGame,
+  refreshExport,
   verifyExport,
   referencedAssets,
   importsOf,

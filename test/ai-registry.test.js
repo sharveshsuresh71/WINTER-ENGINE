@@ -102,13 +102,30 @@ test("a change to a missing entity is refused and nothing is written", async () 
 test("component, physics and animation writes land on the entity", async () => {
   const { reg, store } = setup();
   await reg.call(LOCAL, "entity_create", { name: "Ball" });
-  await reg.call(LOCAL, "entity_set_physics", { id: 1, shape: "sphere", dynamic: true, mass: 2 });
-  await reg.call(LOCAL, "entity_set_animation", { id: 1, clip: "Roll", loop: false });
+  await reg.call(LOCAL, "entity_set_physics", { id: 1, shape: "sphere", dynamic: true, mass: 2, radius: 0.3 });
+  // A material write uses the PascalCase name an AI client would naturally send; it lands on the
+  // canonical lower-case field the backend validates.
   await reg.call(LOCAL, "entity_set_component", { id: 1, type: "Material", data: { color: [1, 0, 0] } });
+  await reg.call(LOCAL, "entity_set_component", { id: 1, type: "Mesh", data: { path: "assets/ball.glb" } });
+  await reg.call(LOCAL, "entity_set_animation", { id: 1, skeleton: "assets/rig.ozz", clip: "assets/roll.ozz" });
   const e = store.read().scene.entities[0];
-  assert.deepEqual(e.components.RigidBody, { shape: "sphere", dynamic: true, mass: 2 });
-  assert.deepEqual(e.components.Animation, { clip: "Roll", loop: false });
-  assert.deepEqual(e.components.Material.color, [1, 0, 0]);
+  assert.deepEqual(e.body, { motion: "dynamic", shape: "sphere", mass: 2, radius: 0.3 });
+  assert.deepEqual(e.material.color, [1, 0, 0]);
+  assert.equal(e.mesh, "assets/ball.glb");
+  assert.deepEqual(e.animation, { skeleton: "assets/rig.ozz", clip: "assets/roll.ozz" });
+  assert.equal("components" in e, false, "nothing in the engine or the backend reads a components map");
+});
+
+test("an animation write without a skeleton or a mesh is refused, matching the backend", async () => {
+  const { reg } = setup();
+  await reg.call(LOCAL, "entity_create", { name: "Ghost" });
+  const noMesh = await reg.call(LOCAL, "entity_set_animation", { id: 1, skeleton: "assets/rig.ozz", clip: "assets/roll.ozz" });
+  assert.equal(noMesh.ok, false);
+  assert.match(noMesh.error.message, /mesh/);
+  await reg.call(LOCAL, "entity_set_component", { id: 1, type: "mesh", data: { path: "assets/ghost.glb" } });
+  const noSkel = await reg.call(LOCAL, "entity_set_animation", { id: 1, clip: "assets/roll.ozz" });
+  assert.equal(noSkel.ok, false);
+  assert.match(noSkel.error.message, /skeleton/);
 });
 
 test("asset placement picks the component from the file type", async () => {
@@ -116,8 +133,9 @@ test("asset placement picks the component from the file type", async () => {
   await reg.call(LOCAL, "asset_place", { path: "assets/hero.glb" });
   await reg.call(LOCAL, "asset_place", { path: "assets/theme.ogg" });
   const [a, b] = store.read().scene.entities;
-  assert.equal(a.components.mesh, "assets/hero.glb");
-  assert.equal(b.components.audio, "assets/theme.ogg");
+  assert.equal(a.mesh, "assets/hero.glb");
+  assert.equal(b.audio, "assets/theme.ogg");
+  assert.equal("components" in a, false);
 });
 
 test("runtime inspection says so when no live game is attached", async () => {

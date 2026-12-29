@@ -2,22 +2,52 @@
 // goes through here so it gets the same validation, the same undo history and the same result shape.
 // Pure JavaScript with no DOM access, so it runs in the editor and in Node tests.
 // Each command returns { ok: true, scene } or { ok: false, error }. The input scene is never mutated.
+//
+// THE SCHEMA IS THE BACKEND'S SCHEMA. A scene entity carries its components as TOP-LEVEL fields
+// (e.mesh, e.texture, e.material, e.body, e.character, e.terrain, e.animation, e.constraint), which is
+// what desktop-electron/backend/project.cjs validates and what src/game/runtime/play-session.ts and
+// desktop-electron/player/player.js read. Earlier versions of this file wrote a `components` map
+// instead; nothing in the engine or the backend reads that shape, so every edit made through this
+// module was silently ignored by the engine. The validators below mirror project.cjs so what this
+// module accepts is what the backend will accept on save.
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const fail = (error) => ({ ok: false, error });
 const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => typeof x === "number" && Number.isFinite(x));
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const isPositive = (v) => isNum(v) && v > 0;
+
+// The entity fields the backend recognises. Anything else is refused rather than written, so this
+// module can never create a field the engine will ignore. Mirrors validateScene in project.cjs.
+const SCENE_FIELDS = [
+  "mesh", "texture", "material", "body", "character", "terrain", "animation", "constraint", "audio", "enemy",
+];
+
+// Mirrors project.cjs: DISPLAY_TEXTURE_EXTS.
+const DISPLAY_TEXTURE_EXTS = ["png", "jpg", "jpeg", "webp"];
 
 function findIndex(scene, id) {
   return scene.entities.findIndex((e) => e.id === id);
 }
 
+/** A project-relative path under assets/ with one of the given extensions. */
+function assetPath(v, exts, name) {
+  if (typeof v !== "string" || !v.startsWith("assets/") || v.includes("..")) {
+    return `${name} must be a project-relative path under assets/`;
+  }
+  const ext = v.split(".").pop().toLowerCase();
+  if (!exts.includes(ext)) return `${name} must end in .${exts.join(", .")}`;
+  return null;
+}
+
 export function createEntity(scene, { name, parent = null, position = [0, 0, 0] }) {
   if (typeof name !== "string" || !name.trim()) return fail("name must be a non-empty string");
+  if (name.trim().length > 128) return fail("name must be at most 128 characters");
   if (!isVec(position, 3)) return fail("position must be three finite numbers");
   if (parent !== null && findIndex(scene, parent) < 0) return fail(`parent ${parent} does not exist`);
   const next = clone(scene);
   const id = next.nextId;
-  next.entities.push({ id, name: name.trim(), parent, transform: { position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, components: {} });
+  next.entities.push({ id, name: name.trim(), parent, transform: { position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }, });
   next.nextId = id + 1;
   return { ok: true, scene: next, id };
 }
@@ -52,42 +82,191 @@ export function setTransform(scene, id, { position, rotation, scale }) {
   return { ok: true, scene: next };
 }
 
+/**
+ * Sets one top-level scene field on an entity. Only the fields the backend recognises are allowed;
+ * an unknown field is refused so the editor can never write something the engine would ignore.
+ */
 export function setComponent(scene, id, type, data) {
   const i = findIndex(scene, id);
   if (i < 0) return fail(`entity ${id} does not exist`);
   if (typeof type !== "string" || !type.trim()) return fail("component type must be a non-empty string");
-  if (!data || typeof data !== "object" || Array.isArray(data)) return fail("component data must be an object");
-  const next = clone(scene);
-  next.entities[i].components[type] = clone(data);
-  return { ok: true, scene: next };
+  if (!SCENE_FIELDS.includes(type)) {
+    return fail(`unknown component "${type}"; the scene schema accepts ${SCENE_FIELDS.join(", ")}`);
+  }
+  if (data === null || typeof data !== "object" || Array.isArray(data)) return fail("component data must be an object");
+  // Route through the typed command so every field gets its own validation, not a shape check here.
+  return applyField(scene, id, type, data);
 }
 
+/** Removes a top-level scene field. */
 export function removeComponent(scene, id, type) {
   const i = findIndex(scene, id);
   if (i < 0) return fail(`entity ${id} does not exist`);
-  if (!(type in scene.entities[i].components)) return fail(`entity ${id} has no ${type} component`);
+  if (!SCENE_FIELDS.includes(type)) return fail(`unknown component "${type}"`);
+  if (!(type in scene.entities[i])) return fail(`entity ${id} has no ${type}`);
   const next = clone(scene);
-  delete next.entities[i].components[type];
+  delete next.entities[i][type];
   return { ok: true, scene: next };
 }
 
-export function setMaterial(scene, id, { color, texture } = {}) {
-  if (color !== undefined && !isVec(color, 3)) return fail("color must be three numbers from 0 to 1");
-  if (color && !color.every((c) => c >= 0 && c <= 1)) return fail("color channels must be between 0 and 1");
-  if (texture !== undefined && (typeof texture !== "string" || texture.includes(".."))) return fail("texture must be a project-relative path");
-  return setComponent(scene, id, "Material", { ...(color ? { color } : {}), ...(texture ? { texture } : {}) });
+function applyField(scene, id, type, data) {
+  switch (type) {
+    case "mesh": return setMesh(scene, id, data.path ?? data);
+    case "texture": return setTexture(scene, id, data.path ?? data);
+    case "material": return setMaterial(scene, id, data);
+    case "body": return setPhysics(scene, id, data);
+    case "character": return setCharacter(scene, id, data);
+    case "terrain": return setTerrain(scene, id, data);
+    case "animation": return setAnimation(scene, id, data);
+    default: {
+      const next = clone(scene);
+      next.entities[i] = { ...next.entities[i], [type]: clone(data) };
+      return { ok: true, scene: next };
+    }
+  }
 }
 
-export function setPhysics(scene, id, { shape, dynamic, mass = 1 }) {
+export function setMesh(scene, id, path) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  const err = assetPath(path, ["glb", "gltf"], "mesh");
+  if (err) return fail(err);
+  const next = clone(scene);
+  next.entities[i].mesh = path;
+  return { ok: true, scene: next };
+}
+
+export function setTexture(scene, id, path) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  const err = assetPath(path, DISPLAY_TEXTURE_EXTS, "texture");
+  if (err) return fail(err);
+  const next = clone(scene);
+  next.entities[i].texture = path;
+  return { ok: true, scene: next };
+}
+
+/** Mirrors environment.cjs normalizeMaterial: color 0..1, metallic 0..1, roughness 0..1, emissive 0..10. */
+export function setMaterial(scene, id, { color, metallic, roughness, emissive } = {}) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  const next = clone(scene);
+  const current = next.entities[i].material ?? { color: [1, 1, 1], metallic: 0, roughness: 1, emissive: [0, 0, 0] };
+  const merged = {
+    color: color ?? current.color,
+    metallic: metallic ?? current.metallic,
+    roughness: roughness ?? current.roughness,
+    emissive: emissive ?? current.emissive,
+  };
+  if (!isVec(merged.color, 3)) return fail("color must be three numbers");
+  if (!merged.color.every((c) => c >= 0 && c <= 1)) return fail("color channels must be between 0 and 1");
+  if (!isVec(merged.emissive, 3)) return fail("emissive must be three numbers");
+  if (!merged.emissive.every((c) => c >= 0 && c <= 10)) return fail("emissive channels must be between 0 and 10");
+  if (!(isNum(merged.metallic) && merged.metallic >= 0 && merged.metallic <= 1)) return fail("metallic must be between 0 and 1");
+  if (!(isNum(merged.roughness) && merged.roughness >= 0 && merged.roughness <= 1)) return fail("roughness must be between 0 and 1");
+  next.entities[i].material = merged;
+  return { ok: true, scene: next };
+}
+
+/**
+ * Sets the rigid body. The backend wants `motion` (static | dynamic | kinematic), not `dynamic`;
+ * a boolean `dynamic` is accepted and mapped so existing callers keep working. Shape determines the
+ * required extents: box needs halfExtents, sphere a radius, capsule a radius and halfHeight.
+ */
+export function setPhysics(scene, id, { shape, dynamic, motion, mass = 1, halfExtents, radius, halfHeight }) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
   if (!["box", "sphere", "capsule"].includes(shape)) return fail("shape must be box, sphere or capsule");
-  if (typeof dynamic !== "boolean") return fail("dynamic must be true or false");
+  let mode;
+  if (motion !== undefined) {
+    if (!["static", "dynamic", "kinematic"].includes(motion)) return fail("motion must be static, dynamic or kinematic");
+    mode = motion;
+  } else {
+    if (typeof dynamic !== "boolean") return fail("dynamic must be true or false");
+    mode = dynamic ? "dynamic" : "static";
+  }
   if (!(typeof mass === "number" && mass > 0)) return fail("mass must be a positive number");
-  return setComponent(scene, id, "RigidBody", { shape, dynamic, mass });
+  const body = { motion: mode, shape, mass };
+  if (shape === "box") {
+    if (!(isVec(halfExtents, 3) && halfExtents.every((x) => x > 0))) return fail("box needs three positive halfExtents");
+    body.halfExtents = halfExtents;
+  } else if (shape === "sphere") {
+    if (!isPositive(radius)) return fail("sphere needs a positive radius");
+    body.radius = radius;
+  } else {
+    if (!isPositive(radius)) return fail("capsule needs a positive radius");
+    if (!isNum(halfHeight) || halfHeight < 0) return fail("capsule needs a halfHeight >= 0");
+    body.radius = radius;
+    body.halfHeight = halfHeight;
+  }
+  // Physics entities must sit at the root of the hierarchy (project.cjs validatePhysics).
+  const parent = scene.entities[i].parent;
+  if (parent !== null && parent !== undefined) {
+    const next = clone(scene);
+    next.entities[i].body = body;
+    next.entities[i].parent = null;
+    return { ok: true, scene: next, reparentedFrom: parent };
+  }
+  const next = clone(scene);
+  next.entities[i].body = body;
+  return { ok: true, scene: next };
 }
 
-export function setAnimation(scene, id, { clip, loop = true }) {
-  if (typeof clip !== "string" || !clip.trim()) return fail("clip must be a non-empty string");
-  return setComponent(scene, id, "Animation", { clip, loop: loop === true });
+/** Sets the character controller (project.cjs validateCharacter: radius, halfHeight, moveSpeed, jumpSpeed). */
+export function setCharacter(scene, id, { radius, halfHeight, moveSpeed, jumpSpeed }) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  const current = scene.entities[i].character ?? {};
+  const next = {
+    radius: radius ?? current.radius,
+    halfHeight: halfHeight ?? current.halfHeight,
+    moveSpeed: moveSpeed ?? current.moveSpeed,
+    jumpSpeed: jumpSpeed ?? current.jumpSpeed,
+  };
+  if (!isPositive(next.radius)) return fail("character needs a positive radius");
+  if (!isNum(next.halfHeight) || next.halfHeight < 0) return fail("character needs a halfHeight >= 0");
+  if (!isPositive(next.moveSpeed)) return fail("character moveSpeed must be positive");
+  if (!isPositive(next.jumpSpeed)) return fail("character jumpSpeed must be positive");
+  const out = clone(scene);
+  out.entities[i].character = next;
+  return { ok: true, scene: out };
+}
+
+/** Sets the terrain (project.cjs validateTerrain). */
+export function setTerrain(scene, id, { size, resolution, height, seed }) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  if (!isVec(size, 2)) return fail("terrain size must be two finite numbers");
+  if (!size.every((v) => v > 0 && v <= 10000)) return fail("terrain size must be above 0 and at most 10000 metres");
+  if (!(Number.isInteger(resolution) && resolution >= 2 && resolution <= 256)) return fail("terrain resolution must be between 2 and 256");
+  if (!isNum(height) || height <= 0 || height > 1000) return fail("terrain height must be above 0 and at most 1000 metres");
+  const terrain = { size: [...size], resolution, height };
+  if (seed !== undefined) {
+    if (!isNum(seed)) return fail("terrain seed must be a number");
+    terrain.seed = seed;
+  }
+  const out = clone(scene);
+  out.entities[i].terrain = terrain;
+  return { ok: true, scene: out };
+}
+
+/**
+ * Sets the animation. project.cjs validateAnimation requires BOTH a skeleton and a clip, each an
+ * assets/*.ozz path, and the entity must have a mesh. An earlier version wrote only `{ clip, loop }`
+ * and a `components` entry, so the backend refused it and nothing played it.
+ */
+export function setAnimation(scene, id, { skeleton, clip }) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  for (const [name, value] of [["skeleton", skeleton], ["clip", clip]]) {
+    if (typeof value !== "string" || !value.trim()) return fail(`${name} must be a non-empty string`);
+    const err = assetPath(value, ["ozz"], name);
+    if (err) return fail(err);
+  }
+  if (!scene.entities[i].mesh) return fail("an animation needs a mesh on the same entity");
+  const next = clone(scene);
+  next.entities[i].animation = { skeleton, clip };
+  return { ok: true, scene: next };
 }
 
 /** Hierarchy and selection. Selection is a separate value; the scene is unchanged by selecting. */

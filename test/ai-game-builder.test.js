@@ -73,11 +73,17 @@ test("createGame applies a natural-language request through the registry with ap
   const { scene } = registry.read();
   const byName = Object.fromEntries(scene.entities.map((e) => [e.name, e]));
   assert.ok(byName.Ground && byName.Player && byName.Crate && byName.hero);
-  assert.deepEqual(byName.Ground.components.RigidBody, { shape: "box", dynamic: false, mass: 1 });
-  assert.deepEqual(byName.Player.components.RigidBody, { shape: "capsule", dynamic: true, mass: 70 });
-  assert.equal(byName.Player.components.Character.moveSpeed, 4);
-  assert.deepEqual(byName.Crate.components.RigidBody, { shape: "box", dynamic: true, mass: 2 });
-  assert.deepEqual(byName.hero.components, { mesh: "assets/hero.glb" });
+  // The scene schema stores components as TOP-LEVEL entity fields, which is what project.cjs
+  // validates and what play-session.ts and the exported player read. Nothing reads a `components` map.
+  assert.deepEqual(byName.Ground.body, { motion: "static", shape: "box", mass: 1, halfExtents: [10, 0.5, 10] });
+  assert.deepEqual(byName.Player.body, { motion: "dynamic", shape: "capsule", mass: 70, radius: 0.4, halfHeight: 0.5 });
+  assert.equal(byName.Player.character.moveSpeed, 4);
+  assert.equal(byName.Player.character.jumpSpeed, 6);
+  assert.deepEqual(byName.Crate.body, { motion: "dynamic", shape: "box", mass: 2, halfExtents: [0.5, 0.5, 0.5] });
+  assert.equal(byName.hero.mesh, "assets/hero.glb");
+  for (const e of scene.entities) {
+    assert.equal("components" in e, false, `entity ${e.name} must not carry a components map the engine never reads`);
+  }
   assert.equal(byName.Player.parent, null);
   assert.equal(approvals.length, result.steps.length, "each write asked the approver");
   assert.ok(approvals.every((a) => a.opHash && a.version >= 1));
@@ -87,7 +93,7 @@ test("createGame accepts an injected model planner and refuses unknown tools wit
   const { registry } = setup();
   const planner = async () => [
     { tool: "entity_create", input: { name: "Tower", position: [0, 2, 0] } },
-    { tool: "entity_set_physics", input: { id: "$entity:Tower", shape: "box", dynamic: false } },
+    { tool: "entity_set_physics", input: { id: "$entity:Tower", shape: "box", motion: "static", halfExtents: [1, 1, 1] } },
   ];
   const ok = await createGame("build a tower", { registry, client: local(), planner });
   assert.equal(ok.ok, true);
