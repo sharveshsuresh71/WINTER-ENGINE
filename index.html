@@ -1,108 +1,94 @@
 <!doctype html>
 <meta charset="utf-8">
-<title>Phase 3 character on a moving platform (browser test fixture)</title>
-<script type="importmap">
-{ "imports": { "jolt-physics": "../../../node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js" } }
-</script>
+<title>AudioEngine browser test fixture</title>
 <script type="module">
-// Public physics API only: createWorld3D and the controller methods. Steps run inside a real
-// requestAnimationFrame loop with real frame times, so distances are checked against the
-// fixed steps that actually ran.
-import { createWorld3D } from "../../../dist/physics/world3d.js";
+import { AudioEngine } from "../../../dist/game/runtime/audio.js";
 
-const nextFrame = () => new Promise(r => requestAnimationFrame(r));
-
-async function runFrames(world, seconds, onStep) {
-  const target = Math.round(seconds * 60);
-  let done = 0, last = performance.now(), guard = 0;
-  while (done < target) {
-    if (++guard > 5000) throw new Error("frame guard hit");
-    await nextFrame();
-    const now = performance.now();
-    const dt = Math.min(0.1, (now - last) / 1000);
-    last = now;
-    const n = world.step(dt);
-    for (let i = 0; i < n && done < target; i++) { done++; onStep?.(); }
-  }
+// A real WAV file (16-bit mono PCM, 44.1 kHz): a 440 Hz sine, 0.5 s, amplitude 0.5.
+function sineWav(seconds = 0.5, freq = 440, amp = 0.5, sr = 44100) {
+  const n = Math.round(seconds * sr);
+  const data = new Int16Array(n);
+  for (let i = 0; i < n; i++) data[i] = Math.round(Math.sin(2 * Math.PI * freq * i / sr) * amp * 32767);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, "data"); v.setUint32(40, n * 2, true);
+  new Int16Array(buf, 44).set(data);
+  return buf;
 }
 
-window.runPlatformScenario = async () => {
-  const world = await createWorld3D();
-  world.addBody({ shape: "box", halfExtents: [60, 0.5, 60], position: [0, -0.5, 0], dynamic: false });
-  const plat = world.addBody({ shape: "box", halfExtents: [2, 0.25, 2], position: [0, 1, 0], motion: "kinematic" });
-  const hero = world.createCharacterController({ position: [0, 2.6, 0], radius: 0.3, halfHeight: 0.6 });
-  const events = [];
-  const collect = () => events.push(...world.drainEvents());
+const rms = (a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i]; return Math.sqrt(s / a.length); };
 
-  await runFrames(world, 1, collect);                 // settle on the platform
-  const settled = { grounded: hero.isGrounded(), feetY: hero.getPosition()[1] - 0.9, x: hero.getPosition()[0] };
-  events.length = 0;
+window.audioFixture = {
+  wav: () => Array.from(new Uint8Array(sineWav())),
 
-  // 1. Carry: the platform moves 1.5 m/s along +x for one second.
-  world.setLinearVelocity(plat, [1.5, 0, 0]);
-  await runFrames(world, 1, collect);
-  const carried = { dx: hero.getPosition()[0] - settled.x, grounded: hero.isGrounded(),
-                    platDx: world.getPose(plat).position[0] };
+  // Real AudioContext: decode, play, count voices, stop, dispose.
+  async realContext(bytes) {
+    const ctx = new AudioContext();
+    const eng = new AudioEngine(ctx);
+    const data = new Uint8Array(bytes).buffer;
+    const buf = await eng.load("tone", data);
+    const out = { duration: buf.duration, channels: buf.numberOfChannels, sampleRate: buf.sampleRate, state: ctx.state };
+    const v1 = eng.play("tone", { volume: 0.5 });
+    out.afterPlayVoices = eng.activeVoices;
+    eng.play("tone", { loop: true, rate: 1.5 });
+    out.afterTwoVoices = eng.activeVoices;
+    eng.stopAll();
+    out.afterStopAll = eng.activeVoices;
+    eng.setVolume(2);
+    out.masterClamped = eng.masterVolume;
+    eng.dispose();
+    out.disposed = eng.isDisposed;
+    eng.dispose();   // second call is a no-op
+    try { eng.play("tone"); out.playAfterDispose = "no error"; } catch (e) { out.playAfterDispose = e.message; }
+    out.contextState = ctx.state;
+    return out;
+  },
 
-  // 2. Detachment: speed the platform up so it slides out from under the character, then jump.
-  //    The airborne character must not follow it, and it lands on the floor, not the platform.
-  world.setLinearVelocity(plat, [6, 0, 0]);
-  await runFrames(world, 0.5, collect);
-  const xBeforeJump = hero.getPosition()[0];
-  const jumped = hero.jump();
-  await runFrames(world, 0.25, collect);
-  const xMidAir = hero.getPosition()[0];
-  await runFrames(world, 1.5, collect);
-  const detached = { jumped, midAirDx: xMidAir - xBeforeJump,
-                     finalX: hero.getPosition()[0], platX: world.getPose(plat).position[0],
-                     grounded: hero.isGrounded(), feetY: hero.getPosition()[1] - 0.9 };
+  // OfflineAudioContext: the same graph, rendered to samples. Measures the real output level.
+  async render(bytes, options) {
+    const off = new OfflineAudioContext(1, 44100, 44100);
+    const eng = new AudioEngine(off);
+    await eng.load("tone", new Uint8Array(bytes).buffer);
+    eng.play("tone", options);
+    const out = await off.startRendering();
+    const ch = out.getChannelData(0);
+    eng.dispose();
+    return { rms: rms(ch), peak: Math.max(...ch.map(Math.abs)), length: ch.length };
+  },
 
-  // 3. Teleport back onto the platform while it moves; the controller accepts it immediately.
-  hero.setPosition([0, 2.6, 0]);
-  const teleported = hero.getPosition();
+  // Validation and error paths on a real context.
+  async validation(bytes) {
+    const ctx = new AudioContext();
+    const eng = new AudioEngine(ctx);
+    const r = {};
+    try { await eng.load("bad", new ArrayBuffer(16)); r.badDecode = "no error"; } catch (e) { r.badDecode = e.message; }
+    try { await eng.load("empty", new ArrayBuffer(0)); r.empty = "no error"; } catch (e) { r.empty = e.name + ": " + e.message; }
+    await eng.load("tone", new Uint8Array(bytes).buffer);
+    for (const [k, opt] of [["nanVolume", { volume: NaN }], ["negVolume", { volume: -1 }], ["zeroRate", { rate: 0 }], ["nanRate", { rate: NaN }]]) {
+      try { eng.play("tone", opt); r[k] = "no error"; } catch (e) { r[k] = e.name + ": " + e.message; }
+    }
+    try { eng.setVolume(Infinity); r.infMaster = "no error"; } catch (e) { r.infMaster = e.name; }
+    try { eng.play("missing"); r.missing = "no error"; } catch (e) { r.missing = e.message; }
+    eng.dispose();
+    return r;
+  },
 
-  const landings = events.filter(e => e.type === "characterLanded").length;
-  const leaves = events.filter(e => e.type === "characterLeftGround").length;
-  hero.dispose();
-  const memory = world.memoryStats();   // read after dispose: the controller must be gone
-  world.destroy();
-  return { settled, carried, detached, teleported, landings, leaves, memory };
+  // Many engines created and disposed: each releases its context.
+  async cycles(n) {
+    let closed = 0;
+    for (let i = 0; i < n; i++) {
+      const ctx = new AudioContext();
+      const eng = new AudioEngine(ctx);
+      eng.dispose();
+      if (ctx.state === "closed" || ctx.state === "closing") closed++;
+      await new Promise(r => setTimeout(r, 0));
+    }
+    return { created: n, closed };
+  },
 };
-
-window.runCollisionScenario = async () => {
-  const world = await createWorld3D();
-  const floor = world.addBody({ shape: "box", halfExtents: [40, 0.5, 40], position: [0, -0.5, 0], dynamic: false });
-  const wall = world.addBody({ shape: "box", halfExtents: [0.5, 3, 40], position: [6, 3, 0], dynamic: false });
-  const crate = world.addBody({ shape: "box", halfExtents: [0.4, 0.4, 0.4], position: [2.5, 0.4, 0] });
-  const pusher = world.createCharacterController({ position: [0, 1, 0], radius: 0.3, halfHeight: 0.6, pushDynamicBodies: true });
-  const passive = world.createCharacterController({ position: [0, 1, 6], radius: 0.3, halfHeight: 0.6 });
-  const walker = world.createCharacterController({ position: [0, 1, -6], radius: 0.3, halfHeight: 0.6 });
-  const crate2 = world.addBody({ shape: "box", halfExtents: [0.4, 0.4, 0.4], position: [2.5, 0.4, 6] });
-  const events = [];
-  const collect = () => events.push(...world.drainEvents());
-
-  await runFrames(world, 0.5, collect);
-  const crateStart = world.getPose(crate).position[0];
-  const crate2Start = world.getPose(crate2).position[0];
-  pusher.move([1, 0], 2.5);
-  passive.move([1, 0], 2.5);
-  walker.move([1, 0], 2.5);   // its own lane, no crate in the way: hits the wall
-  await runFrames(world, 2.5, collect);
-
-  const wallContacts = events.filter(e => e.type === "characterContact" && e.character === walker.handle && e.body === wall).length;
-  const floorContacts = events.filter(e => e.type === "characterContact" && e.body === floor).length;
-  const crateContacts = events.filter(e => e.type === "characterContact" && e.character === pusher.handle && e.body === crate).length;
-  const result = {
-    pusherX: pusher.getPosition()[0], walkerX: walker.getPosition()[0],
-    wallContacts, floorContacts, crateContacts,
-    crateMoved: world.getPose(crate).position[0] - crateStart,
-    crate2Moved: world.getPose(crate2).position[0] - crate2Start,
-    pushedCrateHandle: crate, passiveCrateHandle: crate2,
-  };
-  pusher.dispose(); passive.dispose(); walker.dispose();
-  world.destroy();
-  return result;
-};
-
 window.winterReady = true;
 </script>

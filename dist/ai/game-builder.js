@@ -59,20 +59,26 @@ export function planGame(prompt, assets = []) {
     const steps = [];
     const title = prompt.trim().split(/\s+/).slice(0, 8).join(" ");
     const addGround = () => {
-        steps.push({ tool: "entity_create", input: { name: "Ground", position: [0, -0.5, 0] }, label: "create ground" }, { tool: "entity_set_physics", input: { id: ref("Ground"), shape: "box", dynamic: false, mass: 1 }, label: "ground collider" });
+        steps.push({ tool: "entity_create", input: { name: "Ground", position: [0, -0.5, 0] }, label: "create ground" }, 
+        // project.cjs requires the extents that go with the shape: a box needs halfExtents, a sphere a
+        // radius, a capsule a radius and halfHeight. A body without them is refused at save time.
+        { tool: "entity_set_physics", input: { id: ref("Ground"), shape: "box", motion: "static", mass: 1, halfExtents: [10, 0.5, 10] }, label: "ground collider" });
     };
     const addPlayer = () => {
-        steps.push({ tool: "entity_create", input: { name: "Player", position: [0, 1, 0] }, label: "create player" }, { tool: "entity_set_physics", input: { id: ref("Player"), shape: "capsule", dynamic: true, mass: 70 }, label: "player body" }, { tool: "entity_set_component", input: { id: ref("Player"), type: "Character", data: { moveSpeed: 4, canJump: true } }, label: "player controller" });
+        steps.push({ tool: "entity_create", input: { name: "Player", position: [0, 1, 0] }, label: "create player" }, { tool: "entity_set_physics", input: { id: ref("Player"), shape: "capsule", motion: "dynamic", mass: 70, radius: 0.4, halfHeight: 0.5 }, label: "player body" }, { tool: "entity_set_character", input: { id: ref("Player"), data: { radius: 0.4, halfHeight: 0.5, moveSpeed: 4, jumpSpeed: 6 } }, label: "player controller" });
     };
     if (hasAny(lower, ["floor", "ground", "terrain", "platform"], tokens))
         addGround();
     if (hasAny(lower, ["light", "sun", "daylight", "lamp"], tokens)) {
-        steps.push({ tool: "entity_create", input: { name: "Sun", position: [0, 5, 0] }, label: "create light" }, { tool: "entity_set_component", input: { id: ref("Sun"), type: "Light", data: { type: "directional", intensity: 1.2 } }, label: "directional light" });
+        // Only the marker entity is created. Lighting is a scene-level setting (scene.environment.light,
+        // set through scene_set_environment), not a per-entity component, so there is no Light field to
+        // write here; writing one would have produced an entity the engine ignores.
+        steps.push({ tool: "entity_create", input: { name: "Sun", position: [0, 5, 0] }, label: "create light marker" });
     }
     if (hasAny(lower, ["player", "character", "hero", "avatar"], tokens))
         addPlayer();
     if (hasAny(lower, ["crate", "box", "cube", "barrel"], tokens)) {
-        steps.push({ tool: "entity_create", input: { name: "Crate", position: [2, 1, 0] }, label: "create crate" }, { tool: "entity_set_physics", input: { id: ref("Crate"), shape: "box", dynamic: true, mass: 2 }, label: "crate body" });
+        steps.push({ tool: "entity_create", input: { name: "Crate", position: [2, 1, 0] }, label: "create crate" }, { tool: "entity_set_physics", input: { id: ref("Crate"), shape: "box", motion: "dynamic", mass: 2, halfExtents: [0.5, 0.5, 0.5] }, label: "crate body" });
     }
     const picked = selectAssets(prompt, assets);
     picked.forEach((asset, index) => {
