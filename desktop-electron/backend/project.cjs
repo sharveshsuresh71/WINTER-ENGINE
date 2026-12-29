@@ -185,6 +185,11 @@ function validateConstraint(e) {
   if (c.kind === "hinge") {
     vec(c.anchor, 3, "anchor");
     vec(c.axis, 3, "axis");
+    // The axis must be a real direction: a zero (or near-zero) vector has no rotation axis and makes
+    // the hinge degenerate. Mirrors desktop/ui/constraints.js so the backend refuses exactly what the
+    // UI refuses, and a malformed constraint can never reach disk through save or load.
+    const axisLen = Math.hypot(c.axis[0], c.axis[1], c.axis[2]);
+    if (!(axisLen > 1e-9)) throw invalid(`entity ${e.id} hinge axis must not be the zero vector`);
     if (c.limits !== undefined) {
       if (!Array.isArray(c.limits) || c.limits.length !== 2 || !c.limits.every(isFiniteNum) || c.limits[0] > c.limits[1]) {
         throw invalid(`entity ${e.id} hinge limits must be [min, max] with min <= max`);

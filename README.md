@@ -28,8 +28,11 @@ npm test
 - The MCP tools are read-only (`winter_project_info`, `winter_read_file`).
 - Zero runtime dependencies. Requires Node 18 or newer for the CLI. The engine, test suite and Electron editor
   (`desktop-electron/` + `desktop/ui/`) target a current Node (this tree was built and tested on Node 26). The
-  gameplay script sandbox (`desktop-electron/backend/script-sandbox.cjs`) needs Node 22.13+ for OS-level network
-  denial by the permission model; Electron 33 bundles Node 20.18 and is reported as `networkIsolated: false`.
+  gameplay script sandbox (`desktop-electron/backend/script-sandbox.cjs`) runs scripts in a sealed vm realm (no network
+  API, no host objects) inside a Node-permission-model child process. OS-level network denial needs the runtime's `Net`
+  permission resource, which only recent Node has (verified on Node 26; absent in Node 22 LTS, Node 24 and Electron 33's
+  Node 20.18), so those runtimes report `runtimeInfo().networkIsolated: false` — probed at run time, never from a version
+  number. `runScript({ requireNetworkIsolation: true })` fails closed when the runtime cannot deny sockets.
 - Status of roadmap items 37-116 (done / partial / not done / not verified) and test evidence:
   [FINAL_COMPLETION_REPORT.md](FINAL_COMPLETION_REPORT.md).
 

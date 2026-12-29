@@ -41,11 +41,14 @@ result saved under evidence/. Nothing is marked verified that was not run.
 
 ## Limits to keep in mind
 - Shadows, bloom and tone mapping are checked for being on, not for how they look.
-- Script sandbox network limit (updated Dec 2026, see FINAL_COMPLETION_REPORT.md): the sandbox now runs gameplay
-  scripts in a child process under Node's permission model with no network grant. On Node 22.13+ (tested on Node 26)
-  sockets fail with ERR_ACCESS_DENIED. Electron 33 bundles Node 20.18, whose permission model has no network resource;
-  when no newer Node is available the sandbox falls back to Electron's own Node mode with `--experimental-permission`
-  and `runtimeInfo().networkIsolated` reports false. The vm context exposes no network API and no host objects.
+- Script sandbox network limit (updated Dec 2026, see FINAL_COMPLETION_REPORT.md): the sandbox runs gameplay scripts in
+  a sealed vm realm (no network API, no host objects, code generation from strings off) inside a child process under
+  Node's permission model with no network grant. Whether the permission model ALSO denies sockets depends on the
+  runtime: the `Net` permission resource only exists in recent Node (verified on Node 26, where sockets fail with
+  ERR_ACCESS_DENIED); Node 22 LTS, Node 24 and Electron 33's bundled Node 20.18 have no network resource. The sandbox
+  probes the chosen runtime at run time and reports `runtimeInfo().networkIsolated` truthfully (never from a version
+  number), so those runtimes report false. `runScript({ requireNetworkIsolation: true })` fails closed when the runtime
+  cannot deny sockets.
 - Windows is not covered by any run here.
 
 ## Dependency note

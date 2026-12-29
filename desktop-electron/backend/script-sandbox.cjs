@@ -1,23 +1,42 @@
 // Runs a gameplay script in a separate process with the Node permission model turned on
 // (script-runner.cjs). The script gets a copy of the gameplay state and returns a changed copy, which the
-// host validates before keeping it. Limits:
-//   - no file system (except reading the runner itself), no child processes, no worker threads: the
-//     child is started with the permission model and only `--allow-fs-read=<runner>`.
-//   - network: the child is started with the permission model and NO network grant. On a Node whose
-//     permission model covers network access (network permission landed in Node 22.13; verified on
-//     Node 26) every socket open fails with ERR_ACCESS_DENIED in the child. The host picks the best
-//     runtime it can find: WINTER_NODE, then the current process when it is plain Node, then `node`
-//     on PATH, then (inside Electron) Electron itself in Node mode. See pickRuntime().
-//   - a time limit inside the script (vm, with microtasks inside the timeout) and a hard kill from the host
-//   - a heap cap for the child process, so a memory bomb stops the child and not the editor
-//   - a source size cap and a static check that refuses the usual escape names, as a first layer
-//   - the vm context contains no host object or host function (see script-runner.cjs)
-//   - result size and log output caps
-// Known limit: Electron 33 bundles Node 20.18, whose permission model has no network resource. When
-// the only runtime available is that one (a packaged Electron app on a machine without a newer Node),
-// the child still runs under the permission model for the file system, child processes and workers,
-// and the vm context exposes no network API, but sockets are not denied by the runtime itself.
-// runtimeInfo().networkIsolated reports which case applies at run time.
+// host validates before keeping it. The security model is layered; each layer is real and each is
+// reported or enforced honestly:
+//
+//   1. vm realm (the primary, always-present isolation boundary). The script runs in a fresh
+//      `vm.createContext(Object.create(null))` with `codeGeneration: { strings: false, wasm: false }`
+//      and NO host object or host function in scope (see script-runner.cjs). That realm exposes only
+//      the standard ECMAScript globals: `fetch`, `require`, `process`, `net`, `http`, `dns`, `dgram`,
+//      `XMLHttpRequest` and `WebSocket` are all `undefined` inside it, so an unmodified script has no
+//      API through which to open a socket. This is a genuine isolation mechanism, not a claim that a
+//      VM "alone" is magically safe: it works because the context is seeded with nothing hostile and
+//      code generation from strings is disabled, which closes the Function-constructor escape.
+//   2. static source check (first layer, defence in depth). checkSource() refuses the usual escape
+//      names (require, process, globalThis, eval, Function, constructor, import, child_process,
+//      Buffer, timers, fetch, WebAssembly, Reflect, Proxy) before anything runs.
+//   3. Node permission model (the child process). The child is started with `--permission` and only
+//      `--allow-fs-read=<runner>`: file reads/writes outside the runner, child processes, worker
+//      threads, native addons and WASI are denied by the runtime. NO network grant is ever passed.
+//   4. runtime network denial (version-dependent, probed — never assumed). Whether `--permission`
+//      ALSO denies outbound sockets depends on the runtime: the `Net` permission resource and the
+//      `--allow-net` flag only exist in recent Node (verified present on Node 26; the Node 24 and
+//      Node 22 permission models restrict fs/child/worker/addon/WASI/inspector but NOT network).
+//      The host therefore PROVES network denial at run time with a multi-entry-point probe (TCP
+//      connect, HTTP, DNS and UDP must all fail with ERR_ACCESS_DENIED) and reports the result via
+//      runtimeInfo().networkIsolated. It is never true unless the runtime demonstrably enforces it,
+//      and a Node version number is never treated as proof.
+//
+// Runtime selection: WINTER_NODE, then the current process when it is plain Node, then `node` on
+// PATH, then (inside Electron) Electron itself in Node mode. pickRuntime() prefers a runtime that
+// denies network and falls back to one that enforces the other limits. The same code and policy run
+// in development and in the packaged Electron app.
+//
+// Known limit, stated plainly: on a runtime whose permission model has no `Net` resource (Node 22 LTS,
+// Node 24, and Electron 33's bundled Node 20.18) the child process is NOT denied sockets by the
+// runtime; network prevention then rests on layers 1-2 (the sealed vm realm and the static check).
+// runtimeInfo().networkIsolated reports false in that case. Callers that require the runtime itself
+// to deny sockets can pass `requireNetworkIsolation: true` to runScript(), which fails closed instead
+// of running when the selected runtime cannot enforce it.
 "use strict";
 const path = require("path");
 const { spawnSync } = require("child_process");
@@ -49,13 +68,19 @@ function checkSource(source) {
 // ---- Runtime selection ---------------------------------------------------------------------------
 
 const PROBE_VERSION = "process.stdout.write(JSON.stringify({node:process.versions.node}))";
+// Probes every common outbound-socket entry point, not just whether the child starts. A runtime with
+// the `Net` permission resource denies all of them with ERR_ACCESS_DENIED; one without it lets them
+// through (ECONNREFUSED / TIMEOUT / OK / SENT). The probe always prints a JSON object and exits, so
+// the caller can tell "denied" apart from "allowed" instead of guessing from a version number.
 const PROBE_NET = [
-  "const net=require('net');let done=false;",
-  "const finish=(v)=>{if(done)return;done=true;process.stdout.write(v);process.exit(0)};",
-  "const s=net.connect(80,'127.0.0.1');",
-  "s.on('error',(e)=>finish(String(e.code)));",
-  "s.on('connect',()=>{s.destroy();finish('CONNECTED')});",
-  "setTimeout(()=>finish('TIMEOUT'),500);",
+  "const net=require('net'),http=require('http'),dns=require('dns'),dgram=require('dgram');",
+  "const r={tcp:null,http:null,dns:null,udp:null};let left=4;",
+  "const fin=(k,v)=>{if(r[k]!==null)return;r[k]=v;if(--left===0){process.stdout.write(JSON.stringify(r));process.exit(0);}};",
+  "setTimeout(()=>{process.stdout.write(JSON.stringify(r));process.exit(0);},1500);",
+  "try{const s=net.connect(80,'127.0.0.1');s.on('error',e=>fin('tcp',String(e.code)));s.on('connect',()=>{fin('tcp','CONNECTED');try{s.destroy()}catch(_){}});}catch(e){fin('tcp','THREW:'+e.code)}",
+  "try{const q=http.get({host:'127.0.0.1',port:80,timeout:1200},()=>fin('http','OK'));q.on('error',e=>fin('http',String(e.code)));q.on('timeout',()=>{fin('http','TIMEOUT');try{q.destroy()}catch(_){}});}catch(e){fin('http','THREW:'+e.code)}",
+  "try{dns.lookup('localhost',(e)=>fin('dns',e?String(e.code):'OK'));}catch(e){fin('dns','THREW:'+e.code)}",
+  "try{const d=dgram.createSocket('udp4');d.on('error',e=>fin('udp',String(e.code)));d.send(Buffer.from('x'),80,'127.0.0.1',()=>{fin('udp','SENT');try{d.close()}catch(_){}});}catch(e){fin('udp','THREW:'+e.code)}",
 ].join("");
 
 // The child must not inherit host options that could load code before the permission flags apply.
@@ -82,10 +107,16 @@ function testCandidate(cmd, env, flag, runtime) {
   let info;
   try { info = JSON.parse(String(base.stdout).trim()); } catch { return null; }
   const net = probe(cmd, [...flag, "-e", PROBE_NET], env);
-  // Only the permission model's own denial counts; a refused connection or timeout means the runtime
-  // let the socket call through.
-  const networkIsolated = !!net && net.status === 0 && String(net.stdout).trim() === "ERR_ACCESS_DENIED";
-  return { cmd, env, flags: [...flag], node: info.node, runtime, networkIsolated };
+  // Only the permission model's own denial counts, and only when EVERY outbound entry point is denied.
+  // A refused connection, a timeout, an OK or a SENT means the runtime let that socket call through,
+  // so the process is not network-isolated no matter what the version number says.
+  let probeResult = null;
+  if (net && net.status === 0) {
+    try { probeResult = JSON.parse(String(net.stdout).trim()); } catch { probeResult = null; }
+  }
+  const denied = (v) => v === "ERR_ACCESS_DENIED";
+  const networkIsolated = !!probeResult && denied(probeResult.tcp) && denied(probeResult.http) && denied(probeResult.dns) && denied(probeResult.udp);
+  return { cmd, env, flags: [...flag], node: info.node, runtime, networkIsolated, netProbe: probeResult };
 }
 
 function candidates() {
@@ -124,26 +155,54 @@ function pickRuntime() {
     }
   }
   if (fallback) { cachedRuntime = fallback; return fallback; }
-  throw new Error("no Node runtime with the permission model was found; set WINTER_NODE to a Node 22.13 or newer binary");
+  throw new Error(
+    "no Node runtime with the permission model was found; set WINTER_NODE to a Node 20 or newer binary " +
+      "(the permission model itself; network denial additionally requires a runtime with the Net resource)"
+  );
 }
 
-/** What the sandbox will run with. Used by diagnostics and tests; the first call probes. */
+/**
+ * What the sandbox will run with. Used by diagnostics and tests; the first call probes. `networkIsolated`
+ * is true only when the selected runtime denied every probed outbound socket entry point with
+ * ERR_ACCESS_DENIED; it is never derived from a version number. `netProbe` carries the raw per-entry
+ * results so a caller (or a test) can verify the report independently.
+ */
 function runtimeInfo() {
   try {
     const rt = pickRuntime();
-    return { available: true, runtime: rt.runtime, node: rt.node, flag: rt.flags[0], networkIsolated: rt.networkIsolated };
+    return {
+      available: true,
+      runtime: rt.runtime,
+      node: rt.node,
+      flag: rt.flags[0],
+      networkIsolated: rt.networkIsolated,
+      netProbe: rt.netProbe ?? null,
+      cmd: rt.cmd,
+      flags: rt.flags,
+    };
   } catch (err) {
-    return { available: false, error: err.message, networkIsolated: false };
+    return { available: false, error: err.message, networkIsolated: false, netProbe: null };
   }
 }
 
 // Runs `source`, which must define `function update(state, log) { ... return state; }`.
 // Returns { state, logs } with the validated new state. Throws with the reason on any failure.
-function runScript({ source, state, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+//
+// `requireNetworkIsolation: true` is the fail-closed policy for callers that must not run an untrusted
+// script unless the runtime itself denies outbound sockets: when the selected runtime cannot enforce
+// that (networkIsolated false), the script is refused instead of running. The default (false) runs the
+// script under the layered model above, where the sealed vm realm is the network-isolation boundary.
+function runScript({ source, state, timeoutMs = DEFAULT_TIMEOUT_MS, requireNetworkIsolation = false }) {
   checkSource(source);
   const limit = Math.min(Math.max(1, timeoutMs), MAX_TIMEOUT_MS);
   gameplayState.validate(state);
   const rt = pickRuntime();
+  if (requireNetworkIsolation && !rt.networkIsolated) {
+    throw new Error(
+      `the selected runtime (${rt.runtime} ${rt.node}) cannot deny network access, so the script was not run; ` +
+        `use a Node runtime whose permission model denies sockets, or run without requireNetworkIsolation`
+    );
+  }
   const res = spawnSync(
     rt.cmd,
     [...rt.flags, `--allow-fs-read=${RUNNER}`, `--max-old-space-size=${HEAP_MB}`, RUNNER],

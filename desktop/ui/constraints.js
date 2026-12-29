@@ -11,7 +11,6 @@
 
 export const KINDS = ["hinge", "distance"];
 export const DEG = Math.PI / 180;
-const RAD_PRECISION = 6;
 
 const isVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === "number" && Number.isFinite(x));
 const round = (v, p) => Number(v.toFixed(p));
@@ -104,9 +103,12 @@ export function validateSceneConstraints(scene) {
 }
 
 /**
- * Removes constraints that can no longer be valid: those whose target was deleted, and those left
- * on an entity whose body was removed (the backend refuses both). Mutates the scene and returns the
- * list of entity ids whose constraint was cleared, so the caller can log it.
+ * Removes constraints that can no longer be valid, so a delete or edit never leaves the scene
+ * unsavable. A constraint is cleared when the caller reports its target was deleted (removedIds), or
+ * when the whole-scene validator would now refuse it: the target entity is gone, the target no
+ * longer has a body, this entity no longer has a body, or any other field is malformed. That is
+ * exactly the set the backend's validateScene rejects, so what survives always saves. Mutates the
+ * scene and returns the list of entity ids whose constraint was cleared, so the caller can log it.
  */
 export function pruneConstraints(scene, removedIds = null) {
   const pruned = [];
@@ -114,8 +116,7 @@ export function pruneConstraints(scene, removedIds = null) {
   for (const e of scene.entities) {
     if (!e.constraint) continue;
     const targetGone = gone.has(e.constraint.target);
-    const bodyGone = !e.body;
-    if (targetGone || bodyGone) {
+    if (targetGone || !validateConstraint(scene, e).ok) {
       e.constraint = null;
       pruned.push(e.id);
     }
@@ -133,8 +134,12 @@ export function degreesToRadians(min, max) {
   const hasMax = max !== null && max !== "" && max !== undefined;
   if (!hasMin && !hasMax) return undefined;
   if (hasMin !== hasMax) throw new Error("enter both hinge limits, or leave both empty for no limits");
-  const lo = round(Number(min) * DEG, RAD_PRECISION);
-  const hi = round(Number(max) * DEG, RAD_PRECISION);
+  // The scene file stores hinge limits as full-precision radians: the exact product of the entered
+  // degrees and Math.PI/180. No rounding is applied here, so -90 degrees round-trips to exactly
+  // -Math.PI/2 and no angular information is lost on save. Only the degree read-back in
+  // radiansToDegrees is rounded (to 0.1 degree), because that is a display concern, not a file one.
+  const lo = Number(min) * DEG;
+  const hi = Number(max) * DEG;
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) throw new Error("hinge limits must be finite numbers");
   if (lo > hi) throw new Error("hinge limits must have min <= max");
   return [lo, hi];

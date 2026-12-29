@@ -152,6 +152,29 @@ const runnerRun = (source, state = gs.emptyState()) =>
   JSON.parse(spawnSync(process.execPath, ["--permission", `--allow-fs-read=${RUNNER}`, RUNNER],
     { input: JSON.stringify({ source, state, timeoutMs: 500 }), encoding: "utf8" }).stdout);
 
+// An independent copy of the sandbox's socket probe, written here on purpose so the "does the runtime
+// deny network?" test checks the sandbox's REPORT against what a runtime really does, instead of
+// trusting the sandbox's own probe or a version number. Prints one JSON object and exits.
+const NET_PROBE = [
+  "const net=require('net'),http=require('http'),dns=require('dns'),dgram=require('dgram');",
+  "const r={tcp:null,http:null,dns:null,udp:null};let left=4;",
+  "const fin=(k,v)=>{if(r[k]!==null)return;r[k]=v;if(--left===0){process.stdout.write(JSON.stringify(r));process.exit(0);}};",
+  "setTimeout(()=>{process.stdout.write(JSON.stringify(r));process.exit(0);},1500);",
+  "try{const s=net.connect(80,'127.0.0.1');s.on('error',e=>fin('tcp',String(e.code)));s.on('connect',()=>{fin('tcp','CONNECTED');try{s.destroy()}catch(_){}});}catch(e){fin('tcp','THREW:'+e.code)}",
+  "try{const q=http.get({host:'127.0.0.1',port:80,timeout:1200},()=>fin('http','OK'));q.on('error',e=>fin('http',String(e.code)));q.on('timeout',()=>{fin('http','TIMEOUT');try{q.destroy()}catch(_){}});}catch(e){fin('http','THREW:'+e.code)}",
+  "try{dns.lookup('localhost',(e)=>fin('dns',e?String(e.code):'OK'));}catch(e){fin('dns','THREW:'+e.code)}",
+  "try{const d=dgram.createSocket('udp4');d.on('error',e=>fin('udp',String(e.code)));d.send(Buffer.from('x'),80,'127.0.0.1',()=>{fin('udp','SENT');try{d.close()}catch(_){}});}catch(e){fin('udp','THREW:'+e.code)}",
+].join("");
+const probeDeniesNetwork = (cmd, flags) => {
+  const res = spawnSync(cmd, [...flags, "-e", NET_PROBE], { encoding: "utf8", timeout: 8000, windowsHide: true });
+  try {
+    const r = JSON.parse(String(res.stdout).trim());
+    return r.tcp === "ERR_ACCESS_DENIED" && r.http === "ERR_ACCESS_DENIED" && r.dns === "ERR_ACCESS_DENIED" && r.udp === "ERR_ACCESS_DENIED";
+  } catch {
+    return false;
+  }
+};
+
 test("a memory bomb stops the script's process, and the editor is not taken down", () => {
   assert.throws(
     () => sandbox.runScript({ source: update("const a = []; for (;;) a.push(new Array(200000).fill(1)); return state;"), state: gs.emptyState(), timeoutMs: 2000 }),
@@ -195,35 +218,87 @@ test("a script cannot escape the sandbox through a host function or object const
   }
 });
 
-test("the runner process cannot reach the network under the Node permission model", () => {
-  // Node 26's permission model covers network access: `--permission` without `--allow-net` denies sockets.
-  // The runner is spawned with exactly those flags (see script-sandbox.cjs), so even a sandbox escape
-  // inside the process cannot open a connection.
-  const probe = spawnSync(
-    process.execPath,
-    ["--permission", "-e", "const net=require('net'); const s=net.connect(80,'127.0.0.1'); s.on('error',e=>{console.log(e.code);process.exit(0)}); setTimeout(()=>{console.log('NO_ERROR');process.exit(0)},400);"],
-    { encoding: "utf8", timeout: 5000 }
+test("the script realm exposes no network API and the sandbox never grants network access", () => {
+  // The version-independent isolation boundary: the vm realm the runner executes in has no network or
+  // Node APIs at all, so a gameplay script has no way to open a socket whatever the host Node version.
+  // Probed through the real runner: runnerRun talks to script-runner.cjs directly (bypassing the host's
+  // static source check), so this examines the realm itself rather than the source filter.
+  const out = runnerRun(
+    update("log(JSON.stringify({ fetch: typeof fetch, require: typeof require, process: typeof process, net: typeof net, http: typeof http, dns: typeof dns, dgram: typeof dgram, xmlhttp: typeof XMLHttpRequest, ws: typeof WebSocket })); return state;")
   );
-  assert.equal(probe.stdout.trim(), "ERR_ACCESS_DENIED");
+  assert.equal(out.ok, true, out.error);
+  const realm = JSON.parse(out.logs[0]);
+  assert.ok(Object.keys(realm).length >= 9, "the probe must cover every network entry point");
+  for (const [name, type] of Object.entries(realm)) {
+    assert.equal(type, "undefined", `the sandbox realm must not expose ${name}`);
+  }
+  // The child process is always started under the permission model and is never granted network access.
   const sandboxSource = readFileSync(new URL("../desktop-electron/backend/script-sandbox.cjs", import.meta.url), "utf8");
   assert.match(sandboxSource, /"--permission"/);
   assert.ok(!/--allow-net/.test(sandboxSource.replace(/\/\/.*$/gm, "")), "the sandbox must never pass --allow-net");
 });
 
-test("the sandbox picks a permission-model runtime and reports truthfully whether it denies sockets", () => {
-  // Inside Electron the sandbox prefers a system Node (network permission) and falls back to
-  // Electron's own Node mode with --experimental-permission (no network resource on Electron 33's
-  // Node 20.18), reporting networkIsolated: false in that case.
+test("the permission model denies spawning processes and worker threads from the runner", () => {
+  // Defence in depth beneath the sealed realm: even if code reached Node's module system inside the
+  // runner process, the permission model (started with no --allow-child-process / --allow-worker)
+  // denies spawning a child process and starting a worker thread.
+  const cp = spawnSync(
+    process.execPath,
+    ["--permission", "-e", "try { require('child_process').execSync('echo hi'); console.log('spawned'); } catch (e) { console.log(e.code); }"],
+    { encoding: "utf8", timeout: 10000 }
+  );
+  assert.equal(cp.stdout.trim(), "ERR_ACCESS_DENIED", "child_process spawn must be denied");
+  const wt = spawnSync(
+    process.execPath,
+    ["--permission", "-e", "try { new (require('worker_threads').Worker)(require('node:path').join(process.cwd(), 'winter-no-such-worker.js')); console.log('started'); } catch (e) { console.log(e.code); }"],
+    { encoding: "utf8", timeout: 10000 }
+  );
+  assert.equal(wt.stdout.trim(), "ERR_ACCESS_DENIED", "worker_threads must be denied");
+});
+
+test("the sandbox picks a permission-model runtime and reports socket denial truthfully, not by version", () => {
+  // The permission model's network coverage is runtime-dependent: the `Net` resource only exists in
+  // recent Node (verified on Node 26), while Node 22 LTS, Node 24 and Electron 33's bundled Node 20.18
+  // restrict the file system, child processes and workers but NOT sockets. So this test never guesses
+  // from a version number. It requires runtimeInfo().networkIsolated to equal what the chosen runtime
+  // really does, proven by an independent probe of that exact runtime. The same assertion holds on a
+  // Node that denies sockets and one that does not; a fabricated or version-derived report fails it.
   const info = sandbox.runtimeInfo();
   assert.equal(info.available, true, JSON.stringify(info));
-  assert.ok(["--permission", "--experimental-permission"].includes(info.flag));
+  assert.ok(["--permission", "--experimental-permission"].includes(info.flag), `unexpected permission flag ${info.flag}`);
   assert.match(info.node, /^\d+\.\d+\.\d+/);
-  if (!process.versions.electron) {
-    const [major, minor] = process.versions.node.split(".").map(Number);
-    const nodeHasNetPermission = major >= 24 || (major === 23 && minor >= 4) || (major === 22 && minor >= 13);
-    if (nodeHasNetPermission) {
-      assert.equal(info.networkIsolated, true, `the chosen runtime (${info.runtime} ${info.node}) must really deny sockets`);
+  assert.ok(info.cmd && Array.isArray(info.flags) && info.flags.length > 0, "runtimeInfo must expose the chosen runtime so the report can be checked independently");
+  const reallyDenies = probeDeniesNetwork(info.cmd, info.flags);
+  assert.equal(
+    info.networkIsolated,
+    reallyDenies,
+    `runtimeInfo reported networkIsolated=${info.networkIsolated}, but an independent probe of ${info.cmd} ${info.flags.join(" ")} shows ${reallyDenies}`
+  );
+  // The raw per-entry results must be present and internally consistent with the boolean.
+  if (info.netProbe) {
+    for (const entry of ["tcp", "http", "dns", "udp"]) {
+      assert.ok(entry in info.netProbe, `netProbe must report the ${entry} entry point`);
     }
+    const allDenied = ["tcp", "http", "dns", "udp"].every((k) => info.netProbe[k] === "ERR_ACCESS_DENIED");
+    assert.equal(info.networkIsolated, allDenied, "networkIsolated must be true only when every entry point is denied");
+  }
+});
+
+test("runScript fails closed when network isolation is required but the runtime cannot provide it", () => {
+  // The strict policy for callers that must not run an untrusted script unless the runtime itself
+  // denies sockets. On a runtime that denies sockets the strict run proceeds; on one that cannot, it
+  // refuses instead of silently running an unisolated script. Either way the policy is enforced.
+  const info = sandbox.runtimeInfo();
+  const src = update("state.flags.ran = true; return state;");
+  if (info.networkIsolated) {
+    const out = sandbox.runScript({ source: src, state: gs.emptyState(), requireNetworkIsolation: true });
+    assert.equal(out.state.flags.ran, true, "with network isolation available the strict run must work");
+  } else {
+    assert.throws(
+      () => sandbox.runScript({ source: src, state: gs.emptyState(), requireNetworkIsolation: true }),
+      /cannot deny network access/,
+      "without runtime network denial the strict run must refuse, not run unisolated"
+    );
   }
 });
 

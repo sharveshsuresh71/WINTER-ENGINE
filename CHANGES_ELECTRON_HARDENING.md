@@ -58,11 +58,14 @@ Status: listing and placement VERIFIED by existing tests. The asset browser UI i
 
 ## 6. Script sandbox
 
-> **Update (Dec 2026).** The paragraph below is out of date. Scripts now run under Node's permission model with no
-> network grant: on Node 22.13+ (where the permission model covers network) sockets fail with `ERR_ACCESS_DENIED`
-> (tested on Node 26); Electron 33 bundles Node 20.18 and has no network resource, so when only that runtime is
-> available `runtimeInfo().networkIsolated` reports false. The vm context no longer receives host objects or
-> functions. See `FINAL_COMPLETION_REPORT.md` items 80-84 and `test/electron-gameplay-sandbox.test.js`.
+> **Update (Dec 2026).** The paragraph below is partly out of date. Scripts now run in a sealed vm realm (no host
+> objects or functions, no network API, code generation from strings off) inside a child process under Node's permission
+> model with no network grant. Whether the permission model also denies sockets depends on the runtime: the `Net`
+> permission resource only exists in recent Node (verified on Node 26, where sockets fail with `ERR_ACCESS_DENIED`);
+> Node 22 LTS, Node 24 and Electron 33's bundled Node 20.18 have no network resource, so when only those are available
+> `runtimeInfo().networkIsolated` reports false (probed at run time, never inferred from the version number). The
+> paragraph's original claim that Node 22's permission model has no network switch is correct. See
+> `FINAL_COMPLETION_REPORT.md` and `test/electron-gameplay-sandbox.test.js`.
 
 Status: separate process, time and memory limits VERIFIED (20 tests). Network access NOT restricted,
 and this cannot be fixed inside Node. Node 22's permission model covers files, child processes,
