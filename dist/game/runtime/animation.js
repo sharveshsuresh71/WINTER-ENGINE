@@ -1,0 +1,107 @@
+const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
+const q4 = () => [0, 0, 0, 1];
+export function identityPose() { return { translation: v3(), rotation: q4(), scale: [1, 1, 1] }; }
+function normQ(q) { const l = Math.hypot(...q) || 1; return [q[0] / l, q[1] / l, q[2] / l, q[3] / l]; }
+export function slerp(a, b, t) { let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3], bb = b; if (d < 0) {
+    d = -d;
+    bb = [-b[0], -b[1], -b[2], -b[3]];
+} if (d > 0.9995)
+    return normQ([a[0] + t * (bb[0] - a[0]), a[1] + t * (bb[1] - a[1]), a[2] + t * (bb[2] - a[2]), a[3] + t * (bb[3] - a[3])]); const th = Math.acos(Math.max(-1, Math.min(1, d))), s = Math.sin(th); const x = Math.sin((1 - t) * th) / s, y = Math.sin(t * th) / s; return normQ([a[0] * x + bb[0] * y, a[1] * x + bb[1] * y, a[2] * x + bb[2] * y, a[3] * x + bb[3] * y]); }
+function sample(track, time) {
+    const n = track.path === 'rotation' ? 4 : 3, count = track.times.length;
+    if (!count)
+        return track.path === 'rotation' ? [0, 0, 0, 1] : [0, 0, 0];
+    const stride = track.interpolation === 'CUBICSPLINE' ? n * 3 : n;
+    const valueAt = (key, part) => Array.from(track.values.slice(key * stride + (track.interpolation === 'CUBICSPLINE' ? part * n : 0), key * stride + (track.interpolation === 'CUBICSPLINE' ? (part + 1) * n : n)));
+    if (count === 1 || time <= track.times[0])
+        return valueAt(0, track.interpolation === 'CUBICSPLINE' ? 1 : 0);
+    if (time >= track.times[count - 1])
+        return valueAt(count - 1, track.interpolation === 'CUBICSPLINE' ? 1 : 0);
+    let hi = 1;
+    while (hi < count && track.times[hi] < time)
+        hi++;
+    const lo = hi - 1, dt = track.times[hi] - track.times[lo], u = (time - track.times[lo]) / (dt || 1);
+    const a = valueAt(lo, track.interpolation === 'CUBICSPLINE' ? 1 : 0), b = valueAt(hi, track.interpolation === 'CUBICSPLINE' ? 1 : 0);
+    if (track.interpolation === 'STEP')
+        return a;
+    if (track.interpolation === 'CUBICSPLINE') {
+        const outTangent = valueAt(lo, 2), inTangent = valueAt(hi, 0), u2 = u * u, u3 = u2 * u;
+        const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+        const result = a.map((v, i) => h00 * v + h10 * dt * outTangent[i] + h01 * b[i] + h11 * dt * inTangent[i]);
+        return track.path === 'rotation' ? normQ(result) : result;
+    }
+    if (track.path === 'rotation')
+        return slerp(a, b, u);
+    return a.map((v, i) => v + (b[i] - v) * u);
+}
+export function sampleClip(skeleton, clip, time) { const t = clip.duration > 0 ? (clip.loop === false ? Math.max(0, Math.min(clip.duration, time)) : ((time % clip.duration) + clip.duration) % clip.duration) : 0; const pose = [...skeleton.nodes, ...(skeleton.rootChain ?? [])].map(n => ({ translation: [...n.bindPose.translation], rotation: [...n.bindPose.rotation], scale: [...n.bindPose.scale] })); for (const track of clip.tracks) {
+    const p = pose[track.ancestor ? skeleton.nodes.length + track.node : track.node];
+    if (!p)
+        throw new RangeError(`Animation track references missing node ${track.node}`);
+    const val = sample(track, t);
+    p[track.path] = val;
+} return pose; }
+export function blendPoses(a, b, weight) { if (a.length !== b.length)
+    throw new RangeError('Pose sizes differ'); const t = Math.max(0, Math.min(1, weight)); return a.map((p, i) => { const q = b[i]; return { translation: p.translation.map((v, j) => v + (q.translation[j] - v) * t), rotation: slerp(p.rotation, q.rotation, t), scale: p.scale.map((v, j) => v + (q.scale[j] - v) * t) }; }); }
+export function poseMatrices(skeleton, jointPose) {
+    const chain = skeleton.rootChain ?? []; // A joint-only pose means the ancestors stay at their bind pose.
+    const pose = jointPose.length === skeleton.nodes.length && chain.length ? [...jointPose, ...chain.map(c => c.bindPose)] : jointPose;
+    if (pose.length !== skeleton.nodes.length + chain.length)
+        throw new RangeError('Pose does not match skeleton');
+    const local = (p) => { const [x, y, z, w] = p.rotation, [sx, sy, sz] = p.scale; return new Float32Array([(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0, 2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0, 2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, p.translation[0], p.translation[1], p.translation[2], 1]); };
+    // Ancestor chain: world of each chain node, then the product top-to-nearest is the root transform for every root joint.
+    let chainRoot;
+    for (let k = 0; k < chain.length; k++) {
+        const m = local(pose[skeleton.nodes.length + k]);
+        chainRoot = chainRoot ? mul4(chainRoot, m) : m;
+    }
+    const world = [];
+    for (let i = 0; i < skeleton.nodes.length; i++) {
+        const n = skeleton.nodes[i], l = local(pose[i]);
+        if (n.parent < 0)
+            world[i] = chainRoot ? mul4(chainRoot, l) : l;
+        else {
+            const parent = world[n.parent];
+            if (!parent)
+                throw new Error('Skeleton nodes must be parent-before-child');
+            world[i] = mul4(parent, l);
+        }
+    }
+    return world;
+}
+function mul4(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++)
+    for (let r = 0; r < 4; r++)
+        for (let k = 0; k < 4; k++)
+            o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; }
+export class AnimationMixer {
+    constructor(skeleton) {
+        this.skeleton = skeleton;
+        this.time = 0;
+        this.nextTime = 0;
+        this.fade = 0;
+        this.fadeDuration = 0;
+    }
+    play(clip, fadeSeconds = 0) { if (!this.current || fadeSeconds <= 0) {
+        this.current = clip;
+        this.next = undefined;
+        this.fade = 0;
+        this.fadeDuration = 0;
+        this.time = 0;
+    }
+    else {
+        this.next = clip;
+        this.fade = 0;
+        this.fadeDuration = fadeSeconds;
+        this.nextTime = 0;
+    } }
+    update(dt) { if (!this.current)
+        return [...this.skeleton.nodes, ...(this.skeleton.rootChain ?? [])].map(n => n.bindPose); const step = Math.max(0, dt); this.time += step; const a = sampleClip(this.skeleton, this.current, this.time); if (!this.next)
+        return a; this.nextTime += step; this.fade += step; const b = sampleClip(this.skeleton, this.next, this.nextTime); const out = blendPoses(a, b, this.fade / Math.max(this.fadeDuration, 1e-6)); if (this.fade >= this.fadeDuration) {
+        this.current = this.next;
+        this.time = this.nextTime;
+        this.next = undefined;
+        this.nextTime = 0;
+    } return out; }
+}
+/** Produces the joint palette expected by the renderer: joint world matrix × inverse bind matrix. */
+export function buildSkinPalette(skeleton, pose) { const worlds = poseMatrices(skeleton, pose); return worlds.map((world, i) => skeleton.inverseBindMatrices?.[i] ? mul4(world, skeleton.inverseBindMatrices[i]) : world); }

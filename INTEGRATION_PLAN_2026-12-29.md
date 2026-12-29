@@ -8,7 +8,44 @@ library level but not wired into the real editor/gameplay/export workflow; **DON
 Baseline before any change: `npm test` → 852 tests, 839 pass, **0 fail**, 13 skip (Node 22.24.0, the
 CI runtime). Browser suite → 67/67, 0 skip (116.6 s).
 
-**Current:** `npm test` → **905 tests, 892 pass, 0 fail, 13 skip**.
+**Current:** `npm test` → **907 tests, 894 pass, 0 fail, 13 skip**; browser suite **67/67, 0 fail, 0 skip**.
+
+> Reconciling the two test totals the audit flagged: CI reports 905 total / **902 pass** / **3 skip**,
+> this machine reports 905 total / **892 pass** / **13 skip**. The difference is the 10 symlink-escape
+> security tests, which are skipped locally (no Developer Mode) and run and pass on CI: 892 + 10 = 902,
+> 13 − 10 = 3. Same suite, same commit — environment-gated skips, not a counting error.
+
+---
+
+## Commit `2c1701c` follow-up — inspector now writes through the validated command path
+
+**Proven defect.** `desktop/ui/app.js` let the user pick a skeleton without a clip and wrote
+`{ skeleton, clip: "" }`, and clearing a dropdown wrote `skeleton: null`. `project.cjs`
+`validateAnimation` requires **both** to be non-empty `assets/*.ozz` strings, so the editor could
+produce a project that **could not be saved**. Reproduced through the real backend:
+`project.saveScene` throws `ProjectError: empty or NUL path` from `safeRelative` ← `validateAnimation`
+← `validateScene`. Regression tests added for both shapes.
+
+**Fix.**
+- `app.js` now imports `scene-commands.js` and routes inspector edits through it via a new
+  `commitEdit(label, result)` helper. A refused command leaves the scene untouched, restores the
+  inspector and logs why — instead of mutating the live entity first and discovering the problem never.
+- The animation dropdowns now require **both** a skeleton and a clip; a half-picked animation is
+  refused with a message and the controls snap back. Clearing both removes the component rather than
+  writing `null` into a validated field.
+- Clearing the mesh removes the field, and removes the animation with it (the backend requires a mesh
+  on an animated entity) instead of leaving a dangling reference.
+- `setMesh` was tightened to require an `assets/` prefix, which the backend does **not** require —
+  relaxed to mirror `safeRelative` exactly, so the command layer cannot refuse a mesh the backend accepts.
+
+**Still direct (but producing backend-valid values):** the asset-drop handler, constraint authoring
+(validated by `constraints.js`), body/character fields (guarded by `positive()`/`nonNegative()`),
+entity name (validated 1–128), audio and enemy components (not validated by the backend). Converting
+these is worth doing for consistency, but they are not currently able to produce an unsavable scene.
+
+**Verification gap, stated plainly:** `app.js` is a browser module with no unit-test coverage, so the
+inspector routing is verified by syntax check, the browser suite (67/67) and the command-layer tests —
+not by a test that drives the real inspector in a browser. That is the next test worth writing.
 
 ---
 

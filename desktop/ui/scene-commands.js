@@ -129,8 +129,14 @@ function applyField(scene, id, type, data) {
 export function setMesh(scene, id, path) {
   const i = findIndex(scene, id);
   if (i < 0) return fail(`entity ${id} does not exist`);
-  const err = assetPath(path, ["glb", "gltf"], "mesh");
-  if (err) return fail(err);
+  // project.cjs only requires a mesh to be a safe relative path (validateScene: `if (e.mesh)
+  // safeRelative(e.mesh)`); it does not force it under assets/. Requiring assets/ here would refuse
+  // a mesh the backend accepts, so the rule is mirrored rather than tightened.
+  if (typeof path !== "string" || !path.trim()) return fail("mesh must be a non-empty path");
+  if (path.includes("..")) return fail("mesh must be a project-relative path");
+  if (/^[a-zA-Z]:|^\//.test(path) || path.includes("\\")) return fail("mesh must be a project-relative path with forward slashes");
+  const ext = path.split(".").pop().toLowerCase();
+  if (!["glb", "gltf"].includes(ext)) return fail("mesh must end in .glb or .gltf");
   const next = clone(scene);
   next.entities[i].mesh = path;
   return { ok: true, scene: next };

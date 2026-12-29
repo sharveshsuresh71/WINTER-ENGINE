@@ -1,0 +1,7174 @@
+/** This file must only contain pure code and pure imports */
+import { Tools } from "./Misc/tools.pure";
+import { TimingTools, _RetryWithInterval } from "./Misc/timingTools";
+import { PrecisionDate } from "./Misc/precisionDate";
+import { Observable } from "./Misc/observable.pure";
+import { SmartArrayNoDuplicate, SmartArray } from "./Misc/smartArray";
+import { StringDictionary } from "./Misc/stringDictionary";
+import { Tags } from "./Misc/tags";
+import { Vector2, Vector3, Vector4, Matrix } from "./Maths/math.vector.pure";
+import { ImageProcessingConfiguration } from "./Materials/imageProcessingConfiguration.pure";
+import { UniformBuffer } from "./Materials/uniformBuffer";
+import { PickingInfo } from "./Collisions/pickingInfo";
+import { ActionEvent } from "./Actions/actionEvent";
+import { PostProcessManager } from "./PostProcesses/postProcessManager";
+import { AddSceneUboUniforms } from "./Materials/sceneUniformBuffer.functions";
+import { FloatingOriginCurrentScene, OverrideMatrixFunctions, ResetMatrixFunctions } from "./Materials/floatingOriginMatrixOverrides";
+import { RenderingManager } from "./Rendering/renderingManager";
+import { SceneComponentConstants, Stage, } from "./sceneComponent";
+import { Constants } from "./Engines/constants";
+import { IsWindowObjectExist } from "./Misc/domManagement";
+import { EngineStore } from "./Engines/engineStore";
+import { _WarnImport, _IsSideEffectImplemented, _MissingSideEffect, _MissingSideEffectProperty } from "./Misc/devTools";
+import { InputManager } from "./Inputs/scene.inputManager";
+import { PerfCounter } from "./Misc/perfCounter";
+import { Color4, Color3 } from "./Maths/math.color.pure";
+import { Frustum } from "./Maths/math.frustum";
+import { UniqueIdGenerator } from "./Misc/uniqueIdGenerator";
+import { ReadFile, RequestFile, LoadFile } from "./Misc/fileTools.pure";
+import { LightConstants } from "./Lights/lightConstants";
+import { _ObserveArray } from "./Misc/arrayTools";
+import { PointerPickingConfiguration } from "./Inputs/pointerPickingConfiguration";
+import { Logger } from "./Misc/logger";
+import { BoundingInfo } from "./Culling/boundingInfo";
+import { RegisterClass } from "./Misc/typeStore";
+// Defining Temps for the file to avoid misuse of shared TmpVectors
+const TempVect1 = /*#__PURE__*/ new Vector4();
+const TempVect2 = /*#__PURE__*/ new Vector4();
+// Observer masks of the waiters added by executeWhenReady in onReadyObservable. The observers added directly keep the default mask
+const OrdinaryWaiterMask = 1 << 29;
+const RenderTargetsWaiterMask = 1 << 30;
+/**
+ * Define how the scene should favor performance over ease of use
+ */
+export var ScenePerformancePriority;
+(function (ScenePerformancePriority) {
+    /** Default mode. No change. Performance will be treated as less important than backward compatibility */
+    ScenePerformancePriority[ScenePerformancePriority["BackwardCompatible"] = 0] = "BackwardCompatible";
+    /** Some performance options will be turned on trying to strike a balance between perf and ease of use */
+    ScenePerformancePriority[ScenePerformancePriority["Intermediate"] = 1] = "Intermediate";
+    /** Performance will be top priority */
+    ScenePerformancePriority[ScenePerformancePriority["Aggressive"] = 2] = "Aggressive";
+})(ScenePerformancePriority || (ScenePerformancePriority = {}));
+/**
+ * Represents a scene to be rendered by the engine.
+ * @see https://doc.babylonjs.com/features/featuresDeepDive/scene
+ */
+export class Scene {
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Factory used to create the default material.
+     * @param scene The scene to create the material for
+     * @returns The default material
+     */
+    static DefaultMaterialFactory(scene) {
+        throw _WarnImport("StandardMaterial");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Factory used to create the a collision coordinator.
+     * @returns The collision coordinator
+     */
+    static CollisionCoordinatorFactory() {
+        throw _WarnImport("DefaultCollisionCoordinator");
+    }
+    /**
+     * Executes a synchronous action without allowing it to weaken an existing entity-collection block.
+     * @param blockEntityCollection whether the action requires entity collection to be blocked
+     * @param action the action to execute
+     * @returns the action result
+     * @internal
+     */
+    _executeWithBlockedEntityCollection(blockEntityCollection, action) {
+        const previousBlockEntityCollection = this._blockEntityCollection;
+        this._blockEntityCollection = previousBlockEntityCollection || blockEntityCollection;
+        try {
+            return action();
+        }
+        finally {
+            this._blockEntityCollection = previousBlockEntityCollection;
+        }
+    }
+    /**
+     * Defines the color used to clear the render buffer (Default is (0.2, 0.2, 0.3, 1.0))
+     */
+    get clearColor() {
+        return this._clearColor;
+    }
+    set clearColor(value) {
+        if (value !== this._clearColor) {
+            this._clearColor = value;
+            this.onClearColorChangedObservable.notifyObservers(this._clearColor);
+        }
+    }
+    /**
+     * Default image processing configuration used either in the rendering
+     * Forward main pass or through the imageProcessingPostProcess if present.
+     * As in the majority of the scene they are the same (exception for multi camera),
+     * this is easier to reference from here than from all the materials and post process.
+     *
+     * No setter as we it is a shared configuration, you can set the values instead.
+     */
+    get imageProcessingConfiguration() {
+        return this._imageProcessingConfiguration;
+    }
+    /**
+     * Gets or sets a value indicating how to treat performance relatively to ease of use and backward compatibility
+     */
+    get performancePriority() {
+        return this._performancePriority;
+    }
+    set performancePriority(value) {
+        if (value === this._performancePriority) {
+            return;
+        }
+        this._performancePriority = value;
+        switch (value) {
+            case 0 /* ScenePerformancePriority.BackwardCompatible */:
+                this.skipFrustumClipping = false;
+                this._renderingManager.maintainStateBetweenFrames = false;
+                this.skipPointerMovePicking = false;
+                this.autoClear = true;
+                break;
+            case 1 /* ScenePerformancePriority.Intermediate */:
+                this.skipFrustumClipping = false;
+                this._renderingManager.maintainStateBetweenFrames = false;
+                this.skipPointerMovePicking = true;
+                this.autoClear = false;
+                break;
+            case 2 /* ScenePerformancePriority.Aggressive */:
+                this.skipFrustumClipping = true;
+                this._renderingManager.maintainStateBetweenFrames = true;
+                this.skipPointerMovePicking = true;
+                this.autoClear = false;
+                break;
+        }
+        this.onScenePerformancePriorityChangedObservable.notifyObservers(value);
+    }
+    /**
+     * Gets or sets a boolean indicating if all rendering must be done in wireframe
+     */
+    set forceWireframe(value) {
+        if (this._forceWireframe === value) {
+            return;
+        }
+        this._forceWireframe = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_MiscDirtyFlag);
+    }
+    get forceWireframe() {
+        return this._forceWireframe;
+    }
+    /**
+     * Gets or sets a boolean indicating if we should skip the frustum clipping part of the active meshes selection
+     */
+    set skipFrustumClipping(value) {
+        if (this._skipFrustumClipping === value) {
+            return;
+        }
+        this._skipFrustumClipping = value;
+    }
+    get skipFrustumClipping() {
+        return this._skipFrustumClipping;
+    }
+    /**
+     * Gets or sets a boolean indicating if all rendering must be done in point cloud
+     */
+    set forcePointsCloud(value) {
+        if (this._forcePointsCloud === value) {
+            return;
+        }
+        this._forcePointsCloud = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_MiscDirtyFlag);
+    }
+    get forcePointsCloud() {
+        return this._forcePointsCloud;
+    }
+    /**
+     * Texture used in all pbr material as the reflection texture.
+     * As in the majority of the scene they are the same (exception for multi room and so on),
+     * this is easier to reference from here than from all the materials.
+     */
+    get environmentTexture() {
+        return this._environmentTexture;
+    }
+    /**
+     * Texture used in all pbr material as the reflection texture.
+     * As in the majority of the scene they are the same (exception for multi room and so on),
+     * this is easier to set here than in all the materials.
+     */
+    set environmentTexture(value) {
+        if (this._environmentTexture === value) {
+            return;
+        }
+        this._environmentTexture = value;
+        this.onEnvironmentTextureChangedObservable.notifyObservers(value);
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_TextureDirtyFlag);
+    }
+    /**
+     * @returns all meshes, lights, cameras, transformNodes and bones
+     */
+    getNodes() {
+        let nodes = [];
+        nodes = nodes.concat(this.meshes);
+        nodes = nodes.concat(this.lights);
+        nodes = nodes.concat(this.cameras);
+        nodes = nodes.concat(this.transformNodes); // dummies
+        for (const skeleton of this.skeletons) {
+            nodes = nodes.concat(skeleton.bones);
+        }
+        return nodes;
+    }
+    /**
+     * Gets or sets the animation properties override
+     */
+    get animationPropertiesOverride() {
+        return this._animationPropertiesOverride;
+    }
+    set animationPropertiesOverride(value) {
+        this._animationPropertiesOverride = value;
+    }
+    /** Sets a function to be executed when this scene is disposed. */
+    set onDispose(callback) {
+        if (this._onDisposeObserver) {
+            this.onDisposeObservable.remove(this._onDisposeObserver);
+        }
+        this._onDisposeObserver = this.onDisposeObservable.add(callback);
+    }
+    /** Sets a function to be executed before rendering this scene */
+    set beforeRender(callback) {
+        if (this._onBeforeRenderObserver) {
+            this.onBeforeRenderObservable.remove(this._onBeforeRenderObserver);
+        }
+        if (callback) {
+            this._onBeforeRenderObserver = this.onBeforeRenderObservable.add(callback);
+        }
+    }
+    /** Sets a function to be executed after rendering this scene */
+    set afterRender(callback) {
+        if (this._onAfterRenderObserver) {
+            this.onAfterRenderObservable.remove(this._onAfterRenderObserver);
+        }
+        if (callback) {
+            this._onAfterRenderObserver = this.onAfterRenderObservable.add(callback);
+        }
+    }
+    /** Sets a function to be executed before rendering a camera*/
+    set beforeCameraRender(callback) {
+        if (this._onBeforeCameraRenderObserver) {
+            this.onBeforeCameraRenderObservable.remove(this._onBeforeCameraRenderObserver);
+        }
+        this._onBeforeCameraRenderObserver = this.onBeforeCameraRenderObservable.add(callback);
+    }
+    /** Sets a function to be executed after rendering a camera*/
+    set afterCameraRender(callback) {
+        if (this._onAfterCameraRenderObserver) {
+            this.onAfterCameraRenderObservable.remove(this._onAfterCameraRenderObserver);
+        }
+        this._onAfterCameraRenderObserver = this.onAfterCameraRenderObservable.add(callback);
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer down event
+     */
+    get pointerDownPredicate() {
+        return this._pointerPickingConfiguration.pointerDownPredicate;
+    }
+    set pointerDownPredicate(value) {
+        this._pointerPickingConfiguration.pointerDownPredicate = value;
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer up event
+     */
+    get pointerUpPredicate() {
+        return this._pointerPickingConfiguration.pointerUpPredicate;
+    }
+    set pointerUpPredicate(value) {
+        this._pointerPickingConfiguration.pointerUpPredicate = value;
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer move event
+     */
+    get pointerMovePredicate() {
+        return this._pointerPickingConfiguration.pointerMovePredicate;
+    }
+    set pointerMovePredicate(value) {
+        this._pointerPickingConfiguration.pointerMovePredicate = value;
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer down event
+     */
+    get pointerDownFastCheck() {
+        return this._pointerPickingConfiguration.pointerDownFastCheck;
+    }
+    set pointerDownFastCheck(value) {
+        this._pointerPickingConfiguration.pointerDownFastCheck = value;
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer up event
+     */
+    get pointerUpFastCheck() {
+        return this._pointerPickingConfiguration.pointerUpFastCheck;
+    }
+    set pointerUpFastCheck(value) {
+        this._pointerPickingConfiguration.pointerUpFastCheck = value;
+    }
+    /**
+     * Gets or sets a predicate used to select candidate meshes for a pointer move event
+     */
+    get pointerMoveFastCheck() {
+        return this._pointerPickingConfiguration.pointerMoveFastCheck;
+    }
+    set pointerMoveFastCheck(value) {
+        this._pointerPickingConfiguration.pointerMoveFastCheck = value;
+    }
+    /**
+     * Gets or sets a boolean indicating if the user want to entirely skip the picking phase when a pointer move event occurs.
+     */
+    get skipPointerMovePicking() {
+        return this._pointerPickingConfiguration.skipPointerMovePicking;
+    }
+    set skipPointerMovePicking(value) {
+        this._pointerPickingConfiguration.skipPointerMovePicking = value;
+    }
+    /**
+     * Gets or sets a boolean indicating if the user want to entirely skip the picking phase when a pointer down event occurs.
+     */
+    get skipPointerDownPicking() {
+        return this._pointerPickingConfiguration.skipPointerDownPicking;
+    }
+    set skipPointerDownPicking(value) {
+        this._pointerPickingConfiguration.skipPointerDownPicking = value;
+    }
+    /**
+     * Gets or sets a boolean indicating if the user want to entirely skip the picking phase when a pointer up event occurs.  Off by default.
+     */
+    get skipPointerUpPicking() {
+        return this._pointerPickingConfiguration.skipPointerUpPicking;
+    }
+    set skipPointerUpPicking(value) {
+        this._pointerPickingConfiguration.skipPointerUpPicking = value;
+    }
+    /**
+     * Gets or sets whether to pick on demand for `POINTERUP` observers after a drag. Defaults to false.
+     * When enabled, the first read of `PointerInfo.pickInfo` uses the coordinates and picking camera from the release, with the scene state at the time of the read.
+     * Clicks, legacy callbacks, and releases with registered actions or pointer-up stages keep their existing picking behavior.
+     * `skipPointerUpPicking` takes precedence.
+     */
+    get lazyPointerUpPicking() {
+        return this._pointerPickingConfiguration.lazyPointerUpPicking;
+    }
+    set lazyPointerUpPicking(value) {
+        this._pointerPickingConfiguration.lazyPointerUpPicking = value;
+    }
+    /**
+     * Gets the pointer coordinates without any translation (ie. straight out of the pointer event)
+     */
+    get unTranslatedPointer() {
+        return this._inputManager.unTranslatedPointer;
+    }
+    /**
+     * Gets or sets the distance in pixel that you have to move to prevent some events. Default is 10 pixels
+     */
+    static get DragMovementThreshold() {
+        return InputManager.DragMovementThreshold;
+    }
+    static set DragMovementThreshold(value) {
+        InputManager.DragMovementThreshold = value;
+    }
+    /**
+     * Time in milliseconds to wait to raise long press events if button is still pressed. Default is 500 ms
+     */
+    static get LongPressDelay() {
+        return InputManager.LongPressDelay;
+    }
+    static set LongPressDelay(value) {
+        InputManager.LongPressDelay = value;
+    }
+    /**
+     * Time in milliseconds to wait to raise long press events if button is still pressed. Default is 300 ms
+     */
+    static get DoubleClickDelay() {
+        return InputManager.DoubleClickDelay;
+    }
+    static set DoubleClickDelay(value) {
+        InputManager.DoubleClickDelay = value;
+    }
+    /** If you need to check double click without raising a single click at first click, enable this flag */
+    static get ExclusiveDoubleClickMode() {
+        return InputManager.ExclusiveDoubleClickMode;
+    }
+    static set ExclusiveDoubleClickMode(value) {
+        InputManager.ExclusiveDoubleClickMode = value;
+    }
+    /**
+     * Gets the current eye position in order of forcedViewPosition, activeCamera world position, Vector3.ZeroReadOnly
+     */
+    get _eyePosition() {
+        return this._forcedViewPosition ?? this.activeCamera?.globalPosition ?? Vector3.ZeroReadOnly;
+    }
+    /**
+     * Bind the current view position to an effect.
+     * @param effect The effect to be bound
+     * @param variableName name of the shader variable that will hold the eye position
+     * @param isVector3 true to indicates that variableName is a Vector3 and not a Vector4
+     * @returns the computed eye position in a temp vector, caller can copy values as needed
+     */
+    bindEyePosition(effect, variableName = "vEyePosition", isVector3 = false) {
+        const eyePosition = this._eyePosition;
+        const invertNormal = this.useRightHandedSystem === (this._mirroredCameraPosition != null);
+        const offset = this.floatingOriginOffset;
+        const eyePos = TempVect1.set(eyePosition.x, eyePosition.y, eyePosition.z, invertNormal ? -1 : 1);
+        const offsetEyePos = eyePos.subtractFromFloatsToRef(offset.x, offset.y, offset.z, 0, TempVect2);
+        if (effect) {
+            if (isVector3) {
+                effect.setFloat3(variableName, offsetEyePos.x, offsetEyePos.y, offsetEyePos.z);
+            }
+            else {
+                effect.setVector4(variableName, offsetEyePos);
+            }
+        }
+        // Return the non-offset position
+        return eyePos;
+    }
+    /**
+     * @internal
+     * Binds the viewport the pass renders to, without a scene UBO (see finalizeSceneUbo)
+     * @param effect the effect to bind the viewport to
+     */
+    _bindViewportInfo(effect) {
+        const viewport = this._engine._getViewportInFragmentCoordinates();
+        effect.setFloat4("viewportInfo", viewport.x, viewport.y, 1 / viewport.width, 1 / viewport.height);
+    }
+    /**
+     * Update the scene ubo before it can be used in rendering processing
+     * @returns the scene UniformBuffer
+     */
+    finalizeSceneUbo() {
+        const ubo = this.getSceneUniformBuffer();
+        const eyePosition = this.bindEyePosition(null);
+        const offset = this.floatingOriginOffset;
+        const camera = this._activeCamera;
+        // With multiview, both eyes render in one draw and the views are those of the camera's rig: each eye sees from its own position
+        // (view direction, reflections, refraction). A forced view position applies to both.
+        const stereo = this._transformIsStereo;
+        const eyes = stereo && camera && camera._rigCameras.length >= 2 ? camera._rigCameras : null;
+        const left = eyes && !this._forcedViewPosition ? eyes[0].globalPosition : eyePosition;
+        ubo.updateFloat4("vEyePosition", left.x - offset.x, left.y - offset.y, left.z - offset.z, eyePosition.w);
+        if (stereo) {
+            const right = eyes && !this._forcedViewPosition ? eyes[1].globalPosition : eyePosition;
+            ubo.updateFloat4("vEyePositionR", right.x - offset.x, right.y - offset.y, right.z - offset.z, eyePosition.w);
+        }
+        // The viewport the pass renders to: what is indexed by the position of a fragment on the screen (noise, vignette) is indexed
+        // relative to it, to be the same at the same place in each viewport (eyes side by side in a framebuffer)
+        const viewport = this._engine._getViewportInFragmentCoordinates();
+        ubo.updateFloat4("viewportInfo", viewport.x, viewport.y, 1 / viewport.width, 1 / viewport.height);
+        // The temporal data of the view, read by WGSL shaders only (WebGPU): the camera's view-projection in the previous frame and the TAA jitter.
+        // A pass that does not render the camera's view (shadow map, mirror, probe face) gets no camera motion and no jitter.
+        if (this._engine.isWebGPU) {
+            const leftCamera = eyes ? eyes[0] : camera;
+            const cameraView = leftCamera && this._viewMatrix === leftCamera._computedViewMatrix ? leftCamera : null;
+            ubo.updateMatrix("previousViewProjection", cameraView ? this._getPreviousViewProjection(cameraView, this._transformMatrix) : this._transformMatrix);
+            if (stereo) {
+                const rightView = eyes && this._viewMatrixR === eyes[1]._computedViewMatrix ? eyes[1] : null;
+                ubo.updateMatrix("previousViewProjectionR", rightView ? this._getPreviousViewProjection(rightView, this._transformMatrixR) : this._transformMatrixR);
+            }
+            const jitter = cameraView ? this._getTaaJitter(cameraView) : Vector2.ZeroReadOnly;
+            ubo.updateFloat2("taaJitter", jitter.x, jitter.y);
+        }
+        ubo.update();
+        return ubo;
+    }
+    /**
+     * Gets the camera's view-projection of the previous frame in the current pass, advancing the history on its first use in a frame.
+     * It starts again when the camera did not render in that pass in the previous frame.
+     * @param camera the camera whose view is being rendered
+     * @param transform the camera's view-projection in the current frame
+     * @returns the previous view-projection
+     */
+    _getPreviousViewProjection(camera, transform) {
+        const frameId = this._engine.frameId;
+        const histories = camera._viewHistories;
+        const history = histories.get(this._viewPassId);
+        if (this._viewHistoryIsReadOnly) {
+            return history && history.frameId === frameId ? history.previous : transform;
+        }
+        if (!history) {
+            // the first render of the camera in this pass: drop the histories of the passes it stopped rendering in
+            histories.forEach((other, passId) => {
+                if (other.frameId < frameId - 1) {
+                    histories.delete(passId);
+                }
+            });
+            const started = { previous: transform.clone(), current: transform.clone(), frameId, seeded: true };
+            histories.set(this._viewPassId, started);
+            return started.previous;
+        }
+        if (history.frameId < frameId - 1) {
+            // the camera did not render in this pass in the previous frame (a refresh rate, a camera switch): start again, in the same matrices
+            history.previous.copyFrom(transform);
+            history.current.copyFrom(transform);
+            history.frameId = frameId;
+            history.seeded = true;
+        }
+        else if (history.frameId !== frameId) {
+            history.previous.copyFrom(history.current);
+            history.current.copyFrom(transform);
+            history.frameId = frameId;
+            history.seeded = false;
+        }
+        else if (history.current.updateFlag !== transform.updateFlag) {
+            // the transform changed within the pass (camera moved, or the target's aspect ratio applied); a history seeded in this
+            // frame has no rendered view before it, so both follow the final view
+            history.current.copyFrom(transform);
+            if (history.seeded) {
+                history.previous.copyFrom(transform);
+            }
+        }
+        return history.previous;
+    }
+    /**
+     * Gets the TAA jitter of a camera's view, from the scene's TAA material manager. A TAA post-process computes it for each of its cameras, and
+     * the views of that camera (each eye of a rig) get it. With the prepass, it computes it after the draws of its frame: the jitter applies until
+     * the end of the next frame. The jitter of a manager used on its own applies to every camera's view.
+     * @param camera the camera whose view is being rendered
+     * @returns the jitter, in clip space
+     */
+    _getTaaJitter(camera) {
+        const manager = this._taaMaterialManager;
+        if (!manager?.isEnabled) {
+            return Vector2.ZeroReadOnly;
+        }
+        return manager._getCameraJitter(camera, this._engine.frameId);
+    }
+    /**
+     * Gets or sets a boolean indicating if the scene must use right-handed coordinates system
+     */
+    set useRightHandedSystem(value) {
+        if (this._useRightHandedSystem === value) {
+            return;
+        }
+        this._useRightHandedSystem = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_MiscDirtyFlag);
+    }
+    get useRightHandedSystem() {
+        return this._useRightHandedSystem;
+    }
+    /**
+     * Sets the step Id used by deterministic lock step
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/advanced_animations#deterministic-lockstep
+     * @param newStepId defines the step Id
+     */
+    setStepId(newStepId) {
+        this._currentStepId = newStepId;
+    }
+    /**
+     * Gets the step Id used by deterministic lock step
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/advanced_animations#deterministic-lockstep
+     * @returns the step Id
+     */
+    getStepId() {
+        return this._currentStepId;
+    }
+    /**
+     * Gets the internal step used by deterministic lock step
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/advanced_animations#deterministic-lockstep
+     * @returns the internal step
+     */
+    getInternalStep() {
+        return this._currentInternalStep;
+    }
+    /**
+     * Gets or sets a boolean indicating if fog is enabled on this scene
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+     * (Default is true)
+     */
+    set fogEnabled(value) {
+        if (this._fogEnabled === value) {
+            return;
+        }
+        this._fogEnabled = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_MiscDirtyFlag);
+    }
+    get fogEnabled() {
+        return this._fogEnabled;
+    }
+    /**
+     * Gets or sets the fog mode to use
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+     * | mode | value |
+     * | --- | --- |
+     * | FOGMODE_NONE | 0 |
+     * | FOGMODE_EXP | 1 |
+     * | FOGMODE_EXP2 | 2 |
+     * | FOGMODE_LINEAR | 3 |
+     */
+    set fogMode(value) {
+        if (this._fogMode === value) {
+            return;
+        }
+        this._fogMode = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_MiscDirtyFlag);
+    }
+    get fogMode() {
+        return this._fogMode;
+    }
+    /**
+     * Flag indicating that the frame buffer binding is handled by another component
+     */
+    get prePass() {
+        return !!this.prePassRenderer && this.prePassRenderer.defaultRT.enabled && !this.prePassRenderer._sceneTargetSuspended;
+    }
+    /**
+     * Flag indicating if we need to store previous matrices when rendering.
+     * Setting it directly controls the manual requirement; renderers can independently request previous matrices.
+     */
+    get needsPreviousWorldMatrices() {
+        return this._needsPreviousWorldMatrices;
+    }
+    set needsPreviousWorldMatrices(value) {
+        this._manualPreviousWorldMatrices = value;
+        this._needsPreviousWorldMatrices = value || this._previousWorldMatricesOwners.size > 0;
+    }
+    /**
+     * @internal
+     * @param owner The renderer or frame graph requesting previous world matrices
+     * @param required Whether that owner still needs previous world matrices
+     */
+    _setPreviousWorldMatricesRequired(owner, required) {
+        if (required) {
+            this._previousWorldMatricesOwners.add(owner);
+        }
+        else {
+            this._previousWorldMatricesOwners.delete(owner);
+        }
+        this._needsPreviousWorldMatrices = this._manualPreviousWorldMatrices || this._previousWorldMatricesOwners.size > 0;
+    }
+    /**
+     * Gets or sets a boolean indicating if shadows are enabled on this scene
+     */
+    set shadowsEnabled(value) {
+        if (this._shadowsEnabled === value) {
+            return;
+        }
+        this._shadowsEnabled = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
+    }
+    get shadowsEnabled() {
+        return this._shadowsEnabled;
+    }
+    /**
+     * Gets or sets a boolean indicating if lights are enabled on this scene
+     */
+    set lightsEnabled(value) {
+        if (this._lightsEnabled === value) {
+            return;
+        }
+        this._lightsEnabled = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_LightDirtyFlag);
+    }
+    get lightsEnabled() {
+        return this._lightsEnabled;
+    }
+    /** All of the active cameras added to this scene. */
+    get activeCameras() {
+        return this._activeCameras;
+    }
+    set activeCameras(cameras) {
+        if (this._unObserveActiveCameras) {
+            this._unObserveActiveCameras();
+            this._unObserveActiveCameras = null;
+        }
+        if (cameras) {
+            this._unObserveActiveCameras = _ObserveArray(cameras, () => {
+                this.onActiveCamerasChanged.notifyObservers(this);
+            });
+        }
+        this._activeCameras = cameras;
+    }
+    /** Gets or sets the current active camera */
+    get activeCamera() {
+        return this._activeCamera;
+    }
+    set activeCamera(value) {
+        if (value === this._activeCamera) {
+            return;
+        }
+        this._activeCamera = value;
+        this.onActiveCameraChanged.notifyObservers(this);
+    }
+    /** @internal */
+    get _hasDefaultMaterial() {
+        return Scene.DefaultMaterialFactory !== Scene._OriginalDefaultMaterialFactory;
+    }
+    /** The default material used on meshes when no material is affected */
+    get defaultMaterial() {
+        if (!this._defaultMaterial) {
+            this._defaultMaterial = Scene.DefaultMaterialFactory(this);
+        }
+        return this._defaultMaterial;
+    }
+    /** The default material used on meshes when no material is affected */
+    set defaultMaterial(value) {
+        this._defaultMaterial = value;
+    }
+    /**
+     * Gets or sets a boolean indicating if textures are enabled on this scene
+     */
+    set texturesEnabled(value) {
+        if (this._texturesEnabled === value) {
+            return;
+        }
+        this._texturesEnabled = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_TextureDirtyFlag);
+    }
+    get texturesEnabled() {
+        return this._texturesEnabled;
+    }
+    /**
+     * Gets or sets the frame graph used to render the scene. If set, the scene will use the frame graph to render the scene instead of the default render loop.
+     */
+    get frameGraph() {
+        return this._frameGraph;
+    }
+    set frameGraph(value) {
+        if (this._frameGraph) {
+            this._frameGraph = value;
+            if (!value) {
+                this.customRenderFunction = this._currentCustomRenderFunction;
+            }
+            return;
+        }
+        this._frameGraph = value;
+        if (value) {
+            this._currentCustomRenderFunction = this.customRenderFunction;
+            this.customRenderFunction = this._renderWithFrameGraph;
+            this.activeCamera = null;
+        }
+    }
+    /**
+     * Gets or sets a boolean indicating if skeletons are enabled on this scene
+     */
+    set skeletonsEnabled(value) {
+        if (this._skeletonsEnabled === value) {
+            return;
+        }
+        this._skeletonsEnabled = value;
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_AttributesDirtyFlag);
+    }
+    get skeletonsEnabled() {
+        return this._skeletonsEnabled;
+    }
+    /** @internal */
+    get collisionCoordinator() {
+        if (!this._collisionCoordinator) {
+            this._collisionCoordinator = Scene.CollisionCoordinatorFactory();
+            this._collisionCoordinator.init(this);
+        }
+        return this._collisionCoordinator;
+    }
+    /** @internal */
+    get _isRenderingFrame() {
+        return this._renderFrameDepth > 0;
+    }
+    /**
+     * Gets the scene's rendering manager
+     */
+    get renderingManager() {
+        return this._renderingManager;
+    }
+    /**
+     * Gets the list of frustum planes (built from the active camera)
+     */
+    get frustumPlanes() {
+        return this._frustumPlanes;
+    }
+    /**
+     * Registers the transient components if needed.
+     */
+    _registerTransientComponents() {
+        // Register components that have been associated lately to the scene.
+        if (this._transientComponents.length > 0) {
+            for (const component of this._transientComponents) {
+                component.register();
+            }
+            this._transientComponents.length = 0;
+        }
+    }
+    /**
+     * @internal
+     * Add a component to the scene.
+     * Note that the ccomponent could be registered on th next frame if this is called after
+     * the register component stage.
+     * @param component Defines the component to add to the scene
+     */
+    _addComponent(component) {
+        this._components.push(component);
+        this._transientComponents.push(component);
+        const serializableComponent = component;
+        if (serializableComponent.addFromContainer && serializableComponent.serialize) {
+            this._serializableComponents.push(serializableComponent);
+        }
+    }
+    /**
+     * @internal
+     * Gets a component from the scene.
+     * @param name defines the name of the component to retrieve
+     * @returns the component or null if not present
+     */
+    _getComponent(name) {
+        for (const component of this._components) {
+            if (component.name === name) {
+                return component;
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets the unique id of the scene
+     */
+    get uniqueId() {
+        return this._uniqueId;
+    }
+    /**
+     * Creates a new Scene
+     * @param engine defines the engine to use to render this scene
+     * @param options defines the scene options
+     */
+    constructor(engine, options) {
+        /** @internal */
+        this._inputManager = new InputManager(this);
+        /** Define this parameter if you are using multiple cameras and you want to specify which one should be used for pointer position */
+        this.cameraToUseForPointers = null;
+        /** @internal */
+        this._isScene = true;
+        /** @internal */
+        this._blockEntityCollection = false;
+        /**
+         * Gets or sets a boolean that indicates if the scene must clear the render buffer before rendering a frame
+         */
+        this.autoClear = true;
+        /**
+         * Gets or sets a boolean that indicates if the scene must clear the depth and stencil buffers before rendering a frame
+         */
+        this.autoClearDepthAndStencil = true;
+        this._clearColor = new Color4(0.2, 0.2, 0.3, 1.0);
+        /**
+         * Observable triggered when the performance priority is changed
+         */
+        this.onClearColorChangedObservable = new Observable();
+        /**
+         * Defines the color used to simulate the ambient color (Default is (0, 0, 0))
+         */
+        this.ambientColor = new Color3(0, 0, 0);
+        /**
+         * Intensity of the environment (i.e. all indirect lighting) in all pbr material.
+         * This dims or reinforces the indirect lighting overall (reflection and diffuse).
+         * As in the majority of the scene they are the same (exception for multi room and so on),
+         * this is easier to reference from here than from all the materials.
+         * Note that this is more of a debugging parameter and is not physically accurate.
+         * If you want to modify the intensity of the IBL texture, you should update iblIntensity instead.
+         */
+        this.environmentIntensity = 1;
+        /**
+         * Overall intensity of the IBL texture.
+         * This value is multiplied with the reflectionTexture.level value to calculate the final IBL intensity.
+         */
+        this.iblIntensity = 1;
+        this._performancePriority = 0 /* ScenePerformancePriority.BackwardCompatible */;
+        /**
+         * Observable triggered when the performance priority is changed
+         */
+        this.onScenePerformancePriorityChangedObservable = new Observable();
+        this._forceWireframe = false;
+        this._skipFrustumClipping = false;
+        this._forcePointsCloud = false;
+        /**
+         * Gets the list of root nodes (ie. nodes with no parent)
+         */
+        this.rootNodes = [];
+        /** All of the cameras added to this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/cameras
+         */
+        this.cameras = [];
+        /**
+         * All of the lights added to this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/lights/lights_introduction
+         */
+        this.lights = [];
+        /**
+         * All of the (abstract) meshes added to this scene
+         */
+        this.meshes = [];
+        /**
+         * The list of skeletons added to the scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/mesh/bonesSkeletons
+         */
+        this.skeletons = [];
+        /**
+         * All of the particle systems added to this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/particles/particle_system/particle_system_intro
+         */
+        this.particleSystems = [];
+        /**
+         * Gets a list of Animations associated with the scene
+         */
+        this.animations = [];
+        /**
+         * All of the animation groups added to this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/groupAnimations
+         */
+        this.animationGroups = [];
+        /**
+         * All of the multi-materials added to this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/materials/using/multiMaterials
+         */
+        this.multiMaterials = [];
+        /**
+         * All of the materials added to this scene
+         * In the context of a Scene, it is not supposed to be modified manually.
+         * Any addition or removal should be done using the addMaterial and removeMaterial Scene methods.
+         * Note also that the order of the Material within the array is not significant and might change.
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/materials/using/materials_introduction
+         */
+        this.materials = [];
+        /**
+         * The list of morph target managers added to the scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/mesh/dynamicMeshMorph
+         */
+        this.morphTargetManagers = [];
+        /**
+         * The list of geometries used in the scene.
+         */
+        this.geometries = [];
+        /**
+         * All of the transform nodes added to this scene
+         * In the context of a Scene, it is not supposed to be modified manually.
+         * Any addition or removal should be done using the addTransformNode and removeTransformNode Scene methods.
+         * Note also that the order of the TransformNode within the array is not significant and might change.
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/mesh/transforms/parent_pivot/transform_node
+         */
+        this.transformNodes = [];
+        /**
+         * ActionManagers available on the scene.
+         */
+        this.actionManagers = [];
+        /**
+         * Object renderers available on the scene.
+         */
+        this.objectRenderers = [];
+        /**
+         * Textures to keep.
+         */
+        this.textures = [];
+        /** @internal */
+        this._environmentTexture = null;
+        /**
+         * The list of postprocesses added to the scene
+         */
+        this.postProcesses = [];
+        /**
+         * The list of effect layers (highlights/glow) added to the scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/mesh/highlightLayer
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/mesh/glowLayer
+         */
+        this.effectLayers = [];
+        /**
+         * The list of sounds used in the scene.
+         * @deprecated please use AudioEngineV2 instead
+         */
+        this.sounds = null;
+        /**
+         * The list of layers (background and foreground) of the scene
+         */
+        this.layers = [];
+        /**
+         * The list of lens flare system added to the scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/lenseFlare
+         */
+        this.lensFlareSystems = [];
+        /**
+         * The list of procedural textures added to the scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/materials/using/proceduralTextures
+         */
+        this.proceduralTextures = [];
+        /**
+         * Gets or sets a boolean indicating if animations are enabled
+         */
+        this.animationsEnabled = true;
+        this._animationPropertiesOverride = null;
+        /**
+         * Gets or sets a boolean indicating if a constant deltatime has to be used
+         * This is mostly useful for testing purposes when you do not want the animations to scale with the framerate
+         */
+        this.useConstantAnimationDeltaTime = false;
+        /**
+         * Gets or sets a boolean indicating if the scene must keep the meshUnderPointer property updated
+         * Please note that it requires to run a ray cast through the scene on every frame
+         */
+        this.constantlyUpdateMeshUnderPointer = false;
+        /**
+         * Defines the HTML cursor to use when hovering over interactive elements
+         */
+        this.hoverCursor = "pointer";
+        /**
+         * Defines the HTML default cursor to use (empty by default)
+         */
+        this.defaultCursor = "";
+        /**
+         * Defines whether cursors are handled by the scene.
+         */
+        this.doNotHandleCursors = false;
+        /**
+         * This is used to call preventDefault() on pointer down
+         * in order to block unwanted artifacts like system double clicks
+         */
+        this.preventDefaultOnPointerDown = true;
+        /**
+         * This is used to call preventDefault() on pointer up
+         * in order to block unwanted artifacts like system double clicks
+         */
+        this.preventDefaultOnPointerUp = true;
+        // Metadata
+        /**
+         * Gets or sets user defined metadata
+         */
+        this.metadata = null;
+        /**
+         * For internal use only. Please do not use.
+         */
+        this.reservedDataStore = null;
+        /**
+         * Use this array to add regular expressions used to disable offline support for specific urls
+         */
+        this.disableOfflineSupportExceptionRules = [];
+        /**
+         * An event triggered when the scene is disposed.
+         */
+        this.onDisposeObservable = new Observable();
+        this._onDisposeObserver = null;
+        /**
+         * An event triggered before rendering the scene (right after animations and physics)
+         */
+        this.onBeforeRenderObservable = new Observable();
+        this._onBeforeRenderObserver = null;
+        /**
+         * An event triggered after rendering the scene
+         */
+        this.onAfterRenderObservable = new Observable();
+        /**
+         * An event triggered after rendering the scene for an active camera (When scene.render is called this will be called after each camera)
+         * This is triggered for each "sub" camera in a Camera Rig unlike onAfterCameraRenderObservable
+         */
+        this.onAfterRenderCameraObservable = new Observable();
+        this._onAfterRenderObserver = null;
+        /**
+         * An event triggered before animating the scene
+         */
+        this.onBeforeAnimationsObservable = new Observable();
+        /**
+         * An event triggered after animations processing
+         */
+        this.onAfterAnimationsObservable = new Observable();
+        /**
+         * An event triggered before draw calls are ready to be sent
+         */
+        this.onBeforeDrawPhaseObservable = new Observable();
+        /**
+         * An event triggered after draw calls have been sent
+         */
+        this.onAfterDrawPhaseObservable = new Observable();
+        /**
+         * An event triggered when the scene is ready
+         */
+        this.onReadyObservable = new Observable();
+        /**
+         * An event triggered before rendering a camera
+         */
+        this.onBeforeCameraRenderObservable = new Observable();
+        this._onBeforeCameraRenderObserver = null;
+        /**
+         * An event triggered after rendering a camera
+         * This is triggered for the full rig Camera only unlike onAfterRenderCameraObservable
+         */
+        this.onAfterCameraRenderObservable = new Observable();
+        this._onAfterCameraRenderObserver = null;
+        /**
+         * An event triggered when active meshes evaluation is about to start
+         */
+        this.onBeforeActiveMeshesEvaluationObservable = new Observable();
+        /**
+         * An event triggered when active meshes evaluation is done
+         */
+        this.onAfterActiveMeshesEvaluationObservable = new Observable();
+        /**
+         * An event triggered when particles rendering is about to start
+         * Note: This event can be trigger more than once per frame (because particles can be rendered by render target textures as well)
+         */
+        this.onBeforeParticlesRenderingObservable = new Observable();
+        /**
+         * An event triggered when particles rendering is done
+         * Note: This event can be trigger more than once per frame (because particles can be rendered by render target textures as well)
+         */
+        this.onAfterParticlesRenderingObservable = new Observable();
+        /**
+         * An event triggered when SceneLoader.Append or SceneLoader.Load or SceneLoader.ImportMesh were successfully executed
+         */
+        this.onDataLoadedObservable = new Observable();
+        /**
+         * An event triggered when a camera is created
+         */
+        this.onNewCameraAddedObservable = new Observable();
+        /**
+         * An event triggered when a camera is removed
+         */
+        this.onCameraRemovedObservable = new Observable();
+        /**
+         * An event triggered when a light is created
+         */
+        this.onNewLightAddedObservable = new Observable();
+        /**
+         * An event triggered when a light is removed
+         */
+        this.onLightRemovedObservable = new Observable();
+        /**
+         * An event triggered when a geometry is created
+         */
+        this.onNewGeometryAddedObservable = new Observable();
+        /**
+         * An event triggered when a geometry is removed
+         */
+        this.onGeometryRemovedObservable = new Observable();
+        /**
+         * An event triggered when a transform node is created
+         */
+        this.onNewTransformNodeAddedObservable = new Observable();
+        /**
+         * An event triggered when a transform node is removed
+         */
+        this.onTransformNodeRemovedObservable = new Observable();
+        /**
+         * An event triggered when a mesh is created
+         */
+        this.onNewMeshAddedObservable = new Observable();
+        /**
+         * An event triggered when a mesh is removed
+         */
+        this.onMeshRemovedObservable = new Observable();
+        /**
+         * An event triggered when a skeleton is created
+         */
+        this.onNewSkeletonAddedObservable = new Observable();
+        /**
+         * An event triggered when a skeleton is removed
+         */
+        this.onSkeletonRemovedObservable = new Observable();
+        /**
+         * An event triggered when a particle system is created
+         */
+        this.onNewParticleSystemAddedObservable = new Observable();
+        /**
+         * An event triggered when a particle system is removed
+         */
+        this.onParticleSystemRemovedObservable = new Observable();
+        /**
+         * An event triggered when an animation group is created
+         */
+        this.onNewAnimationGroupAddedObservable = new Observable();
+        /**
+         * An event triggered when an animation group is removed
+         */
+        this.onAnimationGroupRemovedObservable = new Observable();
+        /**
+         * An event triggered when a material is created
+         */
+        this.onNewMaterialAddedObservable = new Observable();
+        /**
+         * An event triggered when a multi material is created
+         */
+        this.onNewMultiMaterialAddedObservable = new Observable();
+        /**
+         * An event triggered when a material is removed
+         */
+        this.onMaterialRemovedObservable = new Observable();
+        /**
+         * An event triggered when a multi material is removed
+         */
+        this.onMultiMaterialRemovedObservable = new Observable();
+        /**
+         * An event triggered when a texture is created
+         */
+        this.onNewTextureAddedObservable = new Observable();
+        /**
+         * An event triggered when a texture is removed
+         */
+        this.onTextureRemovedObservable = new Observable();
+        /**
+         * An event triggered when a frame graph is created
+         */
+        this.onNewFrameGraphAddedObservable = new Observable();
+        /**
+         * An event triggered when a frame graph is removed
+         */
+        this.onFrameGraphRemovedObservable = new Observable();
+        /**
+         * An event triggered when an object renderer is created
+         */
+        this.onNewObjectRendererAddedObservable = new Observable();
+        /**
+         * An event triggered when an object renderer is removed
+         */
+        this.onObjectRendererRemovedObservable = new Observable();
+        /**
+         * An event triggered when a post process is created
+         */
+        this.onNewPostProcessAddedObservable = new Observable();
+        /**
+         * An event triggered when a post process is removed
+         */
+        this.onPostProcessRemovedObservable = new Observable();
+        /**
+         * An event triggered when an effect layer is created
+         */
+        this.onNewEffectLayerAddedObservable = new Observable();
+        /**
+         * An event triggered when an effect layer is removed
+         */
+        this.onEffectLayerRemovedObservable = new Observable();
+        /**
+         * An event triggered when render targets are about to be rendered
+         * Can happen multiple times per frame.
+         */
+        this.onBeforeRenderTargetsRenderObservable = new Observable();
+        /**
+         * An event triggered when render targets were rendered.
+         * Can happen multiple times per frame.
+         */
+        this.onAfterRenderTargetsRenderObservable = new Observable();
+        /**
+         * An event triggered before calculating deterministic simulation step
+         */
+        this.onBeforeStepObservable = new Observable();
+        /**
+         * An event triggered after calculating deterministic simulation step
+         */
+        this.onAfterStepObservable = new Observable();
+        /**
+         * An event triggered when the activeCamera property is updated
+         */
+        this.onActiveCameraChanged = new Observable();
+        /**
+         * An event triggered when the activeCameras property is updated
+         */
+        this.onActiveCamerasChanged = new Observable();
+        /**
+         * This Observable will be triggered before rendering each renderingGroup of each rendered camera.
+         * The RenderingGroupInfo class contains all the information about the context in which the observable is called
+         * If you wish to register an Observer only for a given set of renderingGroup, use the mask with a combination of the renderingGroup index elevated to the power of two (1 for renderingGroup 0, 2 for renderingrOup1, 4 for 2 and 8 for 3)
+         */
+        this.onBeforeRenderingGroupObservable = new Observable();
+        /**
+         * This Observable will be triggered after rendering each renderingGroup of each rendered camera.
+         * The RenderingGroupInfo class contains all the information about the context in which the observable is called
+         * If you wish to register an Observer only for a given set of renderingGroup, use the mask with a combination of the renderingGroup index elevated to the power of two (1 for renderingGroup 0, 2 for renderingrOup1, 4 for 2 and 8 for 3)
+         */
+        this.onAfterRenderingGroupObservable = new Observable();
+        /**
+         * This Observable will when a mesh has been imported into the scene.
+         */
+        this.onMeshImportedObservable = new Observable();
+        /**
+         * This Observable will when an animation file has been imported into the scene.
+         */
+        this.onAnimationFileImportedObservable = new Observable();
+        /**
+         * An event triggered when the environmentTexture is changed.
+         */
+        this.onEnvironmentTextureChangedObservable = new Observable();
+        /**
+         * An event triggered when the state of mesh under pointer, for a specific pointerId, changes.
+         */
+        this.onMeshUnderPointerUpdatedObservable = new Observable();
+        // Animations
+        /** @internal */
+        this._registeredForLateAnimationBindings = new SmartArrayNoDuplicate(256);
+        // Pointers
+        this._pointerPickingConfiguration = new PointerPickingConfiguration();
+        /**
+         * This observable event is triggered when any ponter event is triggered. It is registered during Scene.attachControl() and it is called BEFORE the 3D engine process anything (mesh/sprite picking for instance).
+         * You have the possibility to skip the process and the call to onPointerObservable by setting PointerInfoPre.skipOnPointerObservable to true
+         */
+        this.onPrePointerObservable = new Observable();
+        /**
+         * Observable event triggered each time an input event is received from the rendering canvas
+         */
+        this.onPointerObservable = new Observable();
+        /** @internal The pass the scene UBO is finalized for: cameras keep a view history per pass (object renderers set theirs) */
+        this._viewPassId = Constants.RENDERPASS_MAIN;
+        /** @internal True during readiness checks: the view histories are read, not advanced */
+        this._viewHistoryIsReadOnly = false;
+        /** @internal The TAA material manager of the scene's materials (the last one created): WGSL materials get its jitter from the scene UBO */
+        this._taaMaterialManager = null;
+        // Keyboard
+        /**
+         * This observable event is triggered when any keyboard event si raised and registered during Scene.attachControl()
+         * You have the possibility to skip the process and the call to onKeyboardObservable by setting KeyboardInfoPre.skipOnPointerObservable to true
+         */
+        this.onPreKeyboardObservable = new Observable();
+        /**
+         * Observable event triggered each time an keyboard event is received from the hosting window
+         */
+        this.onKeyboardObservable = new Observable();
+        // Coordinates system
+        this._useRightHandedSystem = false;
+        // Deterministic lockstep
+        this._timeAccumulator = 0;
+        this._currentStepId = 0;
+        this._currentInternalStep = 0;
+        // Fog
+        this._fogEnabled = true;
+        this._fogMode = Scene.FOGMODE_NONE;
+        /**
+         * Gets or sets the fog color to use
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+         * (Default is Color3(0.2, 0.2, 0.3))
+         */
+        this.fogColor = new Color3(0.2, 0.2, 0.3);
+        /**
+         * Gets or sets the fog density to use
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+         * (Default is 0.1)
+         */
+        this.fogDensity = 0.1;
+        /**
+         * Gets or sets the fog start distance to use
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+         * (Default is 0)
+         */
+        this.fogStart = 0;
+        /**
+         * Gets or sets the fog end distance to use
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/environment/environment_introduction#fog
+         * (Default is 1000)
+         */
+        this.fogEnd = 1000.0;
+        this._needsPreviousWorldMatrices = false;
+        this._manualPreviousWorldMatrices = false;
+        this._previousWorldMatricesOwners = new Set();
+        // Lights
+        this._shadowsEnabled = true;
+        this._lightsEnabled = true;
+        this._unObserveActiveCameras = null;
+        // Textures
+        this._texturesEnabled = true;
+        this._frameGraph = null;
+        /**
+         * List of frame graphs associated with the scene
+         */
+        this.frameGraphs = [];
+        // Physics
+        /**
+         * Gets or sets a boolean indicating if physic engines are enabled on this scene
+         */
+        this.physicsEnabled = true;
+        // Particles
+        /**
+         * Gets or sets a boolean indicating if particles are enabled on this scene
+         */
+        this.particlesEnabled = true;
+        // Sprites
+        /**
+         * Gets or sets a boolean indicating if sprites are enabled on this scene
+         */
+        this.spritesEnabled = true;
+        // Skeletons
+        this._skeletonsEnabled = true;
+        // Lens flares
+        /**
+         * Gets or sets a boolean indicating if lens flares are enabled on this scene
+         */
+        this.lensFlaresEnabled = true;
+        // Collisions
+        /**
+         * Gets or sets a boolean indicating if collisions are enabled on this scene
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/cameras/camera_collisions
+         */
+        this.collisionsEnabled = true;
+        /**
+         * Defines the gravity applied to this scene (used only for collisions)
+         * @see https://doc.babylonjs.com/features/featuresDeepDive/cameras/camera_collisions
+         */
+        this.gravity = new Vector3(0, -9.807, 0);
+        // Postprocesses
+        /**
+         * Gets or sets a boolean indicating if postprocesses are enabled on this scene
+         */
+        this.postProcessesEnabled = true;
+        // Customs render targets
+        /**
+         * Gets or sets a boolean indicating if render targets are enabled on this scene
+         */
+        this.renderTargetsEnabled = true;
+        /**
+         * Gets or sets a boolean indicating if next render targets must be dumped as image for debugging purposes
+         * We recommend not using it and instead rely on Spector.js: http://spector.babylonjs.com
+         */
+        this.dumpNextRenderTargets = false;
+        /**
+         * The list of user defined render targets added to the scene
+         */
+        this.customRenderTargets = [];
+        /**
+         * Gets the list of meshes imported to the scene through SceneLoader
+         */
+        this.importedMeshesFiles = [];
+        // Probes
+        /**
+         * Gets or sets a boolean indicating if probes are enabled on this scene
+         */
+        this.probesEnabled = true;
+        this._meshesForIntersections = new SmartArrayNoDuplicate(256);
+        // Procedural textures
+        /**
+         * Gets or sets a boolean indicating if procedural textures are enabled on this scene
+         */
+        this.proceduralTexturesEnabled = true;
+        // Performance counters
+        this._totalVertices = new PerfCounter();
+        /** @internal */
+        this._activeIndices = new PerfCounter();
+        /** @internal */
+        this._activeParticles = new PerfCounter();
+        /** @internal */
+        this._activeBones = new PerfCounter();
+        /** @internal */
+        this._animationTime = 0;
+        /**
+         * Gets or sets a general scale for animation speed
+         * @see https://www.babylonjs-playground.com/#IBU2W7#3
+         */
+        this.animationTimeScale = 1;
+        this._renderId = 0;
+        this._frameId = 0;
+        this._renderFrameDepth = 0;
+        /** @internal */
+        this._standaloneFrameGraphFrameId = 0;
+        this._renderingMeshEvaluationDepth = 0;
+        this._executeWhenReadyTimeoutId = null;
+        /** @internal */
+        this._intermediateRendering = false;
+        this._defaultFrameBufferCleared = false;
+        this._viewUpdateFlag = -1;
+        this._projectionUpdateFlag = -1;
+        /** @internal The update flags of the right eye's matrices last written to the multiview scene UBO (-1: not written yet) */
+        this._viewUpdateFlagR = -1;
+        /** @internal */
+        this._projectionUpdateFlagR = -1;
+        /** @internal Whether the last matrices set (setTransformMatrix) were those of two views (multiview) */
+        this._transformIsStereo = false;
+        /** @internal */
+        this._toBeDisposed = new Array(256);
+        this._activeRequests = new Array();
+        this._delayedFileRequests = null;
+        /** @internal */
+        this._pendingData = [];
+        this._isDisposed = false;
+        /**
+         * @internal
+         * Set to true once scene disposal has begun (it stays true afterwards). Used so that resources released during
+         * teardown (e.g. mesh effects) are freed immediately instead of being deferred to the next frame, which may never
+         * happen once rendering stops.
+         */
+        this._isDisposing = false;
+        this._isReadyChecks = [];
+        /**
+         * Gets or sets a boolean indicating that all submeshes of active meshes must be rendered
+         * Use this boolean to avoid computing frustum clipping on submeshes (This could help when you are CPU bound)
+         */
+        this.dispatchAllSubMeshesOfActiveMeshes = false;
+        this._activeMeshes = new SmartArray(256);
+        this._processedMaterials = new SmartArray(256);
+        this._renderTargets = new SmartArrayNoDuplicate(256);
+        /**
+         * @internal
+         * The textures holding the view of each eye of a camera rendering both eyes at once (see RenderTargetTexture._renderEyeTargetsInMultiview)
+         */
+        this._eyeTargetTextures = [];
+        /** @internal */
+        this._materialsRenderTargets = new SmartArrayNoDuplicate(256);
+        /** Flat reusable stack for snapshotting activeCameras around onAfterRenderTargetsRenderObservable without per-frame allocation (safe for nested renders). */
+        this._postRttCameraSnapshotStack = [];
+        /** Tracks the last `_frameId` and backing `RenderTargetWrapper` for which each camera output RTT had its `_cleared` state prepared or updated. */
+        this._preparedCameraRenderTargets = new WeakMap();
+        /** @internal */
+        this._activeParticleSystems = new SmartArray(256);
+        this._activeSkeletons = new SmartArrayNoDuplicate(32);
+        this._softwareSkinnedMeshes = new SmartArrayNoDuplicate(32);
+        /** @internal */
+        this._activeAnimatables = new Array();
+        /**
+         * @internal
+         * The writes of the runtime animations since the last animation step's bindings were processed - between steps
+         * and in the current or last step - in the order they were made: the first _animationWriteCount entries, the rest
+         * being reused. What the animations wrote, kept whatever became of them since, for as long as the bindings they
+         * registered are pending or just processed.
+         */
+        this._animationWrites = new Array();
+        /** @internal How many of _animationWrites are in use. */
+        this._animationWriteCount = 0;
+        /** @internal How many of them, at the front, the last animation step's bindings processed; the next step lets them go. */
+        this._animationStepWriteCount = 0;
+        /** @internal Whether the current or last animation step evaluated the active animatables, which none does while animations are disabled. */
+        this._animationStepEvaluated = false;
+        this._transformMatrix = Matrix.Zero();
+        /**
+         * Gets or sets a boolean indicating if lights must be sorted by priority (off by default)
+         * This is useful if there are more lights that the maximum simulteanous authorized
+         */
+        this.requireLightSorting = false;
+        /**
+         * @internal
+         * Backing store of defined scene components.
+         */
+        this._components = [];
+        /**
+         * @internal
+         * Backing store of defined scene components.
+         */
+        this._serializableComponents = [];
+        /**
+         * List of components to register on the next registration step.
+         */
+        this._transientComponents = [];
+        /**
+         * @internal
+         * Defines the actions happening before camera updates.
+         */
+        this._beforeCameraUpdateStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening before clear the canvas.
+         */
+        this._beforeClearStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening before clear the canvas.
+         */
+        this._beforeRenderTargetClearStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions when collecting render targets for the frame.
+         */
+        this._gatherRenderTargetsStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening for one camera in the frame.
+         */
+        this._gatherActiveCameraRenderTargetsStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening during the per mesh ready checks.
+         */
+        this._isReadyForMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening before evaluate active mesh checks.
+         */
+        this._beforeEvaluateActiveMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening during the evaluate sub mesh checks.
+         */
+        this._evaluateSubMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening during the active mesh stage.
+         */
+        this._preActiveMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening during the per camera render target step.
+         */
+        this._cameraDrawRenderTargetStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just before the active camera is drawing.
+         */
+        this._beforeCameraDrawStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just before a render target is drawing.
+         */
+        this._beforeRenderTargetDrawStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just before a rendering group is drawing.
+         */
+        this._beforeRenderingGroupDrawStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just before a mesh is drawing.
+         */
+        this._beforeRenderingMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after a mesh has been drawn.
+         */
+        this._afterRenderingMeshStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after a rendering group has been drawn.
+         */
+        this._afterRenderingGroupDrawStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after the active camera has been drawn.
+         */
+        this._afterCameraDrawStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after the post processing
+         */
+        this._afterCameraPostProcessStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after a render target has been drawn.
+         */
+        this._afterRenderTargetDrawStage = Stage.Create();
+        /**
+         * Defines the actions happening just after the post processing on a render target
+         */
+        this._afterRenderTargetPostProcessStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening just after rendering all cameras and computing intersections.
+         */
+        this._afterRenderStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening when a pointer move event happens.
+         */
+        this._pointerMoveStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening when a pointer down event happens.
+         */
+        this._pointerDownStage = Stage.Create();
+        /**
+         * @internal
+         * Defines the actions happening when a pointer up event happens.
+         */
+        this._pointerUpStage = Stage.Create();
+        /**
+         * an optional map from Geometry Id to Geometry index in the 'geometries' array
+         */
+        this._geometriesByUniqueId = null;
+        this._uniqueId = 0;
+        this._defaultMeshCandidates = {
+            data: [],
+            length: 0,
+        };
+        this._defaultSubMeshCandidates = {
+            data: [],
+            length: 0,
+        };
+        /**
+         * An event triggered when the scene ready checks has timed out.
+         */
+        this.onReadyTimeoutObservable = new Observable();
+        /**
+         * Duration in milliseconds to wait before triggering the onReadyTimeoutObservable event.
+         */
+        this.onReadyTimeoutDuration = 2 * 60 * 1000; // 2 minutes by default
+        this._timeoutChecksStartTime = 0;
+        this._fastReadyChecksStartTime = 0;
+        this._readyCheckDueTime = 0;
+        this._renderTargetEffects = new Set();
+        this._isPollingReadiness = false;
+        this._isProbingInPoll = false;
+        this._polledRenderTargetsReady = false;
+        this._isRecordingRenderTargetEffects = false;
+        this._floatingOriginScene = undefined;
+        this._preventFreeActiveMeshesAndRenderingGroups = false;
+        /** @internal */
+        this._activeMeshesFrozen = false;
+        /** @internal For each bit of rendering manager (RenderingManager._releaseBit), the count of the submeshes it dispatched that their mesh released since (see SubMesh.dispose) */
+        this._releasedSubMeshCounts = new Array(31).fill(0);
+        /** @internal The bit of the next rendering manager: the bits are taken in turn, a bit shared by two managers only costs extra checks */
+        this._nextReleaseBit = 0;
+        /** @internal Set once two rendering managers can share a bit (see RenderingManager._claimQueues) */
+        this._releaseBitsShared = false;
+        // the count of the bit of the rendering manager of the scene when its queues were last filled or completed
+        this._evaluatedReleasedSubMeshCount = 0;
+        // frustum planes and mesh world matrices captured at the frozen evaluation so replacement submesh culling uses the frozen selection's coordinate space
+        this._frozenFrustumPlanes = null;
+        this._frozenMeshWorldMatrices = null;
+        this._frozenCullBoundingInfo = null;
+        // set when a frozen refresh changed the queues until the derived material/stage lists have been rebuilt
+        this._frozenDerivedStateDirty = false;
+        /** @internal */
+        this._activeMeshesFrozenButKeepClipping = false;
+        this._skipEvaluateActiveMeshesCompletely = false;
+        /** @internal */
+        this._frameGraphFreezeRenderId = -1;
+        this._freezeActiveMeshesCancel = null;
+        this._evaluatedColorRenderPassId = -1;
+        this._settledColorRenderPassId = null;
+        this._settledOutputRenderTarget = undefined;
+        this._settledOutputCamera = null;
+        this._frozenSubMeshes = null;
+        this._frozenSubMeshCaptureTarget = null;
+        /** @internal */
+        this._useCurrentFrameBuffer = false;
+        /** @internal */
+        this._allowPostProcessClearColor = true;
+        /**
+         * User updatable function that will return a deterministic frame time when engine is in deterministic lock step mode
+         * @returns the frame time
+         */
+        this.getDeterministicFrameTime = () => {
+            return this._engine.getTimeStep();
+        };
+        this._getFloatingOriginScene = () => {
+            return this._floatingOriginScene;
+        };
+        /** @internal */
+        this._registeredActions = 0;
+        this._blockMaterialDirtyMechanism = false;
+        /**
+         * Internal perfCollector instance used for sharing between inspector and playground.
+         * Marked as protected to allow sharing between prototype extensions, but disallow access at toplevel.
+         */
+        this._perfCollector = null;
+        this.activeCameras = [];
+        this._uniqueId = this.getUniqueId();
+        const fullOptions = {
+            useGeometryUniqueIdsMap: true,
+            useMaterialMeshMap: true,
+            useClonedMeshMap: true,
+            virtual: false,
+            defaultCameraLayerMask: 0x0fffffff,
+            defaultRenderableLayerMask: 0x0fffffff,
+            ...options,
+        };
+        // Scene Default Layer Masks
+        this.defaultCameraLayerMask = fullOptions.defaultCameraLayerMask;
+        this.defaultRenderableLayerMask = fullOptions.defaultRenderableLayerMask;
+        engine = this._engine = engine || EngineStore.LastCreatedEngine;
+        if (fullOptions.virtual) {
+            engine._virtualScenes.push(this);
+        }
+        else {
+            EngineStore._LastCreatedScene = this;
+            engine.scenes.push(this);
+        }
+        if (engine.getCreationOptions().useLargeWorldRendering || options?.useFloatingOrigin) {
+            OverrideMatrixFunctions();
+            this._floatingOriginScene = this;
+            FloatingOriginCurrentScene.getScene = this._getFloatingOriginScene;
+        }
+        this._uid = null;
+        this._renderingManager = new RenderingManager(this);
+        if (PostProcessManager) {
+            this.postProcessManager = new PostProcessManager(this);
+        }
+        if (IsWindowObjectExist()) {
+            this.attachControl();
+        }
+        // Uniform Buffer
+        this._createUbo();
+        // Default Image processing definition
+        if (ImageProcessingConfiguration) {
+            this._imageProcessingConfiguration = new ImageProcessingConfiguration();
+        }
+        this.setDefaultCandidateProviders();
+        if (fullOptions.useGeometryUniqueIdsMap) {
+            this._geometriesByUniqueId = {};
+        }
+        this.useMaterialMeshMap = fullOptions.useMaterialMeshMap;
+        this.useClonedMeshMap = fullOptions.useClonedMeshMap;
+        if (!options || !options.virtual) {
+            engine.onNewSceneAddedObservable.notifyObservers(this);
+        }
+    }
+    /**
+     * Gets a string identifying the name of the class
+     * @returns "Scene" string
+     */
+    getClassName() {
+        return "Scene";
+    }
+    /**
+     * @internal
+     */
+    _getDefaultMeshCandidates() {
+        this._defaultMeshCandidates.data = this.meshes;
+        this._defaultMeshCandidates.length = this.meshes.length;
+        return this._defaultMeshCandidates;
+    }
+    /**
+     * @internal
+     */
+    _getDefaultSubMeshCandidates(mesh) {
+        this._defaultSubMeshCandidates.data = mesh.subMeshes;
+        this._defaultSubMeshCandidates.length = mesh.subMeshes.length;
+        return this._defaultSubMeshCandidates;
+    }
+    /**
+     * Sets the default candidate providers for the scene.
+     * This sets the getActiveMeshCandidates, getActiveSubMeshCandidates, getIntersectingSubMeshCandidates
+     * and getCollidingSubMeshCandidates to their default function
+     */
+    setDefaultCandidateProviders() {
+        this.getActiveMeshCandidates = () => this._getDefaultMeshCandidates();
+        this.getActiveSubMeshCandidates = (mesh) => this._getDefaultSubMeshCandidates(mesh);
+        this.getIntersectingSubMeshCandidates = (mesh, localRay) => this._getDefaultSubMeshCandidates(mesh);
+        this.getCollidingSubMeshCandidates = (mesh, collider) => this._getDefaultSubMeshCandidates(mesh);
+    }
+    /**
+     * Gets the mesh that is currently under the pointer
+     */
+    get meshUnderPointer() {
+        return this._inputManager.meshUnderPointer;
+    }
+    /**
+     * Gets or sets the current on-screen X position of the pointer
+     */
+    get pointerX() {
+        return this._inputManager.pointerX;
+    }
+    set pointerX(value) {
+        this._inputManager.pointerX = value;
+    }
+    /**
+     * Gets or sets the current on-screen Y position of the pointer
+     */
+    get pointerY() {
+        return this._inputManager.pointerY;
+    }
+    set pointerY(value) {
+        this._inputManager.pointerY = value;
+    }
+    /**
+     * Gets the cached material (ie. the latest rendered one)
+     * @returns the cached material
+     */
+    getCachedMaterial() {
+        return this._cachedMaterial;
+    }
+    /**
+     * Gets the cached effect (ie. the latest rendered one)
+     * @returns the cached effect
+     */
+    getCachedEffect() {
+        return this._cachedEffect;
+    }
+    /**
+     * Gets the cached visibility state (ie. the latest rendered one)
+     * @returns the cached visibility state
+     */
+    getCachedVisibility() {
+        return this._cachedVisibility;
+    }
+    /**
+     * Gets a boolean indicating if the current material / effect / visibility must be bind again
+     * @param material defines the current material
+     * @param effect defines the current effect
+     * @param visibility defines the current visibility state
+     * @returns true if one parameter is not cached
+     */
+    isCachedMaterialInvalid(material, effect, visibility = 1) {
+        return this._cachedEffect !== effect || this._cachedMaterial !== material || this._cachedVisibility !== visibility;
+    }
+    /**
+     * Gets the engine associated with the scene
+     * @returns an Engine
+     */
+    getEngine() {
+        return this._engine;
+    }
+    /**
+     * Gets the total number of vertices rendered per frame
+     * @returns the total number of vertices rendered per frame
+     */
+    getTotalVertices() {
+        return this._totalVertices.current;
+    }
+    /**
+     * Gets the performance counter for total vertices
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/scene/optimize_your_scene#instrumentation
+     */
+    get totalVerticesPerfCounter() {
+        return this._totalVertices;
+    }
+    /**
+     * Gets the total number of active indices rendered per frame (You can deduce the number of rendered triangles by dividing this number by 3)
+     * @returns the total number of active indices rendered per frame
+     */
+    getActiveIndices() {
+        return this._activeIndices.current;
+    }
+    /**
+     * Gets the performance counter for active indices
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/scene/optimize_your_scene#instrumentation
+     */
+    get totalActiveIndicesPerfCounter() {
+        return this._activeIndices;
+    }
+    /**
+     * Gets the total number of active particles rendered per frame
+     * @returns the total number of active particles rendered per frame
+     */
+    getActiveParticles() {
+        return this._activeParticles.current;
+    }
+    /**
+     * Gets the performance counter for active particles
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/scene/optimize_your_scene#instrumentation
+     */
+    get activeParticlesPerfCounter() {
+        return this._activeParticles;
+    }
+    /**
+     * Gets the total number of active bones rendered per frame
+     * @returns the total number of active bones rendered per frame
+     */
+    getActiveBones() {
+        return this._activeBones.current;
+    }
+    /**
+     * Gets the performance counter for active bones
+     * @see https://doc.babylonjs.com/features/featuresDeepDive/scene/optimize_your_scene#instrumentation
+     */
+    get activeBonesPerfCounter() {
+        return this._activeBones;
+    }
+    /**
+     * Gets the array of active meshes
+     * @returns an array of AbstractMesh
+     */
+    getActiveMeshes() {
+        return this._activeMeshes;
+    }
+    /**
+     * Gets the animation ratio (which is 1.0 is the scene renders at 60fps and 2 if the scene renders at 30fps, etc.)
+     * @returns a number
+     */
+    getAnimationRatio() {
+        return this._animationRatio !== undefined ? this._animationRatio : 1;
+    }
+    /**
+     * Gets an unique Id for the current render phase
+     * @returns a number
+     */
+    getRenderId() {
+        return this._renderId;
+    }
+    /**
+     * Gets an unique Id for the current frame
+     * @returns a number
+     */
+    getFrameId() {
+        return this._frameId;
+    }
+    /**
+     * @internal
+     * Gets a frame token for automatic previous-world-matrix updates that advances across `Scene.render()`,
+     * engine frames, and standalone `FrameGraph.execute()` calls while staying constant across all eyes of a frame.
+     */
+    _getPreviousWorldMatricesFrameId() {
+        return this._engine.frameId + this.getFrameId() + this._standaloneFrameGraphFrameId;
+    }
+    /** Call this function if you want to manually increment the render Id*/
+    incrementRenderId() {
+        this._renderId++;
+    }
+    _createUbo() {
+        this.setSceneUniformBuffer(this.createSceneUniformBuffer());
+    }
+    /**
+     * Use this method to simulate a pointer move on a mesh
+     * The pickResult parameter can be obtained from a scene.pick or scene.pickWithRay
+     * @param pickResult pickingInfo of the object wished to simulate pointer event on
+     * @param pointerEventInit pointer event state to be used when simulating the pointer event (eg. pointer id for multitouch)
+     * @returns the current scene
+     */
+    simulatePointerMove(pickResult, pointerEventInit) {
+        this._inputManager.simulatePointerMove(pickResult, pointerEventInit);
+        return this;
+    }
+    /**
+     * Use this method to simulate a pointer down on a mesh
+     * The pickResult parameter can be obtained from a scene.pick or scene.pickWithRay
+     * @param pickResult pickingInfo of the object wished to simulate pointer event on
+     * @param pointerEventInit pointer event state to be used when simulating the pointer event (eg. pointer id for multitouch)
+     * @returns the current scene
+     */
+    simulatePointerDown(pickResult, pointerEventInit) {
+        this._inputManager.simulatePointerDown(pickResult, pointerEventInit);
+        return this;
+    }
+    /**
+     * Use this method to simulate a pointer up on a mesh
+     * The pickResult parameter can be obtained from a scene.pick or scene.pickWithRay
+     * @param pickResult pickingInfo of the object wished to simulate pointer event on
+     * @param pointerEventInit pointer event state to be used when simulating the pointer event (eg. pointer id for multitouch)
+     * @param doubleTap indicates that the pointer up event should be considered as part of a double click (false by default)
+     * @returns the current scene
+     */
+    simulatePointerUp(pickResult, pointerEventInit, doubleTap) {
+        this._inputManager.simulatePointerUp(pickResult, pointerEventInit, doubleTap);
+        return this;
+    }
+    /**
+     * Gets a boolean indicating if the current pointer event is captured (meaning that the scene has already handled the pointer down)
+     * @param pointerId defines the pointer id to use in a multi-touch scenario (0 by default)
+     * @returns true if the pointer was captured
+     */
+    isPointerCaptured(pointerId = 0) {
+        return this._inputManager.isPointerCaptured(pointerId);
+    }
+    /**
+     * Attach events to the canvas (To handle actionManagers triggers and raise onPointerMove, onPointerDown and onPointerUp
+     * @param attachUp defines if you want to attach events to pointerup
+     * @param attachDown defines if you want to attach events to pointerdown
+     * @param attachMove defines if you want to attach events to pointermove
+     */
+    attachControl(attachUp = true, attachDown = true, attachMove = true) {
+        this._inputManager.attachControl(attachUp, attachDown, attachMove);
+    }
+    /** Detaches all event handlers*/
+    detachControl() {
+        this._inputManager.detachControl();
+    }
+    /**
+     * This function will check if the scene can be rendered (textures are loaded, shaders are compiled)
+     * Delay loaded resources are not taking in account
+     * executeWhenReady and whenReadyAsync poll this with false. When a wait on the render targets is pending, the poll also probes the render targets
+     * inside that same call, and a class that overrides isReady gets an isReady(true) call for it instead.
+     * @param checkRenderTargets true to also check that the meshes rendered as part of a render target are ready (default: true)
+     * @returns true if all required resources are ready
+     */
+    isReady(checkRenderTargets = true) {
+        // Only the call that the poll makes uses the poll flags. A nested isReady call, from a readiness check or a callback, is an ordinary one
+        const isProbingInPoll = this._isProbingInPoll;
+        const isPollingReadiness = this._isPollingReadiness;
+        this._isProbingInPoll = false;
+        this._isPollingReadiness = false;
+        if (this._isDisposed) {
+            return false;
+        }
+        let index;
+        const engine = this.getEngine();
+        const currentRenderPassId = engine.currentRenderPassId;
+        // The render pass the active camera draws its materials with: that of its output render target, if it has one.
+        engine.currentRenderPassId = this.activeCamera ? this._getCameraRenderPassId(this.activeCamera) : currentRenderPassId;
+        let isReady = true;
+        // Pending data
+        if (this._pendingData.length > 0) {
+            isReady = false;
+        }
+        // Ensures that the pre-pass renderer is enabled if it is to be enabled.
+        this.prePassRenderer?.update();
+        // OIT
+        if (this.useOrderIndependentTransparency && this.depthPeelingRenderer) {
+            isReady &&= this.depthPeelingRenderer.isReady();
+        }
+        // Meshes
+        const collectRenderTargets = checkRenderTargets || isProbingInPoll;
+        if (collectRenderTargets) {
+            this._processedMaterials.reset();
+            this._materialsRenderTargets.reset();
+        }
+        for (index = 0; index < this.meshes.length; index++) {
+            const mesh = this.meshes[index];
+            if (!mesh.subMeshes || mesh.subMeshes.length === 0) {
+                continue;
+            }
+            // Do not stop at the first encountered "unready" object as we want to ensure
+            // all materials are starting off their compilation in parallel.
+            if (!mesh.isReady(true)) {
+                isReady = false;
+                continue;
+            }
+            const hardwareInstancedRendering = mesh.hasThinInstances ||
+                mesh.getClassName() === "InstancedMesh" ||
+                mesh.getClassName() === "InstancedLinesMesh" ||
+                (engine.getCaps().instancedArrays && mesh.instances.length > 0);
+            // Is Ready For Mesh
+            for (const step of this._isReadyForMeshStage) {
+                if (!step.action(mesh, hardwareInstancedRendering)) {
+                    isReady = false;
+                }
+            }
+            if (!collectRenderTargets) {
+                continue;
+            }
+            const mat = mesh.material || this.defaultMaterial;
+            if (mat) {
+                if (mat._storeEffectOnSubMeshes) {
+                    for (const subMesh of mesh.subMeshes) {
+                        const material = subMesh.getMaterial();
+                        if (material && material.hasRenderTargetTextures && material.getRenderTargetTextures != null) {
+                            if (this._processedMaterials.indexOf(material) === -1) {
+                                this._processedMaterials.push(material);
+                                this._materialsRenderTargets.concatWithNoDuplicate(material.getRenderTargetTextures());
+                            }
+                        }
+                    }
+                }
+                else {
+                    if (mat.hasRenderTargetTextures && mat.getRenderTargetTextures != null) {
+                        if (this._processedMaterials.indexOf(mat) === -1) {
+                            this._processedMaterials.push(mat);
+                            this._materialsRenderTargets.concatWithNoDuplicate(mat.getRenderTargetTextures());
+                        }
+                    }
+                }
+            }
+        }
+        // Render targets
+        if (checkRenderTargets) {
+            if (!this._probeRenderTargets()) {
+                isReady = false;
+            }
+        }
+        else if (isProbingInPoll) {
+            // The poll of a wait on the render targets probes them here, ahead of the checks added with addIsReadyCheck, and keeps their result apart
+            this._polledRenderTargetsReady = this._areRenderTargetsReady(() => this._probeRenderTargets());
+        }
+        // Geometries
+        for (index = 0; index < this.geometries.length; index++) {
+            const geometry = this.geometries[index];
+            if (geometry.delayLoadState === Constants.DELAYLOADSTATE_LOADING) {
+                isReady = false;
+            }
+        }
+        // Post-processes
+        if (this.activeCameras && this.activeCameras.length > 0) {
+            for (const camera of this.activeCameras) {
+                if (!camera.isReady(true)) {
+                    isReady = false;
+                }
+            }
+        }
+        else if (this.activeCamera) {
+            if (!this.activeCamera.isReady(true)) {
+                isReady = false;
+            }
+        }
+        // Particles
+        for (const particleSystem of this.particleSystems) {
+            if (!particleSystem.isReady()) {
+                isReady = false;
+            }
+        }
+        // Procedural textures
+        if (this.proceduralTexturesEnabled) {
+            for (const proceduralTexture of this.proceduralTextures) {
+                if (!proceduralTexture.isReady()) {
+                    isReady = false;
+                }
+            }
+        }
+        // Layers
+        if (this.layers) {
+            for (const layer of this.layers) {
+                if (!layer.isReady()) {
+                    isReady = false;
+                }
+            }
+        }
+        // Effect layers
+        if (this.effectLayers) {
+            for (const effectLayer of this.effectLayers) {
+                if (!effectLayer.isLayerReady()) {
+                    isReady = false;
+                }
+            }
+        }
+        // isReady() checks for externally specified objects.
+        for (const check of this._isReadyChecks) {
+            if (!check.isReady()) {
+                isReady = false;
+            }
+        }
+        // Effects
+        // The poll of a pending wait leaves out the effects that the render target probes created
+        const ignoredEffects = isPollingReadiness && !checkRenderTargets && this._renderTargetEffects.size ? this._renderTargetEffects : null;
+        if (!(ignoredEffects ? engine._areAllEffectsReadyExcept(ignoredEffects) : engine.areAllEffectsReady())) {
+            isReady = false;
+        }
+        engine.currentRenderPassId = currentRenderPassId;
+        return isReady;
+    }
+    /** Resets all cached information relative to material (including effect and visibility) */
+    resetCachedMaterial() {
+        this._cachedMaterial = null;
+        this._cachedEffect = null;
+        this._cachedVisibility = null;
+    }
+    /**
+     * Registers a function to be called before every frame render
+     * @param func defines the function to register
+     */
+    registerBeforeRender(func) {
+        this.onBeforeRenderObservable.add(func);
+    }
+    /**
+     * Unregisters a function called before every frame render
+     * @param func defines the function to unregister
+     */
+    unregisterBeforeRender(func) {
+        this.onBeforeRenderObservable.removeCallback(func);
+    }
+    /**
+     * Registers a function to be called after every frame render
+     * @param func defines the function to register
+     */
+    registerAfterRender(func) {
+        this.onAfterRenderObservable.add(func);
+    }
+    /**
+     * Unregisters a function called after every frame render
+     * @param func defines the function to unregister
+     */
+    unregisterAfterRender(func) {
+        this.onAfterRenderObservable.removeCallback(func);
+    }
+    _executeOnceBeforeRender(func) {
+        const execFunc = () => {
+            func();
+            setTimeout(() => {
+                this.unregisterBeforeRender(execFunc);
+            });
+        };
+        this.registerBeforeRender(execFunc);
+    }
+    /**
+     * The provided function will run before render once and will be disposed afterwards.
+     * A timeout delay can be provided so that the function will be executed in N ms.
+     * The timeout is using the browser's native setTimeout so time percision cannot be guaranteed.
+     * @param func The function to be executed.
+     * @param timeout optional delay in ms
+     */
+    executeOnceBeforeRender(func, timeout) {
+        if (timeout !== undefined) {
+            setTimeout(() => {
+                this._executeOnceBeforeRender(func);
+            }, timeout);
+        }
+        else {
+            this._executeOnceBeforeRender(func);
+        }
+    }
+    /**
+     * This function can help adding any object to the list of data awaited to be ready in order to check for a complete scene loading.
+     * @param data defines the object to wait for
+     */
+    addPendingData(data) {
+        this._pendingData.push(data);
+    }
+    /**
+     * Remove a pending data from the loading list which has previously been added with addPendingData.
+     * @param data defines the object to remove from the pending list
+     */
+    removePendingData(data) {
+        const wasLoading = this.isLoading;
+        const index = this._pendingData.indexOf(data);
+        if (index !== -1) {
+            this._pendingData.splice(index, 1);
+        }
+        if (wasLoading && !this.isLoading) {
+            this.onDataLoadedObservable.notifyObservers(this);
+            this._restartFastReadyChecks();
+        }
+    }
+    /**
+     * Returns the number of items waiting to be loaded
+     * @returns the number of items waiting to be loaded
+     */
+    getWaitingItemsCount() {
+        return this._pendingData.length;
+    }
+    /**
+     * Returns a boolean indicating if the scene is still loading data
+     */
+    get isLoading() {
+        return this._pendingData.length > 0;
+    }
+    /**
+     * Registers an object whose {@link isReady} method will be checked during {@link Scene.isReady}.
+     * Call {@link removeIsReadyCheck} to remove the object.
+     * @param isReadyCheck defines the object to add.
+     */
+    addIsReadyCheck(isReadyCheck) {
+        if (this._isReadyChecks.indexOf(isReadyCheck) === -1) {
+            this._isReadyChecks.push(isReadyCheck);
+        }
+    }
+    /**
+     * Removes an object previously registered with {@link addIsReadyCheck}.
+     * @param isReadyCheck defines the object to remove.
+     */
+    removeIsReadyCheck(isReadyCheck) {
+        const index = this._isReadyChecks.indexOf(isReadyCheck);
+        if (index !== -1) {
+            this._isReadyChecks.splice(index, 1);
+        }
+    }
+    /**
+     * Registers a function to be executed when the scene is ready
+     * @param func - the function to be executed
+     * @param checkRenderTargets true to also check that the meshes rendered as part of a render target are ready (default: false)
+     */
+    executeWhenReady(func, checkRenderTargets = false) {
+        // The waiters are kept in onReadyObservable under their own mask, so that removeCallback and clear reach them like any other observer
+        this.onReadyObservable.add(func, checkRenderTargets ? RenderTargetsWaiterMask : OrdinaryWaiterMask, undefined, undefined, true);
+        if (this._executeWhenReadyTimeoutId !== null) {
+            // The wait that is already running polls for every waiter
+            return;
+        }
+        this._checkIsReady();
+    }
+    /**
+     * Returns a promise that resolves when the scene is ready
+     * @param checkRenderTargets true to also check that the meshes rendered as part of a render target are ready (default: false)
+     * @returns A promise that resolves when the scene is ready
+     */
+    async whenReadyAsync(checkRenderTargets = false) {
+        return await new Promise((resolve) => {
+            this.executeWhenReady(() => {
+                resolve();
+            }, checkRenderTargets);
+        });
+    }
+    /**
+     * Same as calling isReadyForRendering() on the render target. An isReady override that probes a render target of its own
+     * for checkRenderTargets should call this instead: the effects that the probe creates while a wait on the render targets
+     * is polled then do not hold back the callbacks that did not ask for the render targets, on the WebGL engines.
+     * A direct probe still works, but those callbacks wait for its effects too.
+     * @param renderTarget defines the render target to probe
+     * @returns true if the render target is ready for rendering
+     */
+    isRenderTargetReadyForRendering(renderTarget) {
+        const engine = this.getEngine();
+        let isReady = false;
+        // The probe is the work of the render target, also when an override of isReadyForRendering compiles a shader without calling super.
+        // The bind and unbind observers of the target still run outside of it.
+        engine._renderTargetWorkDepth++;
+        try {
+            if (!this._isRecordingRenderTargetEffects) {
+                isReady = renderTarget.isReadyForRendering();
+            }
+            else {
+                engine._collectCreatedEffects(() => (isReady = renderTarget.isReadyForRendering()), this._renderTargetEffects);
+            }
+        }
+        finally {
+            engine._renderTargetWorkDepth--;
+        }
+        return isReady;
+    }
+    // Probes the custom render targets and those of the materials collected by the last isReady call that looked for them
+    _probeRenderTargets() {
+        let isReady = true;
+        for (let index = 0; index < this._materialsRenderTargets.length; ++index) {
+            if (!this.isRenderTargetReadyForRendering(this._materialsRenderTargets.data[index])) {
+                isReady = false;
+            }
+        }
+        for (let index = 0; index < this.customRenderTargets.length; ++index) {
+            if (!this.isRenderTargetReadyForRendering(this.customRenderTargets[index])) {
+                isReady = false;
+            }
+        }
+        return isReady;
+    }
+    // Runs the check of a wait on the render targets, and records the effects that its render target probes create.
+    // An effect that the ordinary check also requests is taken out of the record by createEffect, so it still counts for the ordinary check.
+    _areRenderTargetsReady(check) {
+        const engine = this.getEngine();
+        const currentRenderPassId = engine.currentRenderPassId;
+        const wasRecording = this._isRecordingRenderTargetEffects;
+        engine.currentRenderPassId = this.activeCamera?.renderPassId ?? currentRenderPassId;
+        this._isRecordingRenderTargetEffects = true;
+        try {
+            return check();
+        }
+        finally {
+            this._isRecordingRenderTargetEffects = wasRecording;
+            engine.currentRenderPassId = currentRenderPassId;
+        }
+    }
+    _clearReadynessChecksData() {
+        if (this._executeWhenReadyTimeoutId !== null) {
+            clearTimeout(this._executeWhenReadyTimeoutId);
+        }
+        this._timeoutChecksStartTime = 0;
+        this.getEngine()._releaseCreatedEffects(this._renderTargetEffects);
+        this.onReadyTimeoutObservable.clear();
+        this.onReadyObservable.clear();
+        this._executeWhenReadyTimeoutId = null;
+    }
+    /**
+     * @internal
+     */
+    _checkIsReady() {
+        this._registerTransientComponents();
+        // Starts counting time from the first check for timeout purposes
+        if (this._timeoutChecksStartTime === 0) {
+            this._timeoutChecksStartTime = PrecisionDate.Now;
+            this._fastReadyChecksStartTime = this._timeoutChecksStartTime;
+        }
+        // Check for readyness, before the timeout so that a scene which became ready within the deadline is never reported as timed out by a late timer.
+        // The ordinary and the render targets readiness are collected in the same poll, so that a render target that only starts to initialize when it is first
+        // probed is not held back by an ordinary check that still fails. A waiter that joins while a check is running is only served by a check that starts after it joined.
+        const observers = this._getObservers(() => true);
+        const known = new Set(observers);
+        const timeoutObservers = this.onReadyTimeoutObservable.observers.slice();
+        const renderTargetsWaiting = observers.some((observer) => observer.mask === RenderTargetsWaiterMask);
+        let ordinaryReady = false;
+        let renderTargetsReady = false;
+        const engine = this.getEngine();
+        const currentRenderPassId = engine.currentRenderPassId;
+        const isOverridden = this.isReady !== Scene.prototype.isReady;
+        // The built-in check traverses the scene once and probes the render targets of a wait at their place in the traversal. An override decides on its own
+        // what each argument means, so a wait on the render targets keeps asking isReady(true) for it.
+        this._isProbingInPoll = renderTargetsWaiting && !isOverridden;
+        this._polledRenderTargetsReady = false;
+        this._isPollingReadiness = true;
+        try {
+            ordinaryReady = this.isReady(false);
+        }
+        finally {
+            this._isProbingInPoll = false;
+            this._isPollingReadiness = false;
+            // A check that throws leaves isReady before it restores the render pass id
+            engine.currentRenderPassId = currentRenderPassId;
+        }
+        if (renderTargetsWaiting) {
+            if (isOverridden) {
+                // Probed even when the rest of the scene is not ready, so that the render targets can start to initialize
+                renderTargetsReady = this._areRenderTargetsReady(() => this.isReady(true));
+                ordinaryReady ||= renderTargetsReady;
+            }
+            else {
+                renderTargetsReady = this._polledRenderTargetsReady && ordinaryReady && engine.areAllEffectsReady();
+            }
+        }
+        if (ordinaryReady) {
+            // One ordered set of callbacks: the waiters follow their own check, and the observers added to onReadyObservable follow the strictest one
+            const eligible = observers.filter((observer) => {
+                if (observer.mask === RenderTargetsWaiterMask) {
+                    return renderTargetsReady;
+                }
+                return observer.mask === OrdinaryWaiterMask || !renderTargetsWaiting ? ordinaryReady : renderTargetsReady;
+            });
+            const skipper = this._notifyReadyObservers(eligible);
+            // If the callbacks cancelled the last wait on the render targets, the observers added directly only need the ordinary check
+            if (renderTargetsWaiting && !renderTargetsReady && !this._isDisposed) {
+                const remaining = this._getObservers((observer) => known.has(observer));
+                if (!remaining.some((observer) => observer.mask === RenderTargetsWaiterMask)) {
+                    const direct = remaining.filter((observer) => observer.mask !== OrdinaryWaiterMask);
+                    if (skipper) {
+                        this._notifyReadyObserversBefore(skipper, observers, direct);
+                    }
+                    else {
+                        this._notifyReadyObservers(direct);
+                    }
+                    eligible.push(...direct);
+                }
+            }
+            if (!this._isDisposed) {
+                const served = new Set(eligible);
+                const stillWaiting = this._getObservers((observer) => !served.has(observer));
+                if (!stillWaiting.some((observer) => known.has(observer))) {
+                    if (stillWaiting.length === 0) {
+                        this._clearReadynessChecksData();
+                        return;
+                    }
+                    // The callbacks started another wait while the last one was completing: it gets a deadline and checks of its own
+                    this._startReadyWaitOfNewObservers(timeoutObservers);
+                    return;
+                }
+            }
+        }
+        // Clean up if the scene was disposed in the meantime
+        if (this._isDisposed) {
+            this._clearReadynessChecksData();
+            return;
+        }
+        // Check for timeout
+        const elapsed = PrecisionDate.Now - this._timeoutChecksStartTime;
+        if (this.onReadyTimeoutDuration > 0 && elapsed >= this.onReadyTimeoutDuration) {
+            const isNextWaitQueued = () => this._getObservers((observer) => !known.has(observer)).length > 0;
+            // A listener added during this poll hears the timeout, unless a callback has queued a next wait that it can belong to
+            const notified = isNextWaitQueued() ? timeoutObservers : this.onReadyTimeoutObservable.observers.slice();
+            this._notifyTimeoutObservers(notified);
+            // The waits that were pending are dropped, but not the ones that callbacks of this poll requested: they get a deadline and checks of their own
+            if (isNextWaitQueued()) {
+                for (const observer of observers) {
+                    this.onReadyObservable.remove(observer);
+                }
+                this._startReadyWaitOfNewObservers(notified);
+                return;
+            }
+            this._clearReadynessChecksData();
+            return;
+        }
+        this._scheduleReadyCheck(elapsed);
+    }
+    // The observers that are still waiting: an observer that was removed is only taken out of the list later
+    _getObservers(filter) {
+        return this.onReadyObservable.observers.filter((observer) => !observer._willBeUnregistered && filter(observer));
+    }
+    // The direct observers listed after a callback that set skipNextObservers are served without being called
+    _notifyReadyObserversBefore(skipper, observers, direct) {
+        const pending = new Set(direct);
+        const before = [];
+        const after = [];
+        let skipped = false;
+        for (const observer of observers) {
+            if (observer === skipper) {
+                skipped = true;
+            }
+            else if (pending.has(observer)) {
+                (skipped ? after : before).push(observer);
+            }
+        }
+        this._notifyReadyObservers(before);
+        for (const observer of after) {
+            this.onReadyObservable.remove(observer);
+        }
+    }
+    // Returns the observer that set skipNextObservers, if one did
+    _notifyReadyObservers(observers) {
+        let skipper = null;
+        // The observers are called through an Observable, to keep its notification contract (mask, scope, last return value, skipNextObservers)
+        const notification = new Observable();
+        for (const observer of observers) {
+            notification.add((scene, state) => {
+                // An observer that an earlier callback removed, or cleared, is not called any more
+                if (observer._willBeUnregistered || !this.onReadyObservable.observers.includes(observer) || this._isDisposed) {
+                    return state.lastReturnValue;
+                }
+                // Take the observer out before calling it, so that a wait registered by its callback never calls it again
+                this.onReadyObservable.remove(observer);
+                const result = observer.callback.apply(observer.scope, [scene, state]);
+                if (state.skipNextObservers) {
+                    skipper = observer;
+                }
+                return result;
+            }, observer.mask);
+        }
+        notification.notifyObservers(this);
+        // The observers that were served but suppressed by skipNextObservers are served too
+        for (const observer of observers) {
+            if (this.onReadyObservable.observers.includes(observer)) {
+                this.onReadyObservable.remove(observer);
+            }
+        }
+        return skipper;
+    }
+    // Only the given observers are called, so that one which subscribes during the dispatch cannot keep it going
+    _notifyTimeoutObservers(observers) {
+        const notification = new Observable();
+        for (const observer of observers) {
+            notification.add((scene, state) => {
+                if (observer._willBeUnregistered || !this.onReadyTimeoutObservable.observers.includes(observer)) {
+                    return state.lastReturnValue;
+                }
+                if (observer.unregisterOnNextCall) {
+                    this.onReadyTimeoutObservable.remove(observer);
+                }
+                return observer.callback.apply(observer.scope, [scene, state]);
+            }, observer.mask);
+        }
+        notification.notifyObservers(this);
+    }
+    // Starts the wait of the observers that joined while a poll was running, with a deadline and a fast polling window of their own
+    _startReadyWaitOfNewObservers(finishedWaitTimeoutObservers) {
+        // The timeout observers of the wait that just ended are not kept for the new one, as when a wait starts after the previous one was cleared
+        for (const observer of finishedWaitTimeoutObservers) {
+            this.onReadyTimeoutObservable.remove(observer);
+        }
+        this._timeoutChecksStartTime = PrecisionDate.Now;
+        this._fastReadyChecksStartTime = this._timeoutChecksStartTime;
+        this._scheduleReadyCheck(0);
+    }
+    _scheduleReadyCheck(elapsed, keepEarlierCheck = false) {
+        // Materials and effects are usually ready within a few checks: retry every 16 ms at first, then every 100 ms to limit the cost of isReady() on large scenes
+        let retryDelay = PrecisionDate.Now - this._fastReadyChecksStartTime < 1000 ? 16 : 100;
+        if (this.onReadyTimeoutDuration > 0) {
+            // Do not step over the deadline: the last check has to run at it
+            retryDelay = Math.max(1, Math.min(retryDelay, this.onReadyTimeoutDuration - elapsed));
+        }
+        const dueTime = PrecisionDate.Now + retryDelay;
+        if (this._executeWhenReadyTimeoutId !== null) {
+            if (keepEarlierCheck && this._readyCheckDueTime <= dueTime) {
+                return;
+            }
+            // Only one retry may be pending: a restart can run while the check that is delivering a timer is still going
+            clearTimeout(this._executeWhenReadyTimeoutId);
+        }
+        this._readyCheckDueTime = dueTime;
+        this._executeWhenReadyTimeoutId = setTimeout(() => {
+            // Ensure materials effects are checked outside render loops
+            this.incrementRenderId();
+            this._checkIsReady();
+        }, retryDelay);
+    }
+    // Starts a new fast polling window, without touching the timeout, when a wait that began during a load has to catch up with it
+    _restartFastReadyChecks() {
+        if (this._executeWhenReadyTimeoutId === null) {
+            return;
+        }
+        this._fastReadyChecksStartTime = PrecisionDate.Now;
+        // A check that is already due sooner stays where it is: moving it back at every load would starve the wait while short loads keep finishing
+        this._scheduleReadyCheck(this._fastReadyChecksStartTime - this._timeoutChecksStartTime, true);
+    }
+    /**
+     * Gets all animatable attached to the scene
+     */
+    get animatables() {
+        return this._activeAnimatables;
+    }
+    /**
+     * Resets the last animation time frame.
+     * Useful to override when animations start running when loading a scene for the first time.
+     */
+    resetLastAnimationTimeFrame() {
+        this._animationTimeLast = PrecisionDate.Now;
+    }
+    // Matrix
+    /**
+     * Gets the current view matrix
+     * @returns a Matrix
+     */
+    getViewMatrix() {
+        return this._viewMatrix;
+    }
+    /**
+     * Gets the current projection matrix
+     * @returns a Matrix
+     */
+    getProjectionMatrix() {
+        return this._projectionMatrix;
+    }
+    /**
+     * Gets the current inverse projection matrix
+     * @returns a Matrix
+     */
+    getInverseProjectionMatrix() {
+        return this._inverseProjectionMatrix;
+    }
+    /**
+     * Gets the current transform matrix
+     * @returns a Matrix made of View * Projection
+     */
+    getTransformMatrix() {
+        return this._transformMatrix;
+    }
+    /**
+     * Sets the current transform matrix
+     * @param viewL defines the View matrix to use
+     * @param projectionL defines the Projection matrix to use
+     * @param viewR defines the right View matrix to use (if provided)
+     * @param projectionR defines the right Projection matrix to use (if provided)
+     */
+    setTransformMatrix(viewL, projectionL, viewR, projectionR) {
+        // Toggle the multiview flag based on whether stereo matrices are provided.
+        // The multiview UBO itself is kept alive for the XR session lifetime to avoid per-frame GPU alloc/dealloc.
+        this._multiviewSceneUboIsActive = !!(viewR && projectionR && this._multiviewSceneUbo);
+        // A change between one view and two writes another UBO and changes the frustum (the right plane is the right eye's), even with
+        // the same matrices. In multiview, the right eye's matrices can change on their own, and the multiview UBO can be created after
+        // both eyes were set.
+        const stereo = this._multiviewSceneUboIsActive;
+        if (this._transformIsStereo === stereo &&
+            this._viewUpdateFlag === viewL.updateFlag &&
+            this._projectionUpdateFlag === projectionL.updateFlag &&
+            (!stereo || (this._viewUpdateFlagR === viewR.updateFlag && this._projectionUpdateFlagR === projectionR.updateFlag))) {
+            return;
+        }
+        this._transformIsStereo = stereo;
+        this._viewUpdateFlag = viewL.updateFlag;
+        this._projectionUpdateFlag = projectionL.updateFlag;
+        this._viewMatrix = viewL;
+        this._projectionMatrix = projectionL;
+        if (!this._inverseProjectionMatrix) {
+            this._inverseProjectionMatrix = new Matrix();
+        }
+        this._projectionMatrix.invertToRef(this._inverseProjectionMatrix);
+        this._viewMatrix.multiplyToRef(this._projectionMatrix, this._transformMatrix);
+        // Update frustum
+        const halfZRange = this._engine.isNDCHalfZRange;
+        if (!this._frustumPlanes) {
+            this._frustumPlanes = Frustum.GetPlanes(this._transformMatrix, halfZRange);
+        }
+        else {
+            Frustum.GetPlanesToRef(this._transformMatrix, this._frustumPlanes, halfZRange);
+        }
+        if (this._multiviewSceneUboIsActive && this._multiviewSceneUbo.useUbo) {
+            this._viewUpdateFlagR = viewR.updateFlag;
+            this._projectionUpdateFlagR = projectionR.updateFlag;
+            this._updateMultiviewUbo(viewR, projectionR);
+        }
+        else if (this._sceneUbo.useUbo) {
+            this._sceneUbo.updateMatrix("viewProjection", this._transformMatrix);
+            this._sceneUbo.updateMatrix("view", this._viewMatrix);
+            this._sceneUbo.updateMatrix("projection", this._projectionMatrix);
+            this._sceneUbo.updateMatrix("inverseProjection", this._inverseProjectionMatrix);
+        }
+    }
+    /**
+     * Gets the uniform buffer used to store scene data
+     * @returns a UniformBuffer
+     */
+    getSceneUniformBuffer() {
+        return this._multiviewSceneUboIsActive && this._multiviewSceneUbo ? this._multiviewSceneUbo : this._sceneUbo;
+    }
+    /**
+     * @internal
+     * The scene UBO of the views of a single eye (the one setSceneUniformBuffer sets), even while the multiview scene UBO is active
+     */
+    get _singleViewSceneUbo() {
+        return this._sceneUbo;
+    }
+    createSceneUniformBuffer(name, trackUBOsInFrameOrOptions) {
+        const trackUBOsInFrame = typeof trackUBOsInFrameOrOptions === "boolean" ? trackUBOsInFrameOrOptions : trackUBOsInFrameOrOptions?.trackUBOsInFrame;
+        const sceneUbo = new UniformBuffer(this._engine, undefined, false, name ?? "scene", undefined, trackUBOsInFrame);
+        // the temporal data of the view is for WGSL shaders (see finalizeSceneUbo)
+        AddSceneUboUniforms(sceneUbo, false, this._engine.isWebGPU);
+        return sceneUbo;
+    }
+    /**
+     * Sets the scene ubo
+     * @param ubo the ubo to set for the scene
+     */
+    setSceneUniformBuffer(ubo) {
+        this._sceneUbo = ubo;
+        this._viewUpdateFlag = -1;
+        this._projectionUpdateFlag = -1;
+    }
+    /**
+     * True if floatingOriginMode was passed to engine or this scene creation otions.
+     * This mode avoids floating point imprecision in huge coordinate system by offsetting uniform values before passing to shader, centering camera at origin and displacing rest of scene by camera position
+     */
+    get floatingOriginMode() {
+        return this._floatingOriginScene !== undefined;
+    }
+    /**
+     * When floatingOriginMode is enabled, offset is equal to the eye position. Default to ZeroReadonly when mode is disabled.
+     */
+    get floatingOriginOffset() {
+        return this.floatingOriginMode ? this._eyePosition : Vector3.ZeroReadOnly;
+    }
+    /**
+     * Gets an unique (relatively to the current scene) Id
+     * @returns an unique number for the scene
+     */
+    getUniqueId() {
+        return UniqueIdGenerator.UniqueId;
+    }
+    /**
+     * Add a mesh to the list of scene's meshes
+     * @param newMesh defines the mesh to add
+     * @param recursive if all child meshes should also be added to the scene
+     */
+    addMesh(newMesh, recursive = false) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.meshes.push(newMesh);
+        newMesh._resyncLightSources();
+        if (!newMesh.parent) {
+            newMesh._addToSceneRootNodes();
+        }
+        TimingTools.SetImmediate(() => {
+            this.onNewMeshAddedObservable.notifyObservers(newMesh);
+        });
+        if (recursive) {
+            const children = newMesh.getChildMeshes();
+            for (const m of children) {
+                this.addMesh(m);
+            }
+        }
+    }
+    /**
+     * Remove a mesh for the list of scene's meshes
+     * @param toRemove defines the mesh to remove
+     * @param recursive if all child meshes should also be removed from the scene
+     * @returns the index where the mesh was in the mesh list
+     */
+    removeMesh(toRemove, recursive = false) {
+        const index = this.meshes.indexOf(toRemove);
+        if (index !== -1) {
+            // Remove from the scene if the mesh found
+            this.meshes.splice(index, 1);
+            if (!toRemove.parent) {
+                toRemove._removeFromSceneRootNodes();
+            }
+        }
+        this._inputManager._invalidateMesh(toRemove);
+        this.onMeshRemovedObservable.notifyObservers(toRemove);
+        if (recursive) {
+            const children = toRemove.getChildMeshes();
+            for (const m of children) {
+                this.removeMesh(m);
+            }
+        }
+        return index;
+    }
+    /**
+     * Add a transform node to the list of scene's transform nodes
+     * @param newTransformNode defines the transform node to add
+     */
+    addTransformNode(newTransformNode) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        if (newTransformNode.getScene() === this && newTransformNode._indexInSceneTransformNodesArray !== -1) {
+            // Already there?
+            return;
+        }
+        newTransformNode._indexInSceneTransformNodesArray = this.transformNodes.length;
+        this.transformNodes.push(newTransformNode);
+        if (!newTransformNode.parent) {
+            newTransformNode._addToSceneRootNodes();
+        }
+        this.onNewTransformNodeAddedObservable.notifyObservers(newTransformNode);
+    }
+    /**
+     * Remove a transform node for the list of scene's transform nodes
+     * @param toRemove defines the transform node to remove
+     * @returns the index where the transform node was in the transform node list
+     */
+    removeTransformNode(toRemove) {
+        const index = toRemove._indexInSceneTransformNodesArray;
+        if (index !== -1) {
+            if (index !== this.transformNodes.length - 1) {
+                const lastNode = this.transformNodes[this.transformNodes.length - 1];
+                this.transformNodes[index] = lastNode;
+                lastNode._indexInSceneTransformNodesArray = index;
+            }
+            toRemove._indexInSceneTransformNodesArray = -1;
+            this.transformNodes.pop();
+            if (!toRemove.parent) {
+                toRemove._removeFromSceneRootNodes();
+            }
+        }
+        this.onTransformNodeRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Remove a skeleton for the list of scene's skeletons
+     * @param toRemove defines the skeleton to remove
+     * @returns the index where the skeleton was in the skeleton list
+     */
+    removeSkeleton(toRemove) {
+        const index = this.skeletons.indexOf(toRemove);
+        if (index !== -1) {
+            // Remove from the scene if found
+            this.skeletons.splice(index, 1);
+            this.onSkeletonRemovedObservable.notifyObservers(toRemove);
+            // Clean active container
+            this._executeActiveContainerCleanup(this._activeSkeletons);
+        }
+        return index;
+    }
+    /**
+     * Remove a morph target for the list of scene's morph targets
+     * @param toRemove defines the morph target to remove
+     * @returns the index where the morph target was in the morph target list
+     */
+    removeMorphTargetManager(toRemove) {
+        const index = this.morphTargetManagers.indexOf(toRemove);
+        if (index !== -1) {
+            // Remove from the scene if found
+            this.morphTargetManagers.splice(index, 1);
+        }
+        return index;
+    }
+    /**
+     * Remove a light for the list of scene's lights
+     * @param toRemove defines the light to remove
+     * @returns the index where the light was in the light list
+     */
+    removeLight(toRemove) {
+        const index = this.lights.indexOf(toRemove);
+        if (index !== -1) {
+            // Remove from meshes
+            for (const mesh of this.meshes) {
+                mesh._removeLightSource(toRemove, false);
+            }
+            // Remove from the scene if mesh found
+            this.lights.splice(index, 1);
+            this.sortLightsByPriority();
+            if (!toRemove.parent) {
+                toRemove._removeFromSceneRootNodes();
+            }
+            this.onLightRemovedObservable.notifyObservers(toRemove);
+        }
+        return index;
+    }
+    /**
+     * Remove a camera for the list of scene's cameras
+     * @param toRemove defines the camera to remove
+     * @returns the index where the camera was in the camera list
+     */
+    removeCamera(toRemove) {
+        const index = this.cameras.indexOf(toRemove);
+        if (index !== -1) {
+            // Remove from the scene if mesh found
+            this.cameras.splice(index, 1);
+            if (!toRemove.parent) {
+                toRemove._removeFromSceneRootNodes();
+            }
+        }
+        // Remove from activeCameras
+        if (this.activeCameras) {
+            const index2 = this.activeCameras.indexOf(toRemove);
+            if (index2 !== -1) {
+                // Remove from the scene if mesh found
+                this.activeCameras.splice(index2, 1);
+            }
+        }
+        // Reset the activeCamera
+        if (this.activeCamera === toRemove) {
+            if (this.cameras.length > 0) {
+                this.activeCamera = this.cameras[0];
+            }
+            else {
+                this.activeCamera = null;
+            }
+        }
+        this.onCameraRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Remove a particle system for the list of scene's particle systems
+     * @param toRemove defines the particle system to remove
+     * @returns the index where the particle system was in the particle system list
+     */
+    removeParticleSystem(toRemove) {
+        const index = this.particleSystems.indexOf(toRemove);
+        if (index !== -1) {
+            this.particleSystems.splice(index, 1);
+            // Clean active container
+            this._executeActiveContainerCleanup(this._activeParticleSystems);
+        }
+        this.onParticleSystemRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Remove a animation for the list of scene's animations
+     * @param toRemove defines the animation to remove
+     * @returns the index where the animation was in the animation list
+     */
+    removeAnimation(toRemove) {
+        const index = this.animations.indexOf(toRemove);
+        if (index !== -1) {
+            this.animations.splice(index, 1);
+        }
+        return index;
+    }
+    /**
+     * Will stop the animation of the given target
+     * @param target - the target
+     * @param animationName - the name of the animation to stop (all animations will be stopped if both this and targetMask are empty)
+     * @param targetMask - a function that determines if the animation should be stopped based on its target (all animations will be stopped if both this and animationName are empty)
+     */
+    stopAnimation(target, animationName, targetMask) {
+        // Do nothing as code will be provided by animation component
+    }
+    /**
+     * Removes the given animation group from this scene.
+     * @param toRemove The animation group to remove
+     * @returns The index of the removed animation group
+     */
+    removeAnimationGroup(toRemove) {
+        const index = this.animationGroups.indexOf(toRemove);
+        if (index !== -1) {
+            this.animationGroups.splice(index, 1);
+        }
+        this.onAnimationGroupRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given multi-material from this scene.
+     * @param toRemove The multi-material to remove
+     * @returns The index of the removed multi-material
+     */
+    removeMultiMaterial(toRemove) {
+        const index = this.multiMaterials.indexOf(toRemove);
+        if (index !== -1) {
+            this.multiMaterials.splice(index, 1);
+        }
+        this.onMultiMaterialRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given material from this scene.
+     * @param toRemove The material to remove
+     * @returns The index of the removed material
+     */
+    removeMaterial(toRemove) {
+        const index = toRemove._indexInSceneMaterialArray;
+        if (index !== -1 && index < this.materials.length) {
+            if (index !== this.materials.length - 1) {
+                const lastMaterial = this.materials[this.materials.length - 1];
+                this.materials[index] = lastMaterial;
+                lastMaterial._indexInSceneMaterialArray = index;
+            }
+            toRemove._indexInSceneMaterialArray = -1;
+            this.materials.pop();
+        }
+        this.onMaterialRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given action manager from this scene.
+     * @deprecated
+     * @param toRemove The action manager to remove
+     * @returns The index of the removed action manager
+     */
+    removeActionManager(toRemove) {
+        const index = this.actionManagers.indexOf(toRemove);
+        if (index !== -1) {
+            this.actionManagers.splice(index, 1);
+        }
+        return index;
+    }
+    /**
+     * Removes the given texture from this scene.
+     * @param toRemove The texture to remove
+     * @returns The index of the removed texture
+     */
+    removeTexture(toRemove) {
+        const index = this.textures.indexOf(toRemove);
+        if (index !== -1) {
+            this.textures.splice(index, 1);
+        }
+        this.onTextureRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given frame graph from this scene.
+     * @param toRemove The frame graph to remove
+     * @returns The index of the removed frame graph
+     */
+    removeFrameGraph(toRemove) {
+        const index = this.frameGraphs.indexOf(toRemove);
+        if (index !== -1) {
+            this.frameGraphs.splice(index, 1);
+        }
+        this.onFrameGraphRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given object renderer from this scene.
+     * @param toRemove The object renderer to remove
+     * @returns The index of the removed object renderer
+     */
+    removeObjectRenderer(toRemove) {
+        const index = this.objectRenderers.indexOf(toRemove);
+        if (index !== -1) {
+            this.objectRenderers.splice(index, 1);
+        }
+        this.onObjectRendererRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given post-process from this scene.
+     * @param toRemove The post-process to remove
+     * @returns The index of the removed post-process
+     */
+    removePostProcess(toRemove) {
+        const index = this.postProcesses.indexOf(toRemove);
+        if (index !== -1) {
+            this.postProcesses.splice(index, 1);
+        }
+        this.onPostProcessRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Removes the given layer from this scene.
+     * @param toRemove The layer to remove
+     * @returns The index of the removed layer
+     */
+    removeEffectLayer(toRemove) {
+        const index = this.effectLayers.indexOf(toRemove);
+        if (index !== -1) {
+            this.effectLayers.splice(index, 1);
+        }
+        this.onEffectLayerRemovedObservable.notifyObservers(toRemove);
+        return index;
+    }
+    /**
+     * Adds the given light to this scene
+     * @param newLight The light to add
+     */
+    addLight(newLight) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.lights.push(newLight);
+        this.sortLightsByPriority();
+        if (!newLight.parent) {
+            newLight._addToSceneRootNodes();
+        }
+        // Add light to all meshes (To support if the light is removed and then re-added)
+        for (const mesh of this.meshes) {
+            if (mesh.lightSources.indexOf(newLight) === -1) {
+                mesh.lightSources.push(newLight);
+                mesh._resyncLightSources();
+            }
+        }
+        TimingTools.SetImmediate(() => {
+            this.onNewLightAddedObservable.notifyObservers(newLight);
+        });
+    }
+    /**
+     * Sorts the list list based on light priorities
+     */
+    sortLightsByPriority() {
+        if (this.requireLightSorting) {
+            this.lights.sort(LightConstants.CompareLightsPriority);
+        }
+    }
+    /**
+     * Adds the given camera to this scene
+     * @param newCamera The camera to add
+     */
+    addCamera(newCamera) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.cameras.push(newCamera);
+        TimingTools.SetImmediate(() => {
+            this.onNewCameraAddedObservable.notifyObservers(newCamera);
+        });
+        if (!newCamera.parent) {
+            newCamera._addToSceneRootNodes();
+        }
+    }
+    /**
+     * Adds the given skeleton to this scene
+     * @param newSkeleton The skeleton to add
+     */
+    addSkeleton(newSkeleton) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.skeletons.push(newSkeleton);
+        TimingTools.SetImmediate(() => {
+            this.onNewSkeletonAddedObservable.notifyObservers(newSkeleton);
+        });
+    }
+    /**
+     * Adds the given particle system to this scene
+     * @param newParticleSystem The particle system to add
+     */
+    addParticleSystem(newParticleSystem) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.particleSystems.push(newParticleSystem);
+        TimingTools.SetImmediate(() => {
+            this.onNewParticleSystemAddedObservable.notifyObservers(newParticleSystem);
+        });
+    }
+    /**
+     * Adds the given animation to this scene
+     * @param newAnimation The animation to add
+     */
+    addAnimation(newAnimation) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.animations.push(newAnimation);
+    }
+    /**
+     * Adds the given animation group to this scene.
+     * @param newAnimationGroup The animation group to add
+     */
+    addAnimationGroup(newAnimationGroup) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.animationGroups.push(newAnimationGroup);
+        TimingTools.SetImmediate(() => {
+            this.onNewAnimationGroupAddedObservable.notifyObservers(newAnimationGroup);
+        });
+    }
+    /**
+     * Adds the given multi-material to this scene
+     * @param newMultiMaterial The multi-material to add
+     */
+    addMultiMaterial(newMultiMaterial) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.multiMaterials.push(newMultiMaterial);
+        TimingTools.SetImmediate(() => {
+            this.onNewMultiMaterialAddedObservable.notifyObservers(newMultiMaterial);
+        });
+    }
+    /**
+     * Adds the given material to this scene
+     * @param newMaterial The material to add
+     */
+    addMaterial(newMaterial) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        if (newMaterial.getScene() === this && newMaterial._indexInSceneMaterialArray !== -1) {
+            // Already there??
+            return;
+        }
+        newMaterial._indexInSceneMaterialArray = this.materials.length;
+        this.materials.push(newMaterial);
+        TimingTools.SetImmediate(() => {
+            this.onNewMaterialAddedObservable.notifyObservers(newMaterial);
+        });
+    }
+    /**
+     * Adds the given morph target to this scene
+     * @param newMorphTargetManager The morph target to add
+     */
+    addMorphTargetManager(newMorphTargetManager) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.morphTargetManagers.push(newMorphTargetManager);
+    }
+    /**
+     * Adds the given geometry to this scene
+     * @param newGeometry The geometry to add
+     */
+    addGeometry(newGeometry) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        if (this._geometriesByUniqueId) {
+            this._geometriesByUniqueId[newGeometry.uniqueId] = this.geometries.length;
+        }
+        this.geometries.push(newGeometry);
+    }
+    /**
+     * Adds the given action manager to this scene
+     * @deprecated
+     * @param newActionManager The action manager to add
+     */
+    addActionManager(newActionManager) {
+        this.actionManagers.push(newActionManager);
+    }
+    /**
+     * Adds the given texture to this scene.
+     * @param newTexture The texture to add
+     */
+    addTexture(newTexture) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.textures.push(newTexture);
+        this.onNewTextureAddedObservable.notifyObservers(newTexture);
+    }
+    /**
+     * Adds the given frame graph to this scene.
+     * @param newFrameGraph The frame graph to add
+     */
+    addFrameGraph(newFrameGraph) {
+        this.frameGraphs.push(newFrameGraph);
+        TimingTools.SetImmediate(() => {
+            this.onNewFrameGraphAddedObservable.notifyObservers(newFrameGraph);
+        });
+    }
+    /**
+     * Adds the given object renderer to this scene.
+     * @param objectRenderer The object renderer to add
+     */
+    addObjectRenderer(objectRenderer) {
+        this.objectRenderers.push(objectRenderer);
+        TimingTools.SetImmediate(() => {
+            this.onNewObjectRendererAddedObservable.notifyObservers(objectRenderer);
+        });
+    }
+    /**
+     * Adds the given post process to this scene.
+     * @param newPostProcess The post process to add
+     */
+    addPostProcess(newPostProcess) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.postProcesses.push(newPostProcess);
+        TimingTools.SetImmediate(() => {
+            this.onNewPostProcessAddedObservable.notifyObservers(newPostProcess);
+        });
+    }
+    /**
+     * Adds the given effect layer to this scene.
+     * @param newEffectLayer The effect layer to add
+     */
+    addEffectLayer(newEffectLayer) {
+        if (this._blockEntityCollection) {
+            return;
+        }
+        this.effectLayers.push(newEffectLayer);
+        TimingTools.SetImmediate(() => {
+            this.onNewEffectLayerAddedObservable.notifyObservers(newEffectLayer);
+        });
+    }
+    /**
+     * Switch active camera
+     * @param newCamera defines the new active camera
+     * @param attachControl defines if attachControl must be called for the new active camera (default: true)
+     */
+    switchActiveCamera(newCamera, attachControl = true) {
+        const canvas = this._engine.getInputElement();
+        if (!canvas) {
+            return;
+        }
+        if (this.activeCamera) {
+            this.activeCamera.detachControl();
+        }
+        this.activeCamera = newCamera;
+        if (attachControl) {
+            newCamera.attachControl();
+        }
+    }
+    /**
+     * sets the active camera of the scene using its Id
+     * @param id defines the camera's Id
+     * @returns the new active camera or null if none found.
+     */
+    setActiveCameraById(id) {
+        const camera = this.getCameraById(id);
+        if (camera) {
+            this.activeCamera = camera;
+            return camera;
+        }
+        return null;
+    }
+    /**
+     * sets the active camera of the scene using its name
+     * @param name defines the camera's name
+     * @returns the new active camera or null if none found.
+     */
+    setActiveCameraByName(name) {
+        const camera = this.getCameraByName(name);
+        if (camera) {
+            this.activeCamera = camera;
+            return camera;
+        }
+        return null;
+    }
+    /**
+     * get an animation group using its name
+     * @param name defines the material's name
+     * @returns the animation group or null if none found.
+     */
+    getAnimationGroupByName(name) {
+        for (let index = 0; index < this.animationGroups.length; index++) {
+            if (this.animationGroups[index].name === name) {
+                return this.animationGroups[index];
+            }
+        }
+        return null;
+    }
+    _getMaterial(allowMultiMaterials, predicate) {
+        for (let index = 0; index < this.materials.length; index++) {
+            const material = this.materials[index];
+            if (predicate(material)) {
+                return material;
+            }
+        }
+        if (allowMultiMaterials) {
+            for (let index = 0; index < this.multiMaterials.length; index++) {
+                const material = this.multiMaterials[index];
+                if (predicate(material)) {
+                    return material;
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Get a material using its unique id
+     * @param uniqueId defines the material's unique id
+     * @param allowMultiMaterials determines whether multimaterials should be considered
+     * @returns the material or null if none found.
+     * @deprecated Please use getMaterialByUniqueId instead.
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getMaterialByUniqueID(uniqueId, allowMultiMaterials = false) {
+        return this.getMaterialByUniqueId(uniqueId, allowMultiMaterials);
+    }
+    /**
+     * Get a material using its unique id
+     * @param uniqueId defines the material's unique id
+     * @param allowMultiMaterials determines whether multimaterials should be considered
+     * @returns the material or null if none found.
+     */
+    getMaterialByUniqueId(uniqueId, allowMultiMaterials = false) {
+        return this._getMaterial(allowMultiMaterials, (m) => m.uniqueId === uniqueId);
+    }
+    /**
+     * get a material using its id
+     * @param id defines the material's Id
+     * @param allowMultiMaterials determines whether multimaterials should be considered
+     * @returns the material or null if none found.
+     */
+    getMaterialById(id, allowMultiMaterials = false) {
+        return this._getMaterial(allowMultiMaterials, (m) => m.id === id);
+    }
+    /**
+     * Gets a material using its name
+     * @param name defines the material's name
+     * @param allowMultiMaterials determines whether multimaterials should be considered
+     * @returns the material or null if none found.
+     */
+    getMaterialByName(name, allowMultiMaterials = false) {
+        return this._getMaterial(allowMultiMaterials, (m) => m.name === name);
+    }
+    /**
+     * Gets a last added material using a given id
+     * @param id defines the material's id
+     * @param allowMultiMaterials determines whether multimaterials should be considered
+     * @returns the last material with the given id or null if none found.
+     */
+    getLastMaterialById(id, allowMultiMaterials = false) {
+        for (let index = this.materials.length - 1; index >= 0; index--) {
+            if (this.materials[index].id === id) {
+                return this.materials[index];
+            }
+        }
+        if (allowMultiMaterials) {
+            for (let index = this.multiMaterials.length - 1; index >= 0; index--) {
+                if (this.multiMaterials[index].id === id) {
+                    return this.multiMaterials[index];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Get a texture using its unique id
+     * @param uniqueId defines the texture's unique id
+     * @returns the texture or null if none found.
+     */
+    getTextureByUniqueId(uniqueId) {
+        for (let index = 0; index < this.textures.length; index++) {
+            if (this.textures[index].uniqueId === uniqueId) {
+                return this.textures[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a texture using its name
+     * @param name defines the texture's name
+     * @returns the texture or null if none found.
+     */
+    getTextureByName(name) {
+        for (let index = 0; index < this.textures.length; index++) {
+            if (this.textures[index].name === name) {
+                return this.textures[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a camera using its Id
+     * @param id defines the Id to look for
+     * @returns the camera or null if not found
+     */
+    getCameraById(id) {
+        for (let index = 0; index < this.cameras.length; index++) {
+            if (this.cameras[index].id === id) {
+                return this.cameras[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a camera using its unique Id
+     * @param uniqueId defines the unique Id to look for
+     * @returns the camera or null if not found
+     */
+    getCameraByUniqueId(uniqueId) {
+        for (let index = 0; index < this.cameras.length; index++) {
+            if (this.cameras[index].uniqueId === uniqueId) {
+                return this.cameras[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a camera using its name
+     * @param name defines the camera's name
+     * @returns the camera or null if none found.
+     */
+    getCameraByName(name) {
+        for (let index = 0; index < this.cameras.length; index++) {
+            if (this.cameras[index].name === name) {
+                return this.cameras[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a bone using its Id
+     * @param id defines the bone's Id
+     * @returns the bone or null if not found
+     */
+    getBoneById(id) {
+        for (let skeletonIndex = 0; skeletonIndex < this.skeletons.length; skeletonIndex++) {
+            const skeleton = this.skeletons[skeletonIndex];
+            for (let boneIndex = 0; boneIndex < skeleton.bones.length; boneIndex++) {
+                if (skeleton.bones[boneIndex].id === id) {
+                    return skeleton.bones[boneIndex];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a bone using its id
+     * @param name defines the bone's name
+     * @returns the bone or null if not found
+     */
+    getBoneByName(name) {
+        for (let skeletonIndex = 0; skeletonIndex < this.skeletons.length; skeletonIndex++) {
+            const skeleton = this.skeletons[skeletonIndex];
+            for (let boneIndex = 0; boneIndex < skeleton.bones.length; boneIndex++) {
+                if (skeleton.bones[boneIndex].name === name) {
+                    return skeleton.bones[boneIndex];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a light node using its name
+     * @param name defines the light's name
+     * @returns the light or null if none found.
+     */
+    getLightByName(name) {
+        for (let index = 0; index < this.lights.length; index++) {
+            if (this.lights[index].name === name) {
+                return this.lights[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a light node using its Id
+     * @param id defines the light's Id
+     * @returns the light or null if none found.
+     */
+    getLightById(id) {
+        for (let index = 0; index < this.lights.length; index++) {
+            if (this.lights[index].id === id) {
+                return this.lights[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a light node using its scene-generated unique Id
+     * @param uniqueId defines the light's unique Id
+     * @returns the light or null if none found.
+     */
+    getLightByUniqueId(uniqueId) {
+        for (let index = 0; index < this.lights.length; index++) {
+            if (this.lights[index].uniqueId === uniqueId) {
+                return this.lights[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a particle system by Id
+     * @param id defines the particle system Id
+     * @returns the corresponding system or null if none found
+     */
+    getParticleSystemById(id) {
+        for (let index = 0; index < this.particleSystems.length; index++) {
+            if (this.particleSystems[index].id === id) {
+                return this.particleSystems[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a geometry using its Id
+     * @param id defines the geometry's Id
+     * @returns the geometry or null if none found.
+     */
+    getGeometryById(id) {
+        for (let index = 0; index < this.geometries.length; index++) {
+            if (this.geometries[index].id === id) {
+                return this.geometries[index];
+            }
+        }
+        return null;
+    }
+    _getGeometryByUniqueId(uniqueId) {
+        if (this._geometriesByUniqueId) {
+            const index = this._geometriesByUniqueId[uniqueId];
+            if (index !== undefined) {
+                return this.geometries[index];
+            }
+        }
+        else {
+            for (let index = 0; index < this.geometries.length; index++) {
+                if (this.geometries[index].uniqueId === uniqueId) {
+                    return this.geometries[index];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a frame graph using its name
+     * @param name defines the frame graph's name
+     * @returns the frame graph or null if none found.
+     */
+    getFrameGraphByName(name) {
+        for (let index = 0; index < this.frameGraphs.length; index++) {
+            if (this.frameGraphs[index].name === name) {
+                return this.frameGraphs[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Add a new geometry to this scene
+     * @param geometry defines the geometry to be added to the scene.
+     * @param force defines if the geometry must be pushed even if a geometry with this id already exists
+     * @returns a boolean defining if the geometry was added or not
+     */
+    pushGeometry(geometry, force) {
+        if (!force && this._getGeometryByUniqueId(geometry.uniqueId)) {
+            return false;
+        }
+        this.addGeometry(geometry);
+        TimingTools.SetImmediate(() => {
+            this.onNewGeometryAddedObservable.notifyObservers(geometry);
+        });
+        return true;
+    }
+    /**
+     * Removes an existing geometry
+     * @param geometry defines the geometry to be removed from the scene
+     * @returns a boolean defining if the geometry was removed or not
+     */
+    removeGeometry(geometry) {
+        let index;
+        if (this._geometriesByUniqueId) {
+            index = this._geometriesByUniqueId[geometry.uniqueId];
+            if (index === undefined) {
+                return false;
+            }
+        }
+        else {
+            index = this.geometries.indexOf(geometry);
+            if (index < 0) {
+                return false;
+            }
+        }
+        if (index !== this.geometries.length - 1) {
+            const lastGeometry = this.geometries[this.geometries.length - 1];
+            if (lastGeometry) {
+                this.geometries[index] = lastGeometry;
+                if (this._geometriesByUniqueId) {
+                    this._geometriesByUniqueId[lastGeometry.uniqueId] = index;
+                }
+            }
+        }
+        if (this._geometriesByUniqueId) {
+            this._geometriesByUniqueId[geometry.uniqueId] = undefined;
+        }
+        this.geometries.pop();
+        this.onGeometryRemovedObservable.notifyObservers(geometry);
+        return true;
+    }
+    /**
+     * Gets the list of geometries attached to the scene
+     * @returns an array of Geometry
+     */
+    getGeometries() {
+        return this.geometries;
+    }
+    /**
+     * Gets the first added mesh found of a given Id
+     * @param id defines the Id to search for
+     * @returns the mesh found or null if not found at all
+     */
+    getMeshById(id) {
+        for (let index = 0; index < this.meshes.length; index++) {
+            if (this.meshes[index].id === id) {
+                return this.meshes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a list of meshes using their Id
+     * @param id defines the Id to search for
+     * @returns a list of meshes
+     */
+    getMeshesById(id) {
+        return this.meshes.filter(function (m) {
+            return m.id === id;
+        });
+    }
+    /**
+     * Gets the first added transform node found of a given Id
+     * @param id defines the Id to search for
+     * @returns the found transform node or null if not found at all.
+     */
+    getTransformNodeById(id) {
+        for (let index = 0; index < this.transformNodes.length; index++) {
+            if (this.transformNodes[index].id === id) {
+                return this.transformNodes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a transform node with its auto-generated unique Id
+     * @param uniqueId defines the unique Id to search for
+     * @returns the found transform node or null if not found at all.
+     */
+    getTransformNodeByUniqueId(uniqueId) {
+        for (let index = 0; index < this.transformNodes.length; index++) {
+            if (this.transformNodes[index].uniqueId === uniqueId) {
+                return this.transformNodes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a list of transform nodes using their Id
+     * @param id defines the Id to search for
+     * @returns a list of transform nodes
+     */
+    getTransformNodesById(id) {
+        return this.transformNodes.filter(function (m) {
+            return m.id === id;
+        });
+    }
+    /**
+     * Gets a mesh with its auto-generated unique Id
+     * @param uniqueId defines the unique Id to search for
+     * @returns the found mesh or null if not found at all.
+     */
+    getMeshByUniqueId(uniqueId) {
+        for (let index = 0; index < this.meshes.length; index++) {
+            if (this.meshes[index].uniqueId === uniqueId) {
+                return this.meshes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a the last added mesh using a given Id
+     * @param id defines the Id to search for
+     * @returns the found mesh or null if not found at all.
+     */
+    getLastMeshById(id) {
+        for (let index = this.meshes.length - 1; index >= 0; index--) {
+            if (this.meshes[index].id === id) {
+                return this.meshes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a the last transform node using a given Id
+     * @param id defines the Id to search for
+     * @returns the found mesh or null if not found at all.
+     */
+    getLastTransformNodeById(id) {
+        for (let index = this.transformNodes.length - 1; index >= 0; index--) {
+            if (this.transformNodes[index].id === id) {
+                return this.transformNodes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a the last added node (Mesh, Camera, Light, Bone) using a given Id
+     * @param id defines the Id to search for
+     * @returns the found node or null if not found at all
+     */
+    getLastEntryById(id) {
+        let index;
+        for (index = this.meshes.length - 1; index >= 0; index--) {
+            if (this.meshes[index].id === id) {
+                return this.meshes[index];
+            }
+        }
+        for (index = this.transformNodes.length - 1; index >= 0; index--) {
+            if (this.transformNodes[index].id === id) {
+                return this.transformNodes[index];
+            }
+        }
+        for (index = this.cameras.length - 1; index >= 0; index--) {
+            if (this.cameras[index].id === id) {
+                return this.cameras[index];
+            }
+        }
+        for (index = this.lights.length - 1; index >= 0; index--) {
+            if (this.lights[index].id === id) {
+                return this.lights[index];
+            }
+        }
+        for (index = this.skeletons.length - 1; index >= 0; index--) {
+            const skeleton = this.skeletons[index];
+            for (let boneIndex = skeleton.bones.length - 1; boneIndex >= 0; boneIndex--) {
+                if (skeleton.bones[boneIndex].id === id) {
+                    return skeleton.bones[boneIndex];
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a node (Mesh, Camera, Light, Bone) using a given Id
+     * @param id defines the Id to search for
+     * @returns the found node or null if not found at all
+     */
+    getNodeById(id) {
+        const mesh = this.getMeshById(id);
+        if (mesh) {
+            return mesh;
+        }
+        const transformNode = this.getTransformNodeById(id);
+        if (transformNode) {
+            return transformNode;
+        }
+        const light = this.getLightById(id);
+        if (light) {
+            return light;
+        }
+        const camera = this.getCameraById(id);
+        if (camera) {
+            return camera;
+        }
+        const bone = this.getBoneById(id);
+        if (bone) {
+            return bone;
+        }
+        return null;
+    }
+    /**
+     * Gets a node (Mesh, Camera, Light) using a given name
+     * @param name defines the name to search for
+     * @returns the found node or null if not found at all.
+     */
+    getNodeByName(name) {
+        const mesh = this.getMeshByName(name);
+        if (mesh) {
+            return mesh;
+        }
+        const transformNode = this.getTransformNodeByName(name);
+        if (transformNode) {
+            return transformNode;
+        }
+        const light = this.getLightByName(name);
+        if (light) {
+            return light;
+        }
+        const camera = this.getCameraByName(name);
+        if (camera) {
+            return camera;
+        }
+        const bone = this.getBoneByName(name);
+        if (bone) {
+            return bone;
+        }
+        return null;
+    }
+    /**
+     * Gets a mesh using a given name
+     * @param name defines the name to search for
+     * @returns the found mesh or null if not found at all.
+     */
+    getMeshByName(name) {
+        for (let index = 0; index < this.meshes.length; index++) {
+            if (this.meshes[index].name === name) {
+                return this.meshes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a transform node using a given name
+     * @param name defines the name to search for
+     * @returns the found transform node or null if not found at all.
+     */
+    getTransformNodeByName(name) {
+        for (let index = 0; index < this.transformNodes.length; index++) {
+            if (this.transformNodes[index].name === name) {
+                return this.transformNodes[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a skeleton using a given Id (if many are found, this function will pick the last one)
+     * @param id defines the Id to search for
+     * @returns the found skeleton or null if not found at all.
+     */
+    getLastSkeletonById(id) {
+        for (let index = this.skeletons.length - 1; index >= 0; index--) {
+            if (this.skeletons[index].id === id) {
+                return this.skeletons[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a skeleton using a given auto generated unique id
+     * @param  uniqueId defines the unique id to search for
+     * @returns the found skeleton or null if not found at all.
+     */
+    getSkeletonByUniqueId(uniqueId) {
+        for (let index = 0; index < this.skeletons.length; index++) {
+            if (this.skeletons[index].uniqueId === uniqueId) {
+                return this.skeletons[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a skeleton using a given id (if many are found, this function will pick the first one)
+     * @param id defines the id to search for
+     * @returns the found skeleton or null if not found at all.
+     */
+    getSkeletonById(id) {
+        for (let index = 0; index < this.skeletons.length; index++) {
+            if (this.skeletons[index].id === id) {
+                return this.skeletons[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a skeleton using a given name
+     * @param name defines the name to search for
+     * @returns the found skeleton or null if not found at all.
+     */
+    getSkeletonByName(name) {
+        for (let index = 0; index < this.skeletons.length; index++) {
+            if (this.skeletons[index].name === name) {
+                return this.skeletons[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a morph target manager  using a given id (if many are found, this function will pick the last one)
+     * @param id defines the id to search for
+     * @returns the found morph target manager or null if not found at all.
+     */
+    getMorphTargetManagerById(id) {
+        for (let index = 0; index < this.morphTargetManagers.length; index++) {
+            if (this.morphTargetManagers[index].uniqueId === id) {
+                return this.morphTargetManagers[index];
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a morph target using a given id (if many are found, this function will pick the first one)
+     * @param id defines the id to search for
+     * @returns the found morph target or null if not found at all.
+     */
+    getMorphTargetById(id) {
+        for (let managerIndex = 0; managerIndex < this.morphTargetManagers.length; ++managerIndex) {
+            const morphTargetManager = this.morphTargetManagers[managerIndex];
+            for (let index = 0; index < morphTargetManager.numTargets; ++index) {
+                const target = morphTargetManager.getTarget(index);
+                if (target.id === id) {
+                    return target;
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a morph target using a given name (if many are found, this function will pick the first one)
+     * @param name defines the name to search for
+     * @returns the found morph target or null if not found at all.
+     */
+    getMorphTargetByName(name) {
+        for (let managerIndex = 0; managerIndex < this.morphTargetManagers.length; ++managerIndex) {
+            const morphTargetManager = this.morphTargetManagers[managerIndex];
+            for (let index = 0; index < morphTargetManager.numTargets; ++index) {
+                const target = morphTargetManager.getTarget(index);
+                if (target.name === name) {
+                    return target;
+                }
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a post process using a given name (if many are found, this function will pick the first one)
+     * @param name defines the name to search for
+     * @returns the found post process or null if not found at all.
+     */
+    getPostProcessByName(name) {
+        for (let postProcessIndex = 0; postProcessIndex < this.postProcesses.length; ++postProcessIndex) {
+            const postProcess = this.postProcesses[postProcessIndex];
+            if (postProcess.name === name) {
+                return postProcess;
+            }
+        }
+        return null;
+    }
+    /**
+     * Gets a boolean indicating if the given mesh is active
+     * @param mesh defines the mesh to look for
+     * @returns true if the mesh is in the active list
+     */
+    isActiveMesh(mesh) {
+        return this._activeMeshes.indexOf(mesh) !== -1;
+    }
+    /**
+     * Return a unique id as a string which can serve as an identifier for the scene
+     */
+    get uid() {
+        if (!this._uid) {
+            this._uid = Tools.RandomId();
+        }
+        return this._uid;
+    }
+    /**
+     * Add an externally attached data from its key.
+     * This method call will fail and return false, if such key already exists.
+     * If you don't care and just want to get the data no matter what, use the more convenient getOrAddExternalDataWithFactory() method.
+     * @param key the unique key that identifies the data
+     * @param data the data object to associate to the key for this Engine instance
+     * @returns true if no such key were already present and the data was added successfully, false otherwise
+     */
+    addExternalData(key, data) {
+        if (!this._externalData) {
+            this._externalData = new StringDictionary();
+        }
+        return this._externalData.add(key, data);
+    }
+    /**
+     * Get an externally attached data from its key
+     * @param key the unique key that identifies the data
+     * @returns the associated data, if present (can be null), or undefined if not present
+     */
+    getExternalData(key) {
+        if (!this._externalData) {
+            return null;
+        }
+        return this._externalData.get(key);
+    }
+    /**
+     * Get an externally attached data from its key, create it using a factory if it's not already present
+     * @param key the unique key that identifies the data
+     * @param factory the factory that will be called to create the instance if and only if it doesn't exists
+     * @returns the associated data, can be null if the factory returned null.
+     */
+    getOrAddExternalDataWithFactory(key, factory) {
+        if (!this._externalData) {
+            this._externalData = new StringDictionary();
+        }
+        return this._externalData.getOrAddWithFactory(key, factory);
+    }
+    /**
+     * Remove an externally attached data from the Engine instance
+     * @param key the unique key that identifies the data
+     * @returns true if the data was successfully removed, false if it doesn't exist
+     */
+    removeExternalData(key) {
+        return this._externalData.remove(key);
+    }
+    _evaluateSubMesh(subMesh, mesh, initialMesh, forcePush, frustumPlanes = this._frustumPlanes, skipEvaluateSubMeshStage = false) {
+        if (forcePush || subMesh.isInFrustum(frustumPlanes)) {
+            if (this._frozenSubMeshCaptureTarget) {
+                this._frozenSubMeshCaptureTarget.add(subMesh);
+            }
+            if (!skipEvaluateSubMeshStage) {
+                for (const step of this._evaluateSubMeshStage) {
+                    step.action(mesh, subMesh);
+                }
+            }
+            const material = subMesh.getMaterial();
+            if (material !== null && material !== undefined) {
+                // Render targets
+                if (material.hasRenderTargetTextures && material.getRenderTargetTextures != null) {
+                    if (this._processedMaterials.indexOf(material) === -1) {
+                        this._processedMaterials.push(material);
+                        this._materialsRenderTargets.concatWithNoDuplicate(material.getRenderTargetTextures());
+                    }
+                }
+                // Dispatch
+                this._renderingManager.dispatch(subMesh, mesh, material);
+            }
+        }
+    }
+    /**
+     * Clear the processed materials smart array preventing retention point in material dispose.
+     */
+    freeProcessedMaterials() {
+        this._processedMaterials.dispose();
+    }
+    /** Gets or sets a boolean blocking all the calls to freeActiveMeshes and freeRenderingGroups
+     * It can be used in order to prevent going through methods freeRenderingGroups and freeActiveMeshes several times to improve performance
+     * when disposing several meshes in a row or a hierarchy of meshes.
+     * When used, it is the responsibility of the user to blockfreeActiveMeshesAndRenderingGroups back to false.
+     */
+    get blockfreeActiveMeshesAndRenderingGroups() {
+        return this._preventFreeActiveMeshesAndRenderingGroups;
+    }
+    set blockfreeActiveMeshesAndRenderingGroups(value) {
+        if (this._preventFreeActiveMeshesAndRenderingGroups === value) {
+            return;
+        }
+        if (value) {
+            this.freeActiveMeshes();
+            this.freeRenderingGroups();
+        }
+        this._preventFreeActiveMeshesAndRenderingGroups = value;
+    }
+    /**
+     * Clear the active meshes smart array preventing retention point in mesh dispose.
+     */
+    freeActiveMeshes() {
+        if (this.blockfreeActiveMeshesAndRenderingGroups) {
+            return;
+        }
+        this._activeMeshes.dispose();
+        if (this.activeCamera && this.activeCamera._activeMeshes) {
+            this.activeCamera._activeMeshes.dispose();
+        }
+        if (this.activeCameras) {
+            for (let i = 0; i < this.activeCameras.length; i++) {
+                const activeCamera = this.activeCameras[i];
+                if (activeCamera && activeCamera._activeMeshes) {
+                    activeCamera._activeMeshes.dispose();
+                }
+            }
+        }
+    }
+    /**
+     * Clear the info related to rendering groups preventing retention points during dispose.
+     */
+    freeRenderingGroups() {
+        if (this.blockfreeActiveMeshesAndRenderingGroups) {
+            return;
+        }
+        if (this._renderingManager) {
+            this._renderingManager.freeRenderingGroups();
+        }
+        if (this.textures) {
+            for (let i = 0; i < this.textures.length; i++) {
+                const texture = this.textures[i];
+                if (texture && texture.renderList) {
+                    texture.freeRenderingGroups();
+                }
+            }
+        }
+    }
+    /** @internal */
+    _isInIntermediateRendering() {
+        return this._intermediateRendering;
+    }
+    /** @internal */
+    _isInRenderingMeshEvaluation() {
+        return this._renderingMeshEvaluationDepth > 0;
+    }
+    /**
+     * Use this function to stop evaluating active meshes. The current list will be keep alive between frames
+     * @param skipEvaluateActiveMeshes defines an optional boolean indicating that the evaluate active meshes step must be completely skipped
+     * @param onSuccess optional success callback
+     * @param onError optional error callback
+     * @param freezeMeshes defines if meshes should be frozen (true by default)
+     * @param keepFrustumCulling defines if you want to keep running the frustum clipping (false by default)
+     * @returns the current scene
+     */
+    freezeActiveMeshes(skipEvaluateActiveMeshes = false, onSuccess, onError, freezeMeshes = true, keepFrustumCulling = false) {
+        if (this.frameGraph) {
+            // Executes the frame graph once to be sure the culling tasks (if any) are executed and generate the right culled lists
+            // (it's possible freezeActiveMeshes is called before the frame graph has been executed for the first time)
+            this._renderWithFrameGraph(true, false, true);
+            // Share a single fresh freeze renderId across all object renderers in this freeze pass so mono-storage
+            // instanced meshes (WebGL2) keep instances from every camera's renderer without duplicating the prior frame.
+            this._frameGraphFreezeRenderId = -1;
+            // Freeze all active meshes of all object renderers in the graph
+            const objectRendererTasks = this.frameGraph.getTasksByClassName(["FrameGraphObjectRendererTask", "FrameGraphGeometryRendererTask"]);
+            for (const task of objectRendererTasks) {
+                task.objectRenderer._freezeActiveMeshes(freezeMeshes);
+            }
+            // Wait for all object renderers to finish freezing
+            this._freezeActiveMeshesCancel = _RetryWithInterval(() => {
+                let ok = true;
+                let notCancelled = true;
+                for (const task of objectRendererTasks) {
+                    ok &&= task.objectRenderer._isFrozen;
+                    notCancelled &&= task.objectRenderer._freezeActiveMeshesCancel !== null;
+                }
+                if (ok) {
+                    return true;
+                }
+                else if (!notCancelled) {
+                    // At least one object renderer cancelled freezing meshes because of an error
+                    // Throws an error that will be caught by _RetryWithInterval.onError
+                    throw new Error("Freezing active meshes was cancelled");
+                }
+                return false;
+            }, () => {
+                // All meshes of all object renderers could be frozen correctly
+                this._freezeActiveMeshesCancel = null;
+                this._frameGraphFreezeRenderId = -1;
+                this._activeMeshesFrozen = true;
+                this._activeMeshesFrozenButKeepClipping = keepFrustumCulling;
+                this._skipEvaluateActiveMeshesCompletely = skipEvaluateActiveMeshes;
+                onSuccess?.();
+            }, (err, isTimeout) => {
+                // An error occurred => not all meshes could be frozen
+                // Unfreezes all meshes so that we remain in a valid state
+                this._freezeActiveMeshesCancel = null;
+                this._frameGraphFreezeRenderId = -1;
+                this.unfreezeActiveMeshes();
+                if (!isTimeout) {
+                    const errMsg = "Scene: An unexpected error occurred while trying to freeze active meshes.";
+                    if (onError) {
+                        onError(errMsg);
+                    }
+                    else {
+                        Logger.Error(errMsg);
+                        if (err) {
+                            Logger.Error(err);
+                            if (err.stack) {
+                                Logger.Error(err.stack);
+                            }
+                        }
+                    }
+                }
+                else {
+                    const errMsg = "Scene: Timeout while waiting for meshes to be frozen.";
+                    if (onError) {
+                        onError(errMsg);
+                    }
+                    else {
+                        Logger.Error(errMsg);
+                        if (err) {
+                            Logger.Error(err);
+                        }
+                    }
+                }
+            });
+            return this;
+        }
+        this.executeWhenReady(() => {
+            if (!this.activeCamera) {
+                if (onError) {
+                    onError("No active camera found");
+                }
+                return;
+            }
+            if (!this._frustumPlanes) {
+                this.updateTransformMatrix();
+            }
+            // the evaluation records itself before its observers run (see RenderingManager._freezeQueues), or the queues are claimed as they are
+            const renderingManager = this._renderingManager;
+            if (!renderingManager._refreshesReleases) {
+                renderingManager._recordsEvaluation = true;
+            }
+            // a render of its own: the instances it activates are not added to those the last frame registered (Mesh._preActivate)
+            this.incrementRenderId();
+            try {
+                this._evaluateActiveMeshes();
+            }
+            catch (e) {
+                if (!this._activeMeshesFrozen) {
+                    renderingManager._unfreezeQueues();
+                }
+                throw e;
+            }
+            if (!renderingManager._refreshesReleases) {
+                renderingManager._freezeQueues(this._activeMeshes, this._frozenSubMeshes);
+                if (renderingManager._replacedMeshes.length > 0) {
+                    this._evaluatedReleasedSubMeshCount = -1;
+                }
+                this._captureFrozenFrustum();
+            }
+            this._activeMeshesFrozen = true;
+            this._activeMeshesFrozenButKeepClipping = keepFrustumCulling;
+            this._skipEvaluateActiveMeshesCompletely = skipEvaluateActiveMeshes;
+            if (freezeMeshes) {
+                for (let index = 0; index < this._activeMeshes.length; index++) {
+                    this._activeMeshes.data[index]._freeze();
+                }
+            }
+            if (onSuccess) {
+                onSuccess();
+            }
+        });
+        return this;
+    }
+    /**
+     * Use this function to restart evaluating active meshes on every frame
+     * @returns the current scene
+     */
+    unfreezeActiveMeshes() {
+        for (let index = 0; index < this.meshes.length; index++) {
+            const mesh = this.meshes[index];
+            if (mesh._internalAbstractMeshDataInfo) {
+                mesh._internalAbstractMeshDataInfo._isActive = false;
+            }
+        }
+        this._freezeActiveMeshesCancel?.();
+        this._freezeActiveMeshesCancel = null;
+        if (this.frameGraph) {
+            const objectRendererTasks = this.frameGraph.getTasksByClassName(["FrameGraphObjectRendererTask", "FrameGraphGeometryRendererTask"]);
+            for (const task of objectRendererTasks) {
+                task.objectRenderer._unfreezeActiveMeshes();
+            }
+        }
+        else {
+            for (let index = 0; index < this._activeMeshes.length; index++) {
+                this._activeMeshes.data[index]._unFreeze();
+            }
+        }
+        this._renderingManager._unfreezeQueues();
+        this._frozenFrustumPlanes = null;
+        this._frozenMeshWorldMatrices = null;
+        this._frozenDerivedStateDirty = false;
+        this._activeMeshesFrozen = false;
+        this._frozenSubMeshes = null;
+        return this;
+    }
+    _executeActiveContainerCleanup(container) {
+        const isInFastMode = this._engine.snapshotRendering && this._engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST;
+        if (!isInFastMode && this._activeMeshesFrozen && this._activeMeshes.length) {
+            return; // Do not execute in frozen mode
+        }
+        // We need to ensure we are not in the rendering loop
+        this.onBeforeRenderObservable.addOnce(() => container.dispose());
+    }
+    /** @internal */
+    _getSettledCameraOutputRenderTarget(camera) {
+        if (this._settledOutputRenderTarget !== undefined && camera === this._settledOutputCamera) {
+            return this._settledOutputRenderTarget;
+        }
+        return camera?.outputRenderTarget ?? null;
+    }
+    /** @internal */
+    _isSettledCameraOutputDisposed(camera) {
+        return !!this._settledOutputRenderTarget && camera === this._settledOutputCamera && !this._settledOutputRenderTarget.renderTarget;
+    }
+    _rebuildActiveMeshesForRenderPass() {
+        if (!this.activeCamera || this._activeMeshes.length === 0) {
+            this._evaluatedColorRenderPassId = this._engine.currentRenderPassId;
+            return;
+        }
+        if (this._activeMeshesFrozen) {
+            const released = this._releasedSubMeshCounts[this._renderingManager._releaseBit];
+            if (this._evaluatedReleasedSubMeshCount !== released) {
+                this._evaluatedReleasedSubMeshCount = this._dispatchReplacementSubMeshes() ? -1 : released;
+            }
+        }
+        // Derive the pass's draw queues from the frozen submesh selection captured at freezeActiveMeshes()
+        // time and updated by frozen submesh replacements (independent of any previous pass's reduced queues,
+        // e.g. from a null MultiMaterial override).
+        const frozenSubMeshes = this._activeMeshesFrozen ? this._frozenSubMeshes : null;
+        const frozenMeshes = [];
+        this._renderingManager._beginPassRebuild();
+        try {
+            try {
+                this._processedMaterials.reset();
+                this._materialsRenderTargets.reset();
+                // Re-dispatch already-animated active particle systems into the reset rendering groups
+                // without calling animate() a second time or re-firing evaluation/particle observables.
+                for (let particleIndex = 0; particleIndex < this._activeParticleSystems.length; particleIndex++) {
+                    this._renderingManager.dispatchParticles(this._activeParticleSystems.data[particleIndex]);
+                }
+                const activeCamera = this.activeCamera;
+                const len = this._activeMeshes.length;
+                // Reset per-pass active/instance flags and clear stale per-pass frozen batches before re-registering instances.
+                for (let i = 0; i < len; i++) {
+                    const mesh = this._activeMeshes.data[i];
+                    const frozenRendered = this._activeMeshesFrozen ? this._renderingManager._getFrozenRenderedMesh(i, mesh) : null;
+                    const lodEntry = frozenRendered ? null : mesh._internalAbstractMeshDataInfo._currentLOD.get(activeCamera);
+                    const meshToRender = frozenRendered ?? lodEntry?.[0] ?? mesh;
+                    mesh._internalAbstractMeshDataInfo._isActive = false;
+                    meshToRender._internalAbstractMeshDataInfo._isActive = false;
+                    meshToRender._internalAbstractMeshDataInfo._onlyForInstances = false;
+                    const instanceSource = mesh.isAnInstance ? mesh.sourceMesh : null;
+                    if (this._activeMeshesFrozen && meshToRender._instanceDataStorage?.isFrozen) {
+                        meshToRender._unFreeze(true);
+                        frozenMeshes.push(meshToRender);
+                    }
+                    if (this._activeMeshesFrozen && instanceSource?._instanceDataStorage?.isFrozen) {
+                        instanceSource._unFreeze(true);
+                        frozenMeshes.push(instanceSource);
+                    }
+                    const asMesh = mesh;
+                    asMesh._resetPreActivateId?.();
+                    const asMeshToRender = meshToRender;
+                    asMeshToRender._resetPreActivateId?.();
+                    instanceSource?._resetPreActivateId?.();
+                    if (asMesh.edgesShareWithInstances && asMesh.edgesRenderer) {
+                        asMesh.edgesRenderer.customInstances.reset();
+                    }
+                }
+                // Re-register instances and re-dispatch active submeshes under the new currentRenderPassId.
+                for (let i = 0; i < len; i++) {
+                    const mesh = this._activeMeshes.data[i];
+                    const frozenRendered = this._activeMeshesFrozen ? this._renderingManager._getFrozenRenderedMesh(i, mesh) : null;
+                    const lodEntry = frozenRendered ? null : mesh._internalAbstractMeshDataInfo._currentLOD.get(activeCamera);
+                    let meshToRender = frozenRendered ?? lodEntry?.[0] ?? mesh;
+                    if (!mesh.isAnInstance || meshToRender === mesh) {
+                        mesh._preActivate();
+                    }
+                    if (meshToRender !== mesh) {
+                        meshToRender._preActivate();
+                        meshToRender._activate(this._renderId, false);
+                    }
+                    if (mesh._activate(this._renderId, false, meshToRender !== mesh ? meshToRender : undefined)) {
+                        if (!mesh.isAnInstance) {
+                            meshToRender._internalAbstractMeshDataInfo._onlyForInstances = false;
+                        }
+                        else if (mesh._internalAbstractMeshDataInfo._actAsRegularMesh) {
+                            meshToRender = mesh;
+                        }
+                        meshToRender._internalAbstractMeshDataInfo._isActive = true;
+                        this._activeMesh(mesh, meshToRender, frozenSubMeshes, true);
+                    }
+                    mesh._postActivate();
+                }
+            }
+            finally {
+                for (let i = 0; i < frozenMeshes.length; i++) {
+                    frozenMeshes[i]._freeze();
+                }
+            }
+        }
+        finally {
+            this._renderingManager._endPassRebuild((this._activeMeshesFrozen && this._renderingManager._refreshesReleases) || this._renderingManager.maintainStateBetweenFrames);
+        }
+        this._evaluatedColorRenderPassId = this._engine.currentRenderPassId;
+    }
+    _evaluateActiveMeshes() {
+        if (this._engine.snapshotRendering && this._engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST) {
+            if (this._activeMeshes.length > 0) {
+                this.activeCamera?._activeMeshes.reset();
+                this._activeMeshes.reset();
+                this._renderingManager.reset();
+                this._processedMaterials.reset();
+                this._activeParticleSystems.reset();
+                this._activeSkeletons.reset();
+                this._softwareSkinnedMeshes.reset();
+            }
+            return;
+        }
+        if (this._activeMeshesFrozen && this._activeMeshes.length) {
+            const released = this._releasedSubMeshCounts[this._renderingManager._releaseBit];
+            if (this._evaluatedReleasedSubMeshCount !== released) {
+                // -1 while replacements wait for their mesh to be ready: the queues are refreshed again at the next evaluation
+                this._evaluatedReleasedSubMeshCount = this._dispatchReplacementSubMeshes() ? -1 : released;
+            }
+            if (this._frozenDerivedStateDirty) {
+                this._rebuildFrozenDerivedLists();
+            }
+            if (!this._skipEvaluateActiveMeshesCompletely) {
+                const len = this._activeMeshes.length;
+                for (let i = 0; i < len; i++) {
+                    const mesh = this._activeMeshes.data[i];
+                    mesh.computeWorldMatrix();
+                }
+            }
+            if (this._activeParticleSystems) {
+                const psLength = this._activeParticleSystems.length;
+                for (let i = 0; i < psLength; i++) {
+                    this._activeParticleSystems.data[i].animate();
+                }
+            }
+            this._renderingManager.resetSprites();
+            return;
+        }
+        if (!this.activeCamera) {
+            return;
+        }
+        this.onBeforeActiveMeshesEvaluationObservable.notifyObservers(this);
+        this._evaluatedReleasedSubMeshCount = this._releasedSubMeshCounts[this._renderingManager._releaseBit];
+        this._frozenDerivedStateDirty = false;
+        this.activeCamera._activeMeshes.reset();
+        this._activeMeshes.reset();
+        this._renderingManager.reset();
+        this._processedMaterials.reset();
+        this._activeParticleSystems.reset();
+        this._activeSkeletons.reset();
+        this._softwareSkinnedMeshes.reset();
+        this._materialsRenderTargets.reset();
+        for (const step of this._beforeEvaluateActiveMeshStage) {
+            step.action();
+        }
+        // Determine mesh candidates
+        const meshes = this.getActiveMeshCandidates();
+        // Check each mesh
+        const len = meshes.length;
+        // The eyes of a rig select the level of detail from the rig's camera (its position is that of the head, refreshed with the camera at
+        // the start of the frame): both eyes see the same level, also near the distance of a level. The selection is kept per eye. A custom
+        // selector is given the camera rendering the mesh, as before.
+        const lodCamera = this.activeCamera.rigParent ?? this.activeCamera;
+        const recordsEvaluation = this._renderingManager._recordsEvaluation;
+        const capturedFrozenSubMeshes = recordsEvaluation ? new Set() : null;
+        this._frozenSubMeshCaptureTarget = capturedFrozenSubMeshes;
+        try {
+            for (let i = 0; i < len; i++) {
+                const mesh = meshes.data[i];
+                const internalAbstractMeshDataInfo = mesh._internalAbstractMeshDataInfo;
+                let currentLOD = internalAbstractMeshDataInfo._currentLOD.get(this.activeCamera);
+                if (currentLOD) {
+                    currentLOD[1] = -1;
+                }
+                else {
+                    currentLOD = [mesh, -1];
+                    internalAbstractMeshDataInfo._currentLOD.set(this.activeCamera, currentLOD);
+                }
+                if (mesh.isBlocked) {
+                    continue;
+                }
+                this._totalVertices.addCount(mesh.getTotalVertices(), false);
+                if (!mesh.isReady() || !mesh.isEnabled() || mesh.scaling.hasAZeroComponent) {
+                    continue;
+                }
+                mesh.computeWorldMatrix();
+                // Intersections
+                if (mesh.actionManager && mesh.actionManager.hasSpecificTriggers2(Constants.ACTION_OnIntersectionEnterTrigger, Constants.ACTION_OnIntersectionExitTrigger)) {
+                    this._meshesForIntersections.pushNoDuplicate(mesh);
+                }
+                // Switch to current LOD
+                let meshToRender = this.customLODSelector ? this.customLODSelector(mesh, this.activeCamera) : mesh.getLOD(lodCamera);
+                currentLOD[0] = meshToRender;
+                currentLOD[1] = this._frameId;
+                if (meshToRender === undefined || meshToRender === null) {
+                    continue;
+                }
+                // Compute world matrix if LOD is billboard
+                if (meshToRender !== mesh && meshToRender.billboardMode !== 0) {
+                    meshToRender.computeWorldMatrix();
+                }
+                if (mesh.isAnInstance && meshToRender !== mesh) {
+                    meshToRender._preActivate();
+                }
+                else {
+                    mesh._preActivate();
+                }
+                if (mesh.isVisible &&
+                    mesh.visibility > 0 &&
+                    (mesh.layerMask & this.activeCamera.layerMask) !== 0 &&
+                    (this._skipFrustumClipping || mesh.alwaysSelectAsActiveMesh || mesh.isInFrustum(this._frustumPlanes))) {
+                    this._activeMeshes.push(mesh);
+                    this.activeCamera._activeMeshes.push(mesh);
+                    if (recordsEvaluation) {
+                        this._renderingManager._recordRendered(meshToRender, this._activeMeshes.length - 1);
+                    }
+                    if (meshToRender !== mesh) {
+                        meshToRender._activate(this._renderId, false);
+                    }
+                    for (const step of this._preActiveMeshStage) {
+                        step.action(mesh);
+                    }
+                    if (mesh._activate(this._renderId, false, meshToRender !== mesh ? meshToRender : undefined)) {
+                        if (!mesh.isAnInstance) {
+                            const meshToRenderInfo = meshToRender === mesh ? internalAbstractMeshDataInfo : meshToRender._internalAbstractMeshDataInfo;
+                            meshToRenderInfo._onlyForInstances = false;
+                            meshToRenderInfo._isActive = true;
+                        }
+                        else {
+                            if (internalAbstractMeshDataInfo._actAsRegularMesh) {
+                                meshToRender = mesh;
+                                internalAbstractMeshDataInfo._isActive = true;
+                            }
+                            else {
+                                meshToRender._internalAbstractMeshDataInfo._isActive = true;
+                            }
+                        }
+                        this._activeMesh(mesh, meshToRender);
+                    }
+                    mesh._postActivate();
+                }
+            }
+        }
+        finally {
+            this._frozenSubMeshCaptureTarget = null;
+        }
+        if (capturedFrozenSubMeshes && this._renderingManager._recordsEvaluation) {
+            this._frozenSubMeshes = capturedFrozenSubMeshes;
+            if (this._activeMeshes.length) {
+                // evaluated to freeze, or again while frozen (the active meshes were freed by a dispose): the queues are refreshed from this
+                // evaluation on, as it dispatched, whatever its observers change after (the camera)
+                this._renderingManager._freezeQueues(this._activeMeshes, this._frozenSubMeshes);
+                if (this._renderingManager._replacedMeshes.length > 0) {
+                    this._evaluatedReleasedSubMeshCount = -1;
+                }
+                this._captureFrozenFrustum();
+            }
+        }
+        this.onAfterActiveMeshesEvaluationObservable.notifyObservers(this);
+        this._evaluatedColorRenderPassId = this._engine.currentRenderPassId;
+        // Particle systems
+        if (this.particlesEnabled) {
+            this.onBeforeParticlesRenderingObservable.notifyObservers(this);
+            for (let particleIndex = 0; particleIndex < this.particleSystems.length; particleIndex++) {
+                const particleSystem = this.particleSystems[particleIndex];
+                if (!particleSystem.isStarted() || !particleSystem.emitter) {
+                    continue;
+                }
+                const emitter = particleSystem.emitter;
+                if (!emitter.position || emitter.isEnabled()) {
+                    this._activeParticleSystems.push(particleSystem);
+                    particleSystem.animate();
+                    this._renderingManager.dispatchParticles(particleSystem);
+                }
+            }
+            this.onAfterParticlesRenderingObservable.notifyObservers(this);
+        }
+    }
+    /** @internal */
+    _prepareSkeleton(mesh) {
+        if (!this._skeletonsEnabled || !mesh.skeleton) {
+            return;
+        }
+        if (this._activeSkeletons.pushNoDuplicate(mesh.skeleton)) {
+            mesh.skeleton.prepare();
+            this._activeBones.addCount(mesh.skeleton.bones.length, false);
+        }
+        if (!mesh.computeBonesUsingShaders) {
+            if (this._softwareSkinnedMeshes.pushNoDuplicate(mesh) && this.frameGraph) {
+                mesh.applySkeleton(mesh.skeleton);
+            }
+        }
+    }
+    _activeMesh(sourceMesh, mesh, allowedSubMeshes = null, skipEvaluateSubMeshStage = false) {
+        this._prepareSkeleton(mesh);
+        if (allowedSubMeshes !== null) {
+            if (mesh && mesh.subMeshes && mesh.subMeshes.length > 0) {
+                const subMeshes = mesh.subMeshes;
+                for (let i = 0; i < subMeshes.length; i++) {
+                    const subMesh = subMeshes[i];
+                    if (allowedSubMeshes.has(subMesh)) {
+                        this._evaluateSubMesh(subMesh, mesh, sourceMesh, true, this._frustumPlanes, skipEvaluateSubMeshStage);
+                    }
+                }
+            }
+            return;
+        }
+        let forcePush = sourceMesh.hasInstances || sourceMesh.isAnInstance || this.dispatchAllSubMeshesOfActiveMeshes || this._skipFrustumClipping || mesh.alwaysSelectAsActiveMesh;
+        if (mesh && mesh.subMeshes && mesh.subMeshes.length > 0) {
+            const subMeshes = this.getActiveSubMeshCandidates(mesh);
+            const len = subMeshes.length;
+            forcePush = forcePush || len === 1;
+            for (let i = 0; i < len; i++) {
+                const subMesh = subMeshes.data[i];
+                this._evaluateSubMesh(subMesh, mesh, sourceMesh, forcePush, this._frustumPlanes, skipEvaluateSubMeshStage);
+            }
+        }
+    }
+    // A submesh the frozen queues held was released by its mesh (SubMesh.dispose). Each mesh that lost entries is evaluated again as _activeMesh
+    // evaluates it (bounds, submesh candidates, frustum, render targets of materials), for each source of the frozen evaluation that drew it
+    // (RenderingManager._firstSourceOf) and that is ready; the manager puts what it dispatches at the place of its source in the queues. The
+    // other meshes are not evaluated again, and the list of active meshes stays as it was frozen. Returns true while replacements wait.
+    _dispatchReplacementSubMeshes() {
+        const manager = this._renderingManager;
+        if (!manager._beginReplacement()) {
+            return false;
+        }
+        const meshes = manager._replacedMeshes;
+        let evalFailed = false;
+        let hasRebuildError = false;
+        let rebuildError;
+        try {
+            for (let index = 0; index < meshes.length; index++) {
+                const mesh = meshes[index];
+                const first = mesh.isDisposed() ? -1 : manager._firstSourceOf(mesh);
+                let drawn = false;
+                for (let source = first; source !== -1; source = manager._nextSourceOf(source)) {
+                    const sourceMesh = manager._sourceAt(source);
+                    drawn ||= !!sourceMesh;
+                    manager._setSourceReady(source, !!sourceMesh?.isReady());
+                }
+                if (manager._beginMeshReplacement(mesh)) {
+                    // The bounds of the submeshes are synchronized lazily, when those of the mesh are read (its frustum test): not for a frozen mesh.
+                    RenderingManager._SyncReplacementBounds(mesh);
+                    const replacementCaptured = this._frozenSubMeshes ? new Set() : null;
+                    let drawsItself = false;
+                    this._frozenSubMeshCaptureTarget = replacementCaptured;
+                    try {
+                        for (let source = first; source !== -1; source = manager._nextSourceOf(source)) {
+                            const sourceMesh = manager._isSourceAccepted(source) ? manager._sourceAt(source) : null;
+                            if (!sourceMesh) {
+                                continue;
+                            }
+                            // the batch of the mesh draws the accepted sources only: the mesh itself, a level of detail for its master, the instances
+                            if (sourceMesh === mesh || !sourceMesh.isAnInstance) {
+                                drawsItself = true;
+                            }
+                            else {
+                                manager._addFrozenInstance(mesh, sourceMesh);
+                            }
+                            this._evaluateReplacementSubMeshes(sourceMesh, mesh, source);
+                        }
+                    }
+                    finally {
+                        this._frozenSubMeshCaptureTarget = null;
+                    }
+                    manager._endMeshReplacement(mesh, drawsItself, false);
+                    if (replacementCaptured) {
+                        manager._replaceFrozenSelection(mesh, replacementCaptured);
+                    }
+                }
+                else if (!drawn) {
+                    manager._replaceMesh(mesh);
+                    manager._replaceFrozenSelection(mesh, null);
+                }
+            }
+        }
+        catch (error) {
+            evalFailed = true;
+            throw error;
+        }
+        finally {
+            // also when the evaluation throws: publish completed queue changes and their derived lists together
+            if (manager._endReplacement()) {
+                this._frozenDerivedStateDirty = true;
+                try {
+                    this._rebuildFrozenDerivedLists();
+                }
+                catch (error) {
+                    if (!evalFailed) {
+                        rebuildError = error;
+                        hasRebuildError = true;
+                    }
+                }
+            }
+        }
+        if (hasRebuildError) {
+            throw rebuildError;
+        }
+        return meshes.length !== 0;
+    }
+    _captureFrozenFrustum() {
+        this._frozenFrustumPlanes = this._frustumPlanes ? this._frustumPlanes.map((plane) => plane.clone()) : null;
+        const frozenWorldMatrices = new WeakMap();
+        this._renderingManager._forEachFrozenRenderedMesh((mesh) => {
+            const transformMesh = mesh._masterMesh ?? mesh;
+            frozenWorldMatrices.set(mesh, transformMesh.worldMatrixFromCache.clone());
+        });
+        this._frozenMeshWorldMatrices = frozenWorldMatrices;
+    }
+    _rebuildFrozenDerivedLists() {
+        const manager = this._renderingManager;
+        // The lists the evaluation derives from what it queues are built again from the queues, in the order of the evaluation.
+        const activeMeshes = this._activeMeshes;
+        for (const step of this._beforeEvaluateActiveMeshStage) {
+            step.action();
+        }
+        for (let i = 0; i < activeMeshes.length; i++) {
+            for (const step of this._preActiveMeshStage) {
+                step.action(activeMeshes.data[i]);
+            }
+        }
+        this._processedMaterials.reset();
+        this._materialsRenderTargets.reset();
+        const order = manager._dispatchOrder;
+        for (let i = 0; i < order.length; i++) {
+            const subMesh = order[i];
+            for (const step of this._evaluateSubMeshStage) {
+                step.action(subMesh.getMesh(), subMesh);
+            }
+            const material = subMesh.getMaterial();
+            if (material && material.hasRenderTargetTextures && material.getRenderTargetTextures != null && this._processedMaterials.indexOf(material) === -1) {
+                this._processedMaterials.push(material);
+                this._materialsRenderTargets.concatWithNoDuplicate(material.getRenderTargetTextures());
+            }
+        }
+        this._frozenDerivedStateDirty = false;
+    }
+    // _activeMesh for a mesh a frozen refresh evaluates again, for one of its sources: each submesh once per refresh (RenderingManager._claimReplacement).
+    // Culls replacement submeshes in the frozen selection's coordinate space (while keepFrustumCulling retains draw-time clipping).
+    _isSubMeshInFrozenWorldFrustum(subMesh, mesh, frustumPlanes, frozenWorldMatrix) {
+        const boundingInfo = subMesh.getBoundingInfo();
+        if (!boundingInfo) {
+            // Preserve missing-bounds submeshes without constructing live bounds
+            return false;
+        }
+        if (boundingInfo.isLocked) {
+            return subMesh.isInFrustum(frustumPlanes);
+        }
+        // Cull against engine-owned scratch bounds in frozen world space without mutating live submesh/mesh bounds
+        let scratch = this._frozenCullBoundingInfo;
+        if (!scratch) {
+            scratch = new BoundingInfo(boundingInfo.minimum, boundingInfo.maximum, frozenWorldMatrix);
+            this._frozenCullBoundingInfo = scratch;
+        }
+        else {
+            scratch.reConstruct(boundingInfo.minimum, boundingInfo.maximum, frozenWorldMatrix);
+        }
+        if (boundingInfo.constructor === BoundingInfo) {
+            return scratch.isInFrustum(frustumPlanes, mesh.cullingStrategy);
+        }
+        // Custom BoundingInfo subclass: invoke its isInFrustum override against frozen-space scratch
+        // box/sphere while keeping the installed live boundingBox and boundingSphere read-only.
+        const mutableBounds = boundingInfo;
+        const savedBox = mutableBounds.boundingBox;
+        const savedSphere = mutableBounds.boundingSphere;
+        mutableBounds.boundingBox = scratch.boundingBox;
+        mutableBounds.boundingSphere = scratch.boundingSphere;
+        try {
+            return boundingInfo.isInFrustum(frustumPlanes, mesh.cullingStrategy);
+        }
+        finally {
+            mutableBounds.boundingBox = savedBox;
+            mutableBounds.boundingSphere = savedSphere;
+        }
+    }
+    _evaluateReplacementSubMeshes(sourceMesh, mesh, source) {
+        if (mesh.subMeshes && mesh.subMeshes.length > 0) {
+            const subMeshes = this.getActiveSubMeshCandidates(mesh);
+            const len = subMeshes.length;
+            const frustumPlanes = this._frozenFrustumPlanes;
+            const forcePush = sourceMesh.hasInstances ||
+                sourceMesh.isAnInstance ||
+                this.dispatchAllSubMeshesOfActiveMeshes ||
+                this._skipFrustumClipping ||
+                this._activeMeshesFrozenButKeepClipping ||
+                mesh.alwaysSelectAsActiveMesh ||
+                !frustumPlanes ||
+                len === 1;
+            const transformMesh = mesh._masterMesh ?? mesh;
+            const currentWorldMatrix = transformMesh.worldMatrixFromCache;
+            const frozenWorldMatrix = !forcePush ? (this._frozenMeshWorldMatrices?.get(mesh) ?? null) : null;
+            const useFrozenWorldSpace = !!frozenWorldMatrix && !frozenWorldMatrix.equals(currentWorldMatrix);
+            for (let i = 0; i < len; i++) {
+                const subMesh = subMeshes.data[i];
+                if (this._renderingManager._claimReplacement(subMesh, source)) {
+                    // the claim decides: these queues do not hold it, even if another manager that keeps its queues set the flag first
+                    const wasDispatched = subMesh._wasDispatched;
+                    subMesh._wasDispatched = false;
+                    if (useFrozenWorldSpace && frustumPlanes) {
+                        if (this._isSubMeshInFrozenWorldFrustum(subMesh, mesh, frustumPlanes, frozenWorldMatrix)) {
+                            this._evaluateSubMesh(subMesh, mesh, sourceMesh, true, frustumPlanes);
+                        }
+                    }
+                    else {
+                        this._evaluateSubMesh(subMesh, mesh, sourceMesh, forcePush, frustumPlanes ?? this._frustumPlanes);
+                    }
+                    subMesh._wasDispatched ||= wasDispatched;
+                }
+            }
+        }
+    }
+    /**
+     * Update the transform matrix to update from the current active camera
+     * @param force defines a boolean used to force the update even if cache is up to date
+     */
+    updateTransformMatrix(force) {
+        const activeCamera = this.activeCamera;
+        if (!activeCamera) {
+            return;
+        }
+        if (activeCamera._renderingMultiview) {
+            const leftCamera = activeCamera._rigCameras[0];
+            const rightCamera = activeCamera._rigCameras[1];
+            this.setTransformMatrix(leftCamera.getViewMatrix(), leftCamera.getProjectionMatrix(force), rightCamera.getViewMatrix(), rightCamera.getProjectionMatrix(force));
+        }
+        else {
+            this.setTransformMatrix(activeCamera.getViewMatrix(), activeCamera.getProjectionMatrix(force));
+        }
+    }
+    _isCameraFrameBufferBound(camera) {
+        if (this._useCurrentFrameBuffer) {
+            return true;
+        }
+        if (camera && camera._multiviewTexture) {
+            const rt = camera._multiviewTexture.renderTarget;
+            return !rt || this._engine._isRenderTargetBound(rt, 0, 0, 0, true, true);
+        }
+        if (camera && camera.outputRenderTarget) {
+            const rt = camera.outputRenderTarget.renderTarget;
+            const isMultiview = camera.outputRenderTarget.getViewCount() > 1 || !!rt?.texture?.isMultiview;
+            return !rt || this._engine._isRenderTargetBound(rt, 0, 0, 0, isMultiview || camera.outputRenderTarget.ignoreCameraViewport, isMultiview);
+        }
+        return this._engine._currentFrameBufferIsDefaultFrameBuffer();
+    }
+    /** @internal */
+    _bindFrameBuffer(camera, clear = true, outputRenderTarget = undefined) {
+        const effectiveOutput = outputRenderTarget !== undefined ? outputRenderTarget : (camera?.outputRenderTarget ?? null);
+        if (!this._useCurrentFrameBuffer) {
+            if (camera && camera._multiviewTexture) {
+                camera._multiviewTexture._bindFrameBuffer();
+            }
+            else if (camera?._multiviewPostProcessing?.isRenderingScene) {
+                // the views of the eyes go to the target the post-processes of each eye read
+                camera._multiviewPostProcessing.bindSceneTarget();
+            }
+            else if (camera && effectiveOutput) {
+                effectiveOutput._bindFrameBuffer();
+            }
+            else {
+                if (!this._engine._currentFrameBufferIsDefaultFrameBuffer()) {
+                    this._engine.restoreDefaultFramebuffer();
+                }
+            }
+        }
+        if (clear) {
+            this._clearFrameBufferLazily(camera, effectiveOutput);
+        }
+    }
+    /**
+     * Clears the target of a camera when the camera starts rendering into it. The engine may issue the clears later, right before
+     * the first operation that reads or writes the target (see AbstractEngine.lazyClear): the render targets the camera renders
+     * first do not split the rendering of its target in two then. _flushLazyClear issues the clears if nothing did.
+     * @param camera the camera
+     * @param outputRenderTarget optional settled output render target to clear instead of reading camera.outputRenderTarget
+     */
+    _clearFrameBufferLazily(camera, outputRenderTarget = undefined) {
+        const engine = this._engine;
+        const deferClears = engine._deferClears;
+        engine._deferClears = true;
+        try {
+            this._clearFrameBuffer(camera, outputRenderTarget);
+        }
+        finally {
+            engine._deferClears = deferClears;
+        }
+    }
+    _bindCameraOutputFrameBufferWithClearPolicy(camera, outputRenderTarget) {
+        let skipInitialClear = true;
+        if (camera._renderingMultiview && outputRenderTarget) {
+            skipInitialClear = outputRenderTarget.skipInitialClear;
+            if (this.autoClear) {
+                this._defaultFrameBufferCleared = false;
+                outputRenderTarget.skipInitialClear = false;
+            }
+        }
+        this._bindFrameBuffer(camera, true, outputRenderTarget);
+        if (camera._renderingMultiview && outputRenderTarget) {
+            outputRenderTarget.skipInitialClear = skipInitialClear;
+        }
+    }
+    _clearFrameBuffer(camera, outputRenderTarget = undefined) {
+        const effectiveOutput = outputRenderTarget !== undefined ? outputRenderTarget : (camera?.outputRenderTarget ?? null);
+        // we assume the framebuffer currently bound is the right one
+        if (camera && camera._multiviewTexture) {
+            // no clearing
+        }
+        else if (camera && effectiveOutput && !camera._renderingMultiview) {
+            const rtt = effectiveOutput;
+            const renderTarget = rtt.renderTarget;
+            const prepared = this._preparedCameraRenderTargets.get(rtt);
+            if (prepared) {
+                if (prepared.frameId !== this._frameId || prepared.renderTarget !== renderTarget) {
+                    rtt._cleared = false;
+                    prepared.frameId = this._frameId;
+                    prepared.renderTarget = renderTarget;
+                }
+            }
+            else {
+                this._preparedCameraRenderTargets.set(rtt, { frameId: this._frameId, renderTarget });
+            }
+            if (rtt.onClearObservable.hasObservers()) {
+                rtt.onClearObservable.notifyObservers(this._engine, -1, this);
+            }
+            else if (!rtt.skipInitialClear && !camera.isRightCamera) {
+                if (this.autoClear) {
+                    this._engine.clear(rtt.clearColor || this._clearColor, !rtt._cleared, true, true);
+                }
+                rtt._cleared = true;
+            }
+        }
+        else {
+            if (!this._defaultFrameBufferCleared) {
+                this._defaultFrameBufferCleared = true;
+                this._clear();
+            }
+            else {
+                this._engine.clear(null, false, true, true);
+            }
+        }
+    }
+    /**
+     * Returns the render pass ID used by the scene's color draw for the given camera.
+     * When a PrePassRenderer is attached, its `_beforeCameraDraw` hook switches `currentRenderPassId`
+     * to `camera.renderPassId` (or `defaultRT.renderPassId`), overriding `camera.outputRenderTarget.renderPassId`.
+     * @internal
+     */
+    _getColorRenderPassId(camera = this.activeCamera) {
+        if (this._settledColorRenderPassId !== null && camera === this._activeCamera) {
+            return this._settledColorRenderPassId;
+        }
+        let baseRenderPassId;
+        if (camera?.outputRenderTarget) {
+            baseRenderPassId = camera.outputRenderTarget.renderPassId;
+        }
+        else if (this.prePassRenderer) {
+            baseRenderPassId = camera?.renderPassId ?? this.prePassRenderer.defaultRT?.renderPassId ?? Constants.RENDERPASS_MAIN;
+        }
+        else {
+            baseRenderPassId = camera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+        }
+        return this.prePassRenderer?._getCameraRenderPassId && camera ? this.prePassRenderer._getCameraRenderPassId(camera, baseRenderPassId) : baseRenderPassId;
+    }
+    /**
+     * @internal
+     */
+    _renderForCamera(camera, rigParent, bindFrameBuffer = true) {
+        if (camera && camera._skipRendering) {
+            return;
+        }
+        const engine = this._engine;
+        const prevSettledColorRenderPassId = this._settledColorRenderPassId;
+        const prevSettledOutputRenderTarget = this._settledOutputRenderTarget;
+        const prevSettledOutputCamera = this._settledOutputCamera;
+        this._settledColorRenderPassId = null;
+        this._settledOutputRenderTarget = undefined;
+        this._settledOutputCamera = null;
+        let prePassRendererToRestore = null;
+        let multiviewPostProcessing = null;
+        try {
+            // Use _activeCamera instead of activeCamera to avoid onActiveCameraChanged
+            this._activeCamera = camera;
+            if (!this.activeCamera) {
+                throw new Error("Active camera not set");
+            }
+            // Viewport
+            engine.setViewport(this.activeCamera.viewport);
+            // Camera
+            this.resetCachedMaterial();
+            this._renderId++;
+            // If a previous camera's observer invalidated or changed prepass requirements between camera draws,
+            // refresh the prepass and revalidate this camera before capturing multiview compositor resources.
+            if (camera._renderingMultiview && this.prePassRenderer) {
+                this._refreshPrePassBeforeMultiview(camera);
+                if (!this._isCameraInScene(camera) || camera._skipRendering) {
+                    return;
+                }
+                this._activeCamera = camera;
+                engine.setViewport(camera.viewport);
+                this._checkCameraRenderTarget(camera);
+                if (camera._multiviewPostProcessing && !camera._renderingMultiview) {
+                    camera._multiviewPostProcessing.dispose();
+                }
+            }
+            // A camera rendering both eyes at once (multiview) renders them into a target of its own when they have post-processes, which then
+            // run for each eye
+            multiviewPostProcessing = camera._renderingMultiview ? (this._prepareMultiviewPostProcessing?.(camera) ?? null) : null;
+            // Such a camera renders the prepass of the scene through the path of its eyes only: until that path renders the scene, the camera
+            // renders without the prepass (framebuffer, material defines and composition alike)
+            const prePassRenderer = this.prePassRenderer;
+            if (prePassRenderer) {
+                // (the camera draws in its own render pass with the prepass renderer: see PrePassRenderer._setRenderTarget)
+                prePassRenderer._setSceneTargetSuspended(!!camera._renderingMultiview && !multiviewPostProcessing?.renderingPrePass, camera);
+                prePassRendererToRestore = prePassRenderer;
+            }
+            if (multiviewPostProcessing && this.prePass) {
+                // the prepass of both eyes, cleared as the prepass of a single view is before the cameras render
+                this.prePassRenderer._setRenderTarget(null);
+                this.prePassRenderer._clear();
+                this._clear();
+            }
+            // A camera rendering both eyes at once binds its views itself, wherever it is in the active cameras: nothing before it binds them (its
+            // output, a multiview framebuffer, or the target of its eyes), and a multiview draw into another framebuffer is an error
+            const initialOutputRenderTarget = camera.outputRenderTarget;
+            if (!this.prePass && (bindFrameBuffer || camera._renderingMultiview)) {
+                this._bindCameraOutputFrameBufferWithClearPolicy(this._activeCamera, initialOutputRenderTarget);
+            }
+            this.updateTransformMatrix();
+            this.onBeforeCameraRenderObservable.notifyObservers(this.activeCamera);
+            // Set the render pass id before evaluating active meshes so that instance registration in WebGPU (which is per render pass id) uses the correct pass id
+            let colorRenderPassId = this._getColorRenderPassId(camera);
+            this._engine.currentRenderPassId = colorRenderPassId;
+            // Meshes
+            this._evaluateActiveMeshes();
+            if (this._activeMeshesFrozen && this._activeMeshes.length > 0 && this._evaluatedColorRenderPassId !== colorRenderPassId) {
+                this._renderId++;
+                this._rebuildActiveMeshesForRenderPass();
+            }
+            // Software skinning
+            for (let softwareSkinnedMeshIndex = 0; softwareSkinnedMeshIndex < this._softwareSkinnedMeshes.length; softwareSkinnedMeshIndex++) {
+                const mesh = this._softwareSkinnedMeshes.data[softwareSkinnedMeshIndex];
+                mesh.applySkeleton(mesh.skeleton);
+            }
+            // Render targets
+            this.onBeforeRenderTargetsRenderObservable.notifyObservers(this);
+            // Settle the output render target and color pass ID before render targets (such as the G-buffer) run:
+            // if a callback attached or detached PrePassRenderer (or changed outputRenderTarget), rebuild only
+            // pass-dependent instance batches and render queues now (without re-running particle animation or
+            // evaluation observers) so preparation, G-buffer projection, framebuffer binding, color draw, and
+            // post-process finalization all stay on the same pass and target.
+            const settledOutputRenderTarget = camera.outputRenderTarget;
+            const outputTargetSwappedBeforeRenderTargets = settledOutputRenderTarget !== initialOutputRenderTarget;
+            let needRebind = outputTargetSwappedBeforeRenderTargets;
+            const needClearOnRebind = outputTargetSwappedBeforeRenderTargets;
+            const updatedColorRenderPassId = this._getColorRenderPassId(camera);
+            if (updatedColorRenderPassId !== colorRenderPassId) {
+                colorRenderPassId = updatedColorRenderPassId;
+                this._engine.currentRenderPassId = colorRenderPassId;
+                this._renderId++;
+                this._rebuildActiveMeshesForRenderPass();
+            }
+            this._settledColorRenderPassId = colorRenderPassId;
+            this._settledOutputRenderTarget = settledOutputRenderTarget;
+            this._settledOutputCamera = camera;
+            this._renderTargets.concatWithNoDuplicate(this._materialsRenderTargets);
+            if (camera.customRenderTargets && camera.customRenderTargets.length > 0) {
+                this._renderTargets.concatWithNoDuplicate(camera.customRenderTargets);
+            }
+            if (rigParent && rigParent.customRenderTargets && rigParent.customRenderTargets.length > 0) {
+                this._renderTargets.concatWithNoDuplicate(rigParent.customRenderTargets);
+            }
+            if (this.environmentTexture && this.environmentTexture.isRenderTarget) {
+                this._renderTargets.pushNoDuplicate(this.environmentTexture);
+            }
+            // Collects render targets from external components.
+            for (const step of this._gatherActiveCameraRenderTargetsStage) {
+                step.action(this._renderTargets);
+            }
+            if (this.renderTargetsEnabled) {
+                this._intermediateRendering = true;
+                let currentBoundingBoxMeshList;
+                if (this._renderTargets.length > 0) {
+                    Tools.StartPerformanceCounter("Render targets", this._renderTargets.length > 0);
+                    // The cast to "any" is to avoid an error in ES6 in case you don't import boundingBoxRenderer
+                    const boundingBoxRenderer = this.getBoundingBoxRenderer?.();
+                    for (let renderIndex = 0; renderIndex < this._renderTargets.length; renderIndex++) {
+                        const renderTarget = this._renderTargets.data[renderIndex];
+                        if (renderTarget._shouldRender()) {
+                            this._renderId++;
+                            const hasSpecialRenderTargetCamera = renderTarget.activeCamera && renderTarget.activeCamera !== this.activeCamera;
+                            if (boundingBoxRenderer && !currentBoundingBoxMeshList) {
+                                // Saves the current bounding box mesh list (potentially built by the call to _evaluateActiveMeshes above), which will be reset/updated when processing this target
+                                currentBoundingBoxMeshList = boundingBoxRenderer.renderList.length > 0 ? boundingBoxRenderer.renderList.data.slice() : [];
+                                currentBoundingBoxMeshList.length = boundingBoxRenderer.renderList.length;
+                            }
+                            renderTarget.render(hasSpecialRenderTargetCamera, this.dumpNextRenderTargets);
+                            needRebind = true;
+                        }
+                    }
+                    if (boundingBoxRenderer && currentBoundingBoxMeshList) {
+                        boundingBoxRenderer.renderList.data = currentBoundingBoxMeshList;
+                        boundingBoxRenderer.renderList.length = currentBoundingBoxMeshList.length;
+                    }
+                    Tools.EndPerformanceCounter("Render targets", this._renderTargets.length > 0);
+                    this._renderId++;
+                }
+                if (this._cameraDrawRenderTargetStage.length > 0) {
+                    // The cast to "any" is to avoid an error in ES6 in case you don't import boundingBoxRenderer
+                    const boundingBoxRenderer = this.getBoundingBoxRenderer?.();
+                    if (boundingBoxRenderer && !currentBoundingBoxMeshList) {
+                        // Saves the current bounding box mesh list (potentially built by the call to _evaluateActiveMeshes above), which can be reset/updated during the loop below
+                        currentBoundingBoxMeshList = boundingBoxRenderer.renderList.length > 0 ? boundingBoxRenderer.renderList.data.slice() : [];
+                        currentBoundingBoxMeshList.length = boundingBoxRenderer.renderList.length;
+                    }
+                    for (const step of this._cameraDrawRenderTargetStage) {
+                        // effect layer call object renderer in this step so bounding box render list must be restored
+                        needRebind = step.action(this.activeCamera) || needRebind;
+                    }
+                    if (boundingBoxRenderer && currentBoundingBoxMeshList) {
+                        boundingBoxRenderer.renderList.data = currentBoundingBoxMeshList;
+                        boundingBoxRenderer.renderList.length = currentBoundingBoxMeshList.length;
+                    }
+                }
+                this._intermediateRendering = false;
+            }
+            const settledOutputDisposed = () => !!settledOutputRenderTarget && !settledOutputRenderTarget.renderTarget;
+            // Restore framebuffer after rendering to targets using the settled output target; clear it if it was
+            // newly selected before render targets and therefore skipped the initial clear.
+            if (needRebind && !this.prePass && !settledOutputDisposed()) {
+                if (needClearOnRebind) {
+                    this._bindCameraOutputFrameBufferWithClearPolicy(this._activeCamera, settledOutputRenderTarget);
+                }
+                else {
+                    this._bindFrameBuffer(this._activeCamera, false, settledOutputRenderTarget);
+                }
+                this.updateTransformMatrix();
+            }
+            this.onAfterRenderTargetsRenderObservable.notifyObservers(this);
+            // If a callback disposed the settled offscreen output target mid-frame, skip the camera draw and
+            // finalization rather than falling back to the default framebuffer (screen).
+            if (!settledOutputDisposed()) {
+                // The post-processes of the camera render single views: with both eyes in one target, they run for each eye (above), or not at all
+                // until they can (a single view drawn into a target of two views is an error)
+                const singleViewPostProcesses = !multiviewPostProcessing && !(camera._renderingMultiview && settledOutputRenderTarget && settledOutputRenderTarget.getViewCount() > 1);
+                // Prepare Frame
+                if (this.postProcessManager && !camera._multiviewTexture && !this.prePass && singleViewPostProcesses) {
+                    this.postProcessManager._prepareFrame(settledOutputRenderTarget?.getInternalTexture());
+                }
+                // Restore the settled color pass ID for this draw without adopting any post-settle outputRenderTarget swap
+                // made in a render-target hook or onAfterRenderTargetsRenderObservable (which applies on the next camera render).
+                this._engine.currentRenderPassId = colorRenderPassId;
+                // Before Camera Draw
+                for (const step of this._beforeCameraDrawStage) {
+                    if (!settledOutputDisposed()) {
+                        step.action(this.activeCamera);
+                    }
+                }
+                // Render
+                this.onBeforeDrawPhaseObservable.notifyObservers(this);
+                if (!settledOutputDisposed()) {
+                    const fastSnapshotMode = engine.snapshotRendering && engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST;
+                    // also while a snapshot records: draws encoded again from their recorded commands do not bind the materials that finalize it
+                    if (engine.snapshotRendering) {
+                        this.finalizeSceneUbo();
+                    }
+                    if (this._activeMeshesFrozen) {
+                        this._renderingManager._applyFrozenSharedEdges();
+                    }
+                    this._renderingManager.render(null, null, true, !fastSnapshotMode);
+                    // The camera has drawn: its target, if it is the bound one, is cleared, were nothing drawn into it (post-processes draw
+                    // into it later)
+                    if (engine._lazyClearArmed) {
+                        engine._flushLazyClear();
+                    }
+                }
+                this.onAfterDrawPhaseObservable.notifyObservers(this);
+                // After Camera Draw (if the settled output target was disposed mid-frame, skip drawing steps so they
+                // cannot fall back to the default framebuffer while still running stencil-state cleanup)
+                for (const step of this._afterCameraDrawStage) {
+                    if (!settledOutputDisposed() ||
+                        (step.component.name === SceneComponentConstants.NAME_EFFECTLAYER && step.index === SceneComponentConstants.STEP_AFTERCAMERADRAW_EFFECTLAYER)) {
+                        step.action(this.activeCamera);
+                    }
+                }
+                // Finalize frame
+                if (multiviewPostProcessing && !settledOutputDisposed()) {
+                    multiviewPostProcessing.renderEyes(settledOutputRenderTarget);
+                    // what renders after the post-processes renders both eyes again, in the output of the camera
+                    if (this._afterCameraPostProcessStage.length) {
+                        this._bindFrameBuffer(camera, false, settledOutputRenderTarget);
+                    }
+                }
+                else if (this.postProcessManager && !camera._multiviewTexture && singleViewPostProcesses && !settledOutputDisposed()) {
+                    // if the camera has a settled output render target, render the post process to that render target
+                    const texture = settledOutputRenderTarget ? settledOutputRenderTarget.renderTarget : undefined;
+                    this.postProcessManager._finalizeFrame(camera.isIntermediate, texture, undefined, undefined, false, undefined, this.prePass, settledOutputRenderTarget);
+                }
+                // The camera has rendered: its target is cleared, were nothing drawn into it by the post-processes either
+                if (!settledOutputDisposed() && engine._lazyClearPending) {
+                    engine._flushLazyClear();
+                }
+                // After post process
+                for (const step of this._afterCameraPostProcessStage) {
+                    if (!settledOutputDisposed()) {
+                        step.action(this.activeCamera);
+                    }
+                }
+            }
+            // Reset some special arrays
+            this._renderTargets.reset();
+            if (prePassRendererToRestore) {
+                // what renders after the camera renders with the prepass of the scene again
+                prePassRendererToRestore._sceneTargetSuspended = false;
+                prePassRendererToRestore = null;
+            }
+            this.onAfterCameraRenderObservable.notifyObservers(this.activeCamera);
+        }
+        finally {
+            if (multiviewPostProcessing) {
+                multiviewPostProcessing.isRenderingScene = false;
+            }
+            if (prePassRendererToRestore) {
+                prePassRendererToRestore._sceneTargetSuspended = false;
+            }
+            this._settledColorRenderPassId = prevSettledColorRenderPassId;
+            this._settledOutputRenderTarget = prevSettledOutputRenderTarget;
+            this._settledOutputCamera = prevSettledOutputCamera;
+        }
+    }
+    /**
+     * Makes a camera the scene's selection for the rest of the frame: the camera that the last of the prepass checks after the render targets
+     * prepared, when observers of those checks still switch cameras after it. With active cameras, it comes first and each camera stays once in
+     * them: it moves to the front if they list it, or takes the place of the first one otherwise. They are replaced by a new array, as the
+     * observers may keep the arrays they set. Without them, it is set without onActiveCameraChanged, as for the cameras of the frame's render
+     * passes, so that no observer runs between this selection and the draw.
+     * @param camera The camera prepared by the last check
+     */
+    _selectPreparedCamera(camera) {
+        const activeCameras = this.activeCameras;
+        if (!activeCameras?.length) {
+            this._activeCamera = camera;
+            return;
+        }
+        const cameras = [camera];
+        for (let index = activeCameras.indexOf(camera) === -1 ? 1 : 0; index < activeCameras.length; index++) {
+            const activeCamera = activeCameras[index];
+            if (activeCamera !== camera) {
+                cameras.push(activeCamera);
+                // It may not have been active at the start of the frame, when the output render targets are prepared.
+                this._checkCameraRenderTarget(activeCamera);
+            }
+        }
+        this.activeCameras = cameras;
+    }
+    /**
+     * Applies, at the end of a frame, the camera selection that observers of its prepass checks made after the last check, when the frame drew
+     * the camera that check prepared instead. The selection is dropped if the scene's selection changed since, by assignment or by a change of
+     * the active cameras in place, or if one of its cameras is no longer in the scene. Without active cameras, the camera the frame drew stays
+     * active in that last case, and the observers of the camera change are notified of it.
+     * @param selection The observers' selection, and the one the frame drew
+     */
+    _applyDeferredCameraSelection(selection) {
+        const activeCameras = this.activeCameras;
+        const prepared = selection.preparedCameraList;
+        if (activeCameras !== selection.preparedCameras ||
+            (activeCameras?.length ?? 0) !== prepared.length ||
+            (!prepared.length && this._activeCamera !== selection.preparedCamera)) {
+            return;
+        }
+        for (let index = 0; index < prepared.length; index++) {
+            if (activeCameras[index] !== prepared[index]) {
+                return;
+            }
+        }
+        if (selection.cameras) {
+            if (selection.cameras.every((camera) => this._isCameraInScene(camera))) {
+                this.activeCameras = selection.cameras;
+            }
+        }
+        else if (this._isCameraInScene(selection.camera)) {
+            // Its observers are notified with the render pass its materials are drawn with, as for the camera restored after the render targets.
+            this._engine.currentRenderPassId = this._getCameraRenderPassId(selection.camera);
+            this.activeCamera = selection.camera;
+        }
+        else {
+            // The camera the frame drew, selected without onActiveCameraChanged, stays active: its observers are notified now, with its render pass.
+            this._engine.currentRenderPassId = this._getCameraRenderPassId(selection.preparedCamera);
+            this.onActiveCameraChanged.notifyObservers(this);
+        }
+    }
+    /**
+     * Gets the render pass that a camera draws its materials with: that of its output render target, if it has one.
+     * @internal
+     * @param camera The camera
+     * @returns the render pass ID
+     */
+    _getCameraRenderPassId(camera) {
+        const renderPassId = camera.outputRenderTarget?.renderPassId ?? camera.renderPassId ?? Constants.RENDERPASS_MAIN;
+        return this.prePassRenderer?._getCameraRenderPassId ? this.prePassRenderer._getCameraRenderPassId(camera, renderPassId) : renderPassId;
+    }
+    _isCameraInScene(camera) {
+        return !!camera && !camera.isDisposed() && this.cameras.indexOf(camera) !== -1;
+    }
+    _refreshPrePassBeforeMultiview(camera) {
+        for (let check = 0; check < 4; check++) {
+            const prePass = this.prePassRenderer;
+            if (!prePass || !this._isCameraInScene(camera) || camera._skipRendering || !camera._renderingMultiview) {
+                return;
+            }
+            const firstCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+            if (!prePass._hasPendingFrameUpdate && prePass._isPreparedFor(firstCamera, this.activeCameras)) {
+                return;
+            }
+            const inheritedCamera = prePass._getInheritedCameraForRefresh(this._activeCamera || firstCamera);
+            prePass._updateForFrame(firstCamera, inheritedCamera);
+        }
+    }
+    _processSubCameras(camera, bindFrameBuffer = true) {
+        if (camera._multiviewPostProcessing && !camera._renderingMultiview) {
+            // the camera stopped rendering both eyes at once: its eyes render one at a time, and run their post-processes themselves
+            camera._multiviewPostProcessing.dispose();
+        }
+        if (camera.cameraRigMode === Constants.RIG_MODE_NONE || camera._renderingMultiview) {
+            if (camera._renderingMultiview && !this._multiviewSceneUbo) {
+                this._createMultiviewUbo();
+            }
+            this._renderForCamera(camera, undefined, bindFrameBuffer);
+            this.onAfterRenderCameraObservable.notifyObservers(camera);
+            return;
+        }
+        if (camera._useMultiviewToSingleView) {
+            this._renderMultiviewToSingleView(camera);
+        }
+        else {
+            // rig cameras
+            this.onBeforeCameraRenderObservable.notifyObservers(camera);
+            for (let index = 0; index < camera._rigCameras.length; index++) {
+                this._renderForCamera(camera._rigCameras[index], camera);
+            }
+        }
+        // Use _activeCamera instead of activeCamera to avoid onActiveCameraChanged
+        this._activeCamera = camera;
+        this.updateTransformMatrix();
+        this.onAfterRenderCameraObservable.notifyObservers(camera);
+    }
+    _checkIntersections() {
+        for (let index = 0; index < this._meshesForIntersections.length; index++) {
+            const sourceMesh = this._meshesForIntersections.data[index];
+            if (!sourceMesh.actionManager) {
+                continue;
+            }
+            for (let actionIndex = 0; sourceMesh.actionManager && actionIndex < sourceMesh.actionManager.actions.length; actionIndex++) {
+                const action = sourceMesh.actionManager.actions[actionIndex];
+                if (action.trigger === Constants.ACTION_OnIntersectionEnterTrigger || action.trigger === Constants.ACTION_OnIntersectionExitTrigger) {
+                    const parameters = action.getTriggerParameter();
+                    const otherMesh = parameters.mesh ? parameters.mesh : parameters;
+                    const areIntersecting = otherMesh.intersectsMesh(sourceMesh, parameters.usePreciseIntersection);
+                    const currentIntersectionInProgress = sourceMesh._intersectionsInProgress.indexOf(otherMesh);
+                    if (areIntersecting && currentIntersectionInProgress === -1) {
+                        if (action.trigger === Constants.ACTION_OnIntersectionEnterTrigger) {
+                            action._executeCurrent(ActionEvent.CreateNew(sourceMesh, undefined, otherMesh));
+                            sourceMesh._intersectionsInProgress.push(otherMesh);
+                        }
+                        else if (action.trigger === Constants.ACTION_OnIntersectionExitTrigger) {
+                            sourceMesh._intersectionsInProgress.push(otherMesh);
+                        }
+                    }
+                    else if (!areIntersecting && currentIntersectionInProgress > -1) {
+                        //They intersected, and now they don't.
+                        //is this trigger an exit trigger? execute an event.
+                        if (action.trigger === Constants.ACTION_OnIntersectionExitTrigger) {
+                            action._executeCurrent(ActionEvent.CreateNew(sourceMesh, undefined, otherMesh));
+                        }
+                        //if this is an exit trigger, or no exit trigger exists, remove the id from the intersection in progress array.
+                        if (!sourceMesh.actionManager.hasSpecificTrigger(Constants.ACTION_OnIntersectionExitTrigger, (parameter) => {
+                            const parameterMesh = parameter.mesh ? parameter.mesh : parameter;
+                            return otherMesh === parameterMesh;
+                        }) ||
+                            action.trigger === Constants.ACTION_OnIntersectionExitTrigger) {
+                            sourceMesh._intersectionsInProgress.splice(currentIntersectionInProgress, 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /**
+     * @internal
+     */
+    _advancePhysicsEngineStep(step) {
+        // Do nothing. Code will be replaced if physics engine component is referenced
+    }
+    /** @internal */
+    _animate(customDeltaTime) {
+        // Nothing to do as long as Animatable have not been imported.
+    }
+    /** Execute all animations (for a frame) */
+    animate() {
+        if (this._engine.isDeterministicLockStep()) {
+            let deltaTime = Math.max(Scene.MinDeltaTime, Math.min(this._engine.getDeltaTime(), Scene.MaxDeltaTime)) + this._timeAccumulator;
+            const defaultFrameTime = this._engine.getTimeStep();
+            const defaultFPS = 1000.0 / defaultFrameTime / 1000.0;
+            let stepsTaken = 0;
+            const maxSubSteps = this._engine.getLockstepMaxSteps();
+            let internalSteps = Math.floor(deltaTime / defaultFrameTime);
+            internalSteps = Math.min(internalSteps, maxSubSteps);
+            while (deltaTime > 0 && stepsTaken < internalSteps) {
+                this.onBeforeStepObservable.notifyObservers(this);
+                // Animations
+                this._animationRatio = defaultFrameTime * defaultFPS;
+                this._animate(defaultFrameTime);
+                this.onAfterAnimationsObservable.notifyObservers(this);
+                // Physics
+                if (this.physicsEnabled) {
+                    this._advancePhysicsEngineStep(defaultFrameTime);
+                }
+                this.onAfterStepObservable.notifyObservers(this);
+                this._currentStepId++;
+                stepsTaken++;
+                deltaTime -= defaultFrameTime;
+            }
+            this._timeAccumulator = deltaTime < 0 ? 0 : deltaTime;
+        }
+        else {
+            // Animations
+            const deltaTime = this.useConstantAnimationDeltaTime ? 16 : Math.max(Scene.MinDeltaTime, Math.min(this._engine.getDeltaTime(), Scene.MaxDeltaTime));
+            this._animationRatio = deltaTime * (60.0 / 1000.0);
+            this._animate();
+            this.onAfterAnimationsObservable.notifyObservers(this);
+            // Physics
+            if (this.physicsEnabled) {
+                this._advancePhysicsEngineStep(deltaTime);
+            }
+        }
+    }
+    /** @internal */
+    _clear(clearColor = this._clearColor) {
+        if (this.autoClearDepthAndStencil || this.autoClear) {
+            this._engine.clear(clearColor, this.autoClear || this.forceWireframe || this.forcePointsCloud, this.autoClearDepthAndStencil, this.autoClearDepthAndStencil);
+        }
+    }
+    _prepareCameraOutputRenderTarget(rtt) {
+        const renderTarget = rtt.renderTarget;
+        const prepared = this._preparedCameraRenderTargets.get(rtt);
+        if (prepared && prepared.frameId === this._frameId && prepared.renderTarget === renderTarget) {
+            return;
+        }
+        if (prepared) {
+            prepared.frameId = this._frameId;
+            prepared.renderTarget = renderTarget;
+        }
+        else {
+            this._preparedCameraRenderTargets.set(rtt, { frameId: this._frameId, renderTarget });
+        }
+        rtt._cleared = false;
+    }
+    _checkCameraRenderTarget(camera) {
+        if (camera?.outputRenderTarget && !camera?.isRigCamera) {
+            this._prepareCameraOutputRenderTarget(camera.outputRenderTarget);
+        }
+        if (camera?.rigCameras?.length) {
+            for (let i = 0; i < camera.rigCameras.length; ++i) {
+                const rtt = camera.rigCameras[i].outputRenderTarget;
+                if (rtt) {
+                    this._prepareCameraOutputRenderTarget(rtt);
+                }
+            }
+        }
+    }
+    /**
+     * Resets the draw wrappers cache of all meshes
+     * @param passId If provided, releases only the draw wrapper corresponding to this render pass id
+     */
+    resetDrawCache(passId) {
+        if (!this.meshes) {
+            return;
+        }
+        for (const mesh of this.meshes) {
+            mesh.resetDrawCache(passId);
+        }
+    }
+    _renderWithFrameGraph(updateCameras = true, _ignoreAnimations = false, forceUpdateWorldMatrix = false) {
+        this.activeCamera = null;
+        this.activeCameras = null;
+        // Update Cameras
+        if (updateCameras) {
+            for (const camera of this.cameras) {
+                camera.update();
+                if (camera.cameraRigMode !== Constants.RIG_MODE_NONE) {
+                    // rig cameras
+                    for (let index = 0; index < camera._rigCameras.length; index++) {
+                        camera._rigCameras[index].update();
+                    }
+                }
+            }
+        }
+        this.onBeforeRenderObservable.notifyObservers(this);
+        this._renderingMeshEvaluationDepth++;
+        try {
+            this._renderWithFrameGraphAfterBeforeRender(forceUpdateWorldMatrix);
+        }
+        finally {
+            this._renderingMeshEvaluationDepth--;
+        }
+    }
+    _renderWithFrameGraphAfterBeforeRender(forceUpdateWorldMatrix) {
+        // Customs render targets
+        this.onBeforeRenderTargetsRenderObservable.notifyObservers(this);
+        this._renderTargets.reset();
+        const currentActiveCamera = this._frameGraph?.findMainCamera() ?? null;
+        if (this.renderTargetsEnabled) {
+            if (this.environmentTexture && this.environmentTexture.isRenderTarget) {
+                this._renderTargets.pushNoDuplicate(this.environmentTexture);
+            }
+            this._renderTargets.concatWithNoDuplicate(this.customRenderTargets);
+            Tools.StartPerformanceCounter("Custom render targets", this._renderTargets.length > 0);
+            for (let customIndex = 0; customIndex < this._renderTargets.length; customIndex++) {
+                const renderTarget = this._renderTargets.data[customIndex];
+                const activeCamera = renderTarget.activeCamera || currentActiveCamera;
+                this._renderRenderTarget(renderTarget, activeCamera, true, this.dumpNextRenderTargets);
+            }
+            Tools.EndPerformanceCounter("Custom render targets", this._renderTargets.length > 0);
+            this._renderId++;
+        }
+        this.onAfterRenderTargetsRenderObservable.notifyObservers(this);
+        // We must keep these steps because the procedural texture component relies on them.
+        for (const step of this._beforeClearStage) {
+            step.action();
+        }
+        // Process meshes
+        if (this._engine.snapshotRendering && this._engine.snapshotRenderingMode === Constants.SNAPSHOTRENDERING_FAST) {
+            this._activeParticleSystems.reset();
+            this._activeSkeletons.reset();
+            this._softwareSkinnedMeshes.reset();
+        }
+        else {
+            const meshes = this.getActiveMeshCandidates();
+            const len = meshes.length;
+            if (!this._activeMeshesFrozen) {
+                // Meshes are not frozen
+                this._activeParticleSystems.reset();
+                this._activeSkeletons.reset();
+                this._softwareSkinnedMeshes.reset();
+                for (let i = 0; i < len; i++) {
+                    const mesh = meshes.data[i];
+                    mesh._internalAbstractMeshDataInfo._wasActiveLastFrame = false;
+                    if (mesh.isBlocked) {
+                        continue;
+                    }
+                    this._totalVertices.addCount(mesh.getTotalVertices(), false);
+                    if (!mesh.isReady() || !mesh.isEnabled() || mesh.scaling.hasAZeroComponent) {
+                        continue;
+                    }
+                    mesh.computeWorldMatrix(forceUpdateWorldMatrix);
+                    if (mesh.actionManager && mesh.actionManager.hasSpecificTriggers2(Constants.ACTION_OnIntersectionEnterTrigger, Constants.ACTION_OnIntersectionExitTrigger)) {
+                        this._meshesForIntersections.pushNoDuplicate(mesh);
+                    }
+                }
+                // Animate Particle systems
+                if (this.particlesEnabled) {
+                    for (let particleIndex = 0; particleIndex < this.particleSystems.length; particleIndex++) {
+                        const particleSystem = this.particleSystems[particleIndex];
+                        if (!particleSystem.isStarted() || !particleSystem.emitter) {
+                            continue;
+                        }
+                        const emitter = particleSystem.emitter;
+                        if (!emitter.position || emitter.isEnabled()) {
+                            this._activeParticleSystems.push(particleSystem);
+                            particleSystem.animate();
+                        }
+                    }
+                }
+            }
+            else {
+                // Meshes are frozen
+                if (!this._skipEvaluateActiveMeshesCompletely) {
+                    for (let i = 0; i < len; i++) {
+                        const mesh = meshes.data[i];
+                        if (mesh._internalAbstractMeshDataInfo._wasActiveLastFrame) {
+                            mesh.computeWorldMatrix();
+                        }
+                    }
+                }
+                if (this.particlesEnabled) {
+                    const psLength = this._activeParticleSystems.length;
+                    for (let i = 0; i < psLength; i++) {
+                        this._activeParticleSystems.data[i].animate();
+                    }
+                }
+            }
+        }
+        // Render the graph: its passes are rendered again in the next frames, so their mesh draws may wait for their pipelines (but for
+        // those rendered once: an object renderer with REFRESHRATE_RENDER_ONCE, the voxelization of IBL shadows)
+        const drawsMayWait = this._engine._drawsMayWait;
+        this._engine._drawsMayWait = this._engine._renderingOnce === 0;
+        try {
+            this.frameGraph?.execute();
+        }
+        finally {
+            this._engine._drawsMayWait = drawsMayWait;
+        }
+    }
+    /**
+     * @internal
+     */
+    _renderRenderTarget(renderTarget, activeCamera, useCameraPostProcess = false, dumpForDebug = false) {
+        this._intermediateRendering = true;
+        if (renderTarget._shouldRender()) {
+            this._renderId++;
+            this.activeCamera = activeCamera;
+            if (!this.activeCamera) {
+                throw new Error("Active camera not set");
+            }
+            // Viewport
+            this._engine.setViewport(this.activeCamera.viewport);
+            // Camera
+            this.updateTransformMatrix();
+            // rendered by the scene's frame: its mesh draws may wait for their pipelines, unless it renders once (ObjectRenderer.render)
+            const drawsMayWait = this._engine._drawsMayWait;
+            this._engine._drawsMayWait = this._engine._renderingOnce === 0;
+            try {
+                renderTarget.render(useCameraPostProcess, dumpForDebug);
+            }
+            finally {
+                this._engine._drawsMayWait = drawsMayWait;
+            }
+        }
+        this._intermediateRendering = false;
+    }
+    /**
+     * Render the scene
+     * @param updateCameras defines a boolean indicating if cameras must update according to their inputs (true by default)
+     * @param ignoreAnimations defines a boolean indicating if animations should not be executed (false by default)
+     */
+    render(updateCameras = true, ignoreAnimations = false) {
+        if (this.isDisposed) {
+            return;
+        }
+        const renderingMeshEvaluationDepth = this._renderingMeshEvaluationDepth;
+        this._renderFrameDepth++;
+        try {
+            this._renderFrame(updateCameras, ignoreAnimations);
+        }
+        finally {
+            this._renderFrameDepth--;
+            this._renderingMeshEvaluationDepth = renderingMeshEvaluationDepth;
+        }
+    }
+    _renderFrame(updateCameras, ignoreAnimations) {
+        if (this.onReadyObservable.hasObservers() && this._executeWhenReadyTimeoutId === null) {
+            this._checkIsReady();
+        }
+        // Ensures that the floatingOriginOffset is grabbed from the correct scene
+        FloatingOriginCurrentScene.getScene = this._getFloatingOriginScene;
+        this._frameId++;
+        this._defaultFrameBufferCleared = false;
+        let deferredCameraSelection = null;
+        this._checkCameraRenderTarget(this.activeCamera);
+        if (this.activeCameras?.length) {
+            for (const c of this.activeCameras) {
+                this._checkCameraRenderTarget(c);
+            }
+        }
+        // Register components that have been associated lately to the scene.
+        this._registerTransientComponents();
+        this._activeParticles.fetchNewFrame();
+        this._totalVertices.fetchNewFrame();
+        this._activeIndices.fetchNewFrame();
+        this._activeBones.fetchNewFrame();
+        this._meshesForIntersections.reset();
+        this.resetCachedMaterial();
+        this.onBeforeAnimationsObservable.notifyObservers(this);
+        // Actions
+        if (this.actionManager) {
+            this.actionManager.processTrigger(Constants.ACTION_OnEveryFrameTrigger);
+        }
+        // Animations
+        if (!ignoreAnimations) {
+            this.animate();
+        }
+        // Before camera update steps
+        for (const step of this._beforeCameraUpdateStage) {
+            step.action();
+        }
+        // Update Cameras
+        if (updateCameras) {
+            if (this.activeCameras && this.activeCameras.length > 0) {
+                for (let cameraIndex = 0; cameraIndex < this.activeCameras.length; cameraIndex++) {
+                    const camera = this.activeCameras[cameraIndex];
+                    camera.update();
+                    if (camera.cameraRigMode !== Constants.RIG_MODE_NONE) {
+                        // rig cameras
+                        for (let index = 0; index < camera._rigCameras.length; index++) {
+                            camera._rigCameras[index].update();
+                        }
+                    }
+                }
+            }
+            else if (this.activeCamera) {
+                this.activeCamera.update();
+                if (this.activeCamera.cameraRigMode !== Constants.RIG_MODE_NONE) {
+                    // rig cameras
+                    for (let index = 0; index < this.activeCamera._rigCameras.length; index++) {
+                        this.activeCamera._rigCameras[index].update();
+                    }
+                }
+            }
+        }
+        // Custom render function?
+        if (this.customRenderFunction) {
+            this._renderId++;
+            this._engine.currentRenderPassId = Constants.RENDERPASS_MAIN;
+            this._renderingMeshEvaluationDepth++;
+            this.customRenderFunction(updateCameras, ignoreAnimations);
+        }
+        else {
+            // Before render
+            this.onBeforeRenderObservable.notifyObservers(this);
+            this._renderingMeshEvaluationDepth++;
+            // Customs render targets
+            this.onBeforeRenderTargetsRenderObservable.notifyObservers(this);
+            const currentActiveCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+            // Render targets without a camera use the camera active before the render targets, as the prepass expects, not one left by a previous target.
+            const defaultCamera = this.activeCamera || currentActiveCamera;
+            // A camera switch can change which post-processes need the prepass, here and in render targets without a camera.
+            this.prePassRenderer?.update();
+            if (this.renderTargetsEnabled) {
+                Tools.StartPerformanceCounter("Custom render targets", this.customRenderTargets.length > 0);
+                for (let customIndex = 0; customIndex < this.customRenderTargets.length; customIndex++) {
+                    const renderTarget = this.customRenderTargets[customIndex];
+                    const activeCamera = renderTarget.activeCamera || defaultCamera;
+                    this._renderRenderTarget(renderTarget, activeCamera, currentActiveCamera !== activeCamera, this.dumpNextRenderTargets);
+                }
+                Tools.EndPerformanceCounter("Custom render targets", this.customRenderTargets.length > 0);
+                this._renderId++;
+            }
+            // Restore back buffer, with its render pass for the observers of the camera change. A render target can replace the first of the active cameras.
+            const restoredCamera = this.activeCameras?.length ? this.activeCameras[0] : currentActiveCamera;
+            if (restoredCamera !== currentActiveCamera) {
+                // Its output render target was not prepared for this frame with those of the cameras active at its start.
+                this._checkCameraRenderTarget(restoredCamera);
+            }
+            this._engine.currentRenderPassId = restoredCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+            this.activeCamera = restoredCamera;
+            // An observer of the camera change can select another camera, but the first of the active cameras draws first: that camera is the
+            // one bound, cleared and prepared for. Use _activeCamera instead of activeCamera to avoid onActiveCameraChanged, as when it draws.
+            const firstCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+            this._activeCamera = firstCamera;
+            if (firstCamera !== currentActiveCamera && firstCamera !== restoredCamera) {
+                this._checkCameraRenderTarget(firstCamera);
+            }
+            this._engine.currentRenderPassId = firstCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+            // The render targets can change the prepass requirements, which decide the framebuffer to bind: check them again for the cameras that draw next.
+            // An observer of that check (such as onUpdateParameters of the image processing configuration) can change the camera that draws first, or
+            // disable the prepass, so the check runs again for that camera with the scene's current prepass renderer. Observers switching cameras
+            // back and forth must not loop: if they still switch cameras after the fourth check, the camera that check prepared is the scene's
+            // selection for this frame, and is bound, cleared and drawn first. The observers' last selection is applied at the end of the frame.
+            // A camera that the observers disposed or removed from the scene meanwhile is not drawn: the check runs for the camera selected instead,
+            // four more times at most. The observers can also change what the prepass needs without switching cameras, by detaching a camera's
+            // post-process for example: the check then runs again for the same camera, as the framebuffer bound depends on the prepass being
+            // prepared for it. If the observers still select another camera or change the prepass after the eighth check, no camera that a check
+            // prepared remains to draw: the frame draws no camera, and the camera selected is checked and drawn in the next frame.
+            let drawCamera = firstCamera;
+            let check = 1;
+            for (; check <= 8; check++) {
+                this.prePassRenderer?._updateForFrame(drawCamera, defaultCamera);
+                const selectedCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+                const isPrepared = !this.prePassRenderer?._needsUpdate;
+                if (selectedCamera === drawCamera) {
+                    if (isPrepared) {
+                        break;
+                    }
+                    continue;
+                }
+                if (check >= 4 && isPrepared && this.prePassRenderer && this._isCameraInScene(drawCamera)) {
+                    const cameras = this.activeCameras?.length ? this.activeCameras : null;
+                    this._selectPreparedCamera(drawCamera);
+                    deferredCameraSelection = {
+                        camera: selectedCamera,
+                        cameras,
+                        preparedCamera: drawCamera,
+                        preparedCameras: this.activeCameras,
+                        preparedCameraList: this.activeCameras ? this.activeCameras.slice() : [],
+                    };
+                    break;
+                }
+                drawCamera = selectedCamera;
+                this._activeCamera = drawCamera;
+                if (drawCamera !== currentActiveCamera) {
+                    this._checkCameraRenderTarget(drawCamera);
+                }
+                this._engine.currentRenderPassId = drawCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+                if (!this.prePassRenderer) {
+                    break;
+                }
+            }
+            let drawsCameras = check <= 8;
+            this._activeCamera = drawCamera;
+            if (drawsCameras && drawCamera && drawCamera.cameraRigMode !== Constants.RIG_MODE_CUSTOM && !this.prePass) {
+                this._bindFrameBuffer(drawCamera, false);
+            }
+            const hasAfterRttObservers = this.onAfterRenderTargetsRenderObservable.hasObservers();
+            const prePassBeforeAfterRtt = this.prePassRenderer;
+            const snapshotStack = this._postRttCameraSnapshotStack;
+            const snapshotStart = snapshotStack.length;
+            let snapshotLength = 0;
+            if (drawsCameras && hasAfterRttObservers && this.activeCameras?.length) {
+                const activeCameras = this.activeCameras;
+                snapshotLength = activeCameras.length;
+                for (let i = 0; i < snapshotLength; i++) {
+                    snapshotStack.push(activeCameras[i]);
+                }
+            }
+            let activeCamerasChanged = false;
+            try {
+                this.onAfterRenderTargetsRenderObservable.notifyObservers(this);
+                if (drawsCameras && hasAfterRttObservers) {
+                    const postRttCameras = this.activeCameras?.length ? this.activeCameras : null;
+                    const postRttLength = postRttCameras?.length ?? 0;
+                    activeCamerasChanged = postRttLength !== snapshotLength;
+                    if (!activeCamerasChanged && postRttCameras) {
+                        for (let i = 0; i < snapshotLength; i++) {
+                            if (postRttCameras[i] !== snapshotStack[snapshotStart + i]) {
+                                activeCamerasChanged = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            finally {
+                snapshotStack.length = snapshotStart;
+            }
+            // Revalidate camera selection and prepass setup before drawing if onAfterRenderTargetsRenderObservable
+            // switched cameras or invalidated the prepass, keeping the original RTT inherited camera (`defaultCamera`).
+            if (drawsCameras && hasAfterRttObservers) {
+                const postRttCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+                const needsPostRttRecheck = postRttCamera !== drawCamera || activeCamerasChanged || this.prePassRenderer !== prePassBeforeAfterRtt || !!this.prePassRenderer?._hasPendingFrameUpdate;
+                if (needsPostRttRecheck) {
+                    const boundCamera = drawCamera;
+                    const boundPrePass = this.prePass;
+                    if (postRttCamera !== drawCamera || activeCamerasChanged) {
+                        deferredCameraSelection = null;
+                    }
+                    drawCamera = postRttCamera;
+                    this._activeCamera = drawCamera;
+                    if (drawCamera !== boundCamera) {
+                        this._checkCameraRenderTarget(drawCamera);
+                        this._engine.currentRenderPassId = drawCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+                    }
+                    let postCheck = 1;
+                    for (; postCheck <= 8; postCheck++) {
+                        this.prePassRenderer?._updateForFrame(drawCamera, defaultCamera);
+                        const selectedCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+                        const isPrepared = !this.prePassRenderer?._needsUpdate;
+                        if (selectedCamera === drawCamera && (!drawCamera || this._isCameraInScene(drawCamera))) {
+                            if (isPrepared) {
+                                break;
+                            }
+                            continue;
+                        }
+                        if (postCheck >= 4 && isPrepared && this.prePassRenderer && this._isCameraInScene(drawCamera)) {
+                            const cameras = this.activeCameras?.length ? this.activeCameras : null;
+                            this._selectPreparedCamera(drawCamera);
+                            deferredCameraSelection = {
+                                camera: selectedCamera,
+                                cameras,
+                                preparedCamera: drawCamera,
+                                preparedCameras: this.activeCameras,
+                                preparedCameraList: this.activeCameras ? this.activeCameras.slice() : [],
+                            };
+                            break;
+                        }
+                        if (selectedCamera !== drawCamera) {
+                            deferredCameraSelection = null;
+                        }
+                        drawCamera = selectedCamera;
+                        this._activeCamera = drawCamera;
+                        if (drawCamera !== currentActiveCamera) {
+                            this._checkCameraRenderTarget(drawCamera);
+                        }
+                        this._engine.currentRenderPassId = drawCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+                        if (!this.prePassRenderer) {
+                            break;
+                        }
+                    }
+                    drawsCameras = postCheck <= 8;
+                    this._activeCamera = drawCamera;
+                    if (drawsCameras && drawCamera && drawCamera.cameraRigMode !== Constants.RIG_MODE_CUSTOM && !this.prePass && (drawCamera !== boundCamera || boundPrePass)) {
+                        this._bindFrameBuffer(drawCamera, false);
+                    }
+                }
+            }
+            // Reconcile camera-local customRenderTargets added or removed during onAfterRenderTargetsRenderObservable
+            // inside a bounded camera/framebuffer recheck so setPrePassRenderer hooks and imageProcessing notifications
+            // can switch cameras or flip applyByPostProcess before the final framebuffer bind, clear, and draw.
+            if (drawsCameras && this.prePassRenderer?._hasCameraListedRenderTargetChanges()) {
+                const postRttCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+                if (postRttCamera !== drawCamera) {
+                    deferredCameraSelection = null;
+                    drawCamera = postRttCamera;
+                    this._activeCamera = drawCamera;
+                    this._checkCameraRenderTarget(drawCamera);
+                    this._engine.currentRenderPassId = drawCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+                }
+                let postCheck = 1;
+                for (; postCheck <= 8; postCheck++) {
+                    this.prePassRenderer?._updateForFrame(drawCamera, defaultCamera, true);
+                    const selectedCamera = this.activeCameras?.length ? this.activeCameras[0] : this.activeCamera;
+                    const isPrepared = !this.prePassRenderer?._needsUpdate && !this.prePassRenderer?._hasCameraListedRenderTargetChanges();
+                    if (selectedCamera === drawCamera) {
+                        if (isPrepared) {
+                            break;
+                        }
+                        continue;
+                    }
+                    if (postCheck >= 4 && isPrepared && this.prePassRenderer && this._isCameraInScene(drawCamera)) {
+                        const cameras = this.activeCameras?.length ? this.activeCameras : null;
+                        this._selectPreparedCamera(drawCamera);
+                        deferredCameraSelection = {
+                            camera: selectedCamera,
+                            cameras,
+                            preparedCamera: drawCamera,
+                            preparedCameras: this.activeCameras,
+                            preparedCameraList: this.activeCameras ? this.activeCameras.slice() : [],
+                        };
+                        break;
+                    }
+                    drawCamera = selectedCamera;
+                    this._activeCamera = drawCamera;
+                    if (drawCamera !== currentActiveCamera) {
+                        this._checkCameraRenderTarget(drawCamera);
+                    }
+                    this._engine.currentRenderPassId = drawCamera?.renderPassId ?? Constants.RENDERPASS_MAIN;
+                    if (!this.prePassRenderer) {
+                        break;
+                    }
+                }
+                drawsCameras = postCheck <= 8;
+                this._activeCamera = drawCamera;
+                if (drawsCameras && drawCamera && drawCamera.cameraRigMode !== Constants.RIG_MODE_CUSTOM && !this.prePass && !this._isCameraFrameBufferBound(drawCamera)) {
+                    this._bindFrameBuffer(drawCamera, false);
+                }
+            }
+            if (drawsCameras) {
+                for (const step of this._beforeClearStage) {
+                    step.action();
+                }
+                // Clear
+                if (!this.prePass) {
+                    if ((this._activeCamera && this._activeCamera.cameraRigMode !== Constants.RIG_MODE_NONE) || !this._engine._canDeferFrameClear()) {
+                        // the cameras of a rig may render into other targets, and a WebGL canvas is cleared first (the browser clears
+                        // it otherwise)
+                        this._clearFrameBuffer(this.activeCamera);
+                    }
+                    else {
+                        this._clearFrameBufferLazily(this.activeCamera);
+                    }
+                }
+                // Collects render targets from external components.
+                for (const step of this._gatherRenderTargetsStage) {
+                    step.action(this._renderTargets);
+                }
+                // Multi-cameras? The cameras are rendered again in the next frames: their mesh draws may wait for their pipelines, unless this
+                // frame is rendered once (a screenshot)
+                const drawsMayWait = this._engine._drawsMayWait;
+                this._engine._drawsMayWait = this._engine._renderingOnce === 0;
+                try {
+                    if (this.activeCameras && this.activeCameras.length > 0) {
+                        for (let cameraIndex = 0; cameraIndex < this.activeCameras.length; cameraIndex++) {
+                            this._processSubCameras(this.activeCameras[cameraIndex], cameraIndex > 0);
+                        }
+                    }
+                    else {
+                        if (!this.activeCamera) {
+                            throw new Error("No camera defined");
+                        }
+                        this._processSubCameras(this.activeCamera, !!this.activeCamera.outputRenderTarget);
+                    }
+                }
+                finally {
+                    this._engine._drawsMayWait = drawsMayWait;
+                    // The cameras have rendered: their target is cleared, were no camera rendered into it
+                    if (this._engine._lazyClearPending) {
+                        this._engine._flushLazyClear();
+                    }
+                }
+            }
+        }
+        this._inputManager._updateMeshUnderPointer();
+        // Intersection checks
+        this._checkIntersections();
+        // Executes the after render stage actions.
+        for (const step of this._afterRenderStage) {
+            step.action();
+        }
+        // After render
+        if (this.afterRender) {
+            this.afterRender();
+        }
+        this.onAfterRenderObservable.notifyObservers(this);
+        // Cleaning
+        if (this._toBeDisposed.length) {
+            for (let index = 0; index < this._toBeDisposed.length; index++) {
+                const data = this._toBeDisposed[index];
+                if (data) {
+                    data.dispose();
+                }
+            }
+            this._toBeDisposed.length = 0;
+        }
+        if (this.dumpNextRenderTargets) {
+            this.dumpNextRenderTargets = false;
+        }
+        this._activeBones.addCount(0, true);
+        this._activeIndices.addCount(0, true);
+        this._activeParticles.addCount(0, true);
+        this._engine.restoreDefaultFramebuffer();
+        if (deferredCameraSelection) {
+            this._applyDeferredCameraSelection(deferredCameraSelection);
+        }
+    }
+    /**
+     * Freeze all materials
+     * A frozen material will not be updatable but should be faster to render
+     * Note: multimaterials will not be frozen, but their submaterials will
+     */
+    freezeMaterials() {
+        for (let i = 0; i < this.materials.length; i++) {
+            this.materials[i].freeze();
+        }
+    }
+    /**
+     * Unfreeze all materials
+     * A frozen material will not be updatable but should be faster to render
+     */
+    unfreezeMaterials() {
+        for (let i = 0; i < this.materials.length; i++) {
+            this.materials[i].unfreeze();
+        }
+    }
+    /**
+     * Releases all held resources
+     */
+    dispose() {
+        if (this.isDisposed) {
+            return;
+        }
+        this._isDisposing = true;
+        this._frozenSubMeshes = null;
+        this.beforeRender = null;
+        this.afterRender = null;
+        this.metadata = null;
+        this.skeletons.length = 0;
+        this.morphTargetManagers.length = 0;
+        this._transientComponents.length = 0;
+        this._isReadyForMeshStage.clear();
+        this._beforeEvaluateActiveMeshStage.clear();
+        this._evaluateSubMeshStage.clear();
+        this._preActiveMeshStage.clear();
+        this._cameraDrawRenderTargetStage.clear();
+        this._beforeCameraDrawStage.clear();
+        this._beforeRenderTargetDrawStage.clear();
+        this._beforeRenderingGroupDrawStage.clear();
+        this._beforeRenderingMeshStage.clear();
+        this._afterRenderingMeshStage.clear();
+        this._afterRenderingGroupDrawStage.clear();
+        this._afterCameraDrawStage.clear();
+        this._afterRenderTargetDrawStage.clear();
+        this._afterRenderStage.clear();
+        this._beforeCameraUpdateStage.clear();
+        this._beforeClearStage.clear();
+        this._gatherRenderTargetsStage.clear();
+        this._gatherActiveCameraRenderTargetsStage.clear();
+        this._pointerMoveStage.clear();
+        this._pointerDownStage.clear();
+        this._pointerUpStage.clear();
+        this._isReadyChecks.length = 0;
+        this.importedMeshesFiles = [];
+        if (this._activeAnimatables && _IsSideEffectImplemented(this.stopAllAnimations)) {
+            // Ensures that no animatable notifies a callback that could start a new animation group, constantly adding new animatables to the active list...
+            for (const animatable of this._activeAnimatables) {
+                animatable.onAnimationEndObservable.clear();
+                animatable.onAnimationEnd = null;
+            }
+            this.stopAllAnimations();
+        }
+        this.resetCachedMaterial();
+        // Smart arrays
+        if (this.activeCamera) {
+            this.activeCamera._activeMeshes.dispose();
+            this.activeCamera = null;
+        }
+        this.activeCameras = null;
+        this._activeMeshes.dispose();
+        this._renderingManager.dispose();
+        this._processedMaterials.dispose();
+        this._activeParticleSystems.dispose();
+        this._activeSkeletons.dispose();
+        this._softwareSkinnedMeshes.dispose();
+        this._renderTargets.dispose();
+        this._materialsRenderTargets.dispose();
+        this._postRttCameraSnapshotStack.length = 0;
+        this._registeredForLateAnimationBindings.dispose();
+        this._animationWrites.length = 0;
+        this._animationWriteCount = 0;
+        this._animationStepWriteCount = 0;
+        this._meshesForIntersections.dispose();
+        this._toBeDisposed.length = 0;
+        // Abort active requests
+        const activeRequests = this._activeRequests.slice();
+        for (const request of activeRequests) {
+            request.abort();
+        }
+        this._activeRequests.length = 0;
+        // Events
+        try {
+            this.onDisposeObservable.notifyObservers(this);
+        }
+        catch (e) {
+            Logger.Error("An error occurred while calling onDisposeObservable!", e);
+        }
+        this.detachControl();
+        this._inputManager._clearSimulatedPresses();
+        // Detach cameras
+        const canvas = this._engine.getInputElement?.();
+        if (canvas) {
+            for (let index = 0; index < this.cameras.length; index++) {
+                this.cameras[index].detachControl();
+            }
+        }
+        // Release animation groups
+        this._disposeList(this.animationGroups);
+        // Release lights
+        this._disposeList(this.lights);
+        // Release materials
+        if (this._defaultMaterial) {
+            this._defaultMaterial.dispose();
+        }
+        this._disposeList(this.multiMaterials);
+        this._disposeList(this.materials);
+        // Release meshes
+        this._disposeList(this.meshes, (item) => item.dispose(true));
+        this._disposeList(this.transformNodes, (item) => item.dispose(true));
+        // Release cameras
+        const cameras = this.cameras;
+        this._disposeList(cameras);
+        // Release particles
+        this._disposeList(this.particleSystems);
+        // Release postProcesses
+        this._disposeList(this.postProcesses);
+        // Release reflection probes (the list only exists once a probe was created)
+        if (this.reflectionProbes) {
+            this._disposeList(this.reflectionProbes);
+        }
+        // Release textures
+        this._disposeList(this.textures);
+        // Release morph targets
+        this._disposeList(this.morphTargetManagers);
+        // Release frame graphs
+        this._disposeList(this.frameGraphs);
+        // Release UBO
+        this._sceneUbo.dispose();
+        if (this._multiviewSceneUbo) {
+            this._multiviewSceneUbo.dispose();
+        }
+        // Post-processes
+        this.postProcessManager.dispose();
+        // Components
+        this._disposeList(this._components);
+        // Remove from engine
+        let index = this._engine.scenes.indexOf(this);
+        if (index > -1) {
+            this._engine.scenes.splice(index, 1);
+        }
+        this._floatingOriginScene = undefined;
+        if (this._engine.scenes.length === 0) {
+            // If this is the last scene to be disposed, reset matrix overrides
+            // Cannot reset from within engine class due floatingOriginMatrixOverrides file import side effects
+            ResetMatrixFunctions();
+        }
+        if (EngineStore._LastCreatedScene === this) {
+            EngineStore._LastCreatedScene = null;
+            let engineIndex = EngineStore.Instances.length - 1;
+            while (engineIndex >= 0) {
+                const engine = EngineStore.Instances[engineIndex];
+                if (engine.scenes.length > 0) {
+                    EngineStore._LastCreatedScene = engine.scenes[engine.scenes.length - 1];
+                    break;
+                }
+                engineIndex--;
+            }
+        }
+        index = this._engine._virtualScenes.indexOf(this);
+        if (index > -1) {
+            this._engine._virtualScenes.splice(index, 1);
+        }
+        this._engine.wipeCaches(true);
+        this.onDisposeObservable.clear();
+        this.onBeforeRenderObservable.clear();
+        this.onAfterRenderObservable.clear();
+        this.onBeforeRenderTargetsRenderObservable.clear();
+        this.onAfterRenderTargetsRenderObservable.clear();
+        this.onAfterStepObservable.clear();
+        this.onBeforeStepObservable.clear();
+        this.onBeforeActiveMeshesEvaluationObservable.clear();
+        this.onAfterActiveMeshesEvaluationObservable.clear();
+        this.onBeforeParticlesRenderingObservable.clear();
+        this.onAfterParticlesRenderingObservable.clear();
+        this.onBeforeDrawPhaseObservable.clear();
+        this.onAfterDrawPhaseObservable.clear();
+        this.onBeforeAnimationsObservable.clear();
+        this.onAfterAnimationsObservable.clear();
+        this.onDataLoadedObservable.clear();
+        this.onBeforeRenderingGroupObservable.clear();
+        this.onAfterRenderingGroupObservable.clear();
+        this.onMeshImportedObservable.clear();
+        this.onBeforeCameraRenderObservable.clear();
+        this.onAfterCameraRenderObservable.clear();
+        this.onAfterRenderCameraObservable.clear();
+        this._clearReadynessChecksData();
+        this.onNewCameraAddedObservable.clear();
+        this.onCameraRemovedObservable.clear();
+        this.onNewLightAddedObservable.clear();
+        this.onLightRemovedObservable.clear();
+        this.onNewGeometryAddedObservable.clear();
+        this.onGeometryRemovedObservable.clear();
+        this.onNewTransformNodeAddedObservable.clear();
+        this.onTransformNodeRemovedObservable.clear();
+        this.onNewMeshAddedObservable.clear();
+        this.onMeshRemovedObservable.clear();
+        this.onNewSkeletonAddedObservable.clear();
+        this.onSkeletonRemovedObservable.clear();
+        this.onNewMaterialAddedObservable.clear();
+        this.onNewMultiMaterialAddedObservable.clear();
+        this.onMaterialRemovedObservable.clear();
+        this.onMultiMaterialRemovedObservable.clear();
+        this.onNewTextureAddedObservable.clear();
+        this.onTextureRemovedObservable.clear();
+        this.onNewFrameGraphAddedObservable.clear();
+        this.onFrameGraphRemovedObservable.clear();
+        this.onNewObjectRendererAddedObservable.clear();
+        this.onObjectRendererRemovedObservable.clear();
+        this.onPrePointerObservable.clear();
+        this.onPointerObservable.clear();
+        this.onPreKeyboardObservable.clear();
+        this.onKeyboardObservable.clear();
+        this.onActiveCameraChanged.clear();
+        this.onScenePerformancePriorityChangedObservable.clear();
+        this.onClearColorChangedObservable.clear();
+        this.onEnvironmentTextureChangedObservable.clear();
+        this.onMeshUnderPointerUpdatedObservable.clear();
+        this._isDisposed = true;
+    }
+    _disposeList(items, callback) {
+        const itemsCopy = items.slice(0);
+        callback = callback ?? ((item) => item.dispose());
+        for (const item of itemsCopy) {
+            callback(item);
+        }
+        items.length = 0;
+    }
+    /**
+     * Gets if the scene is already disposed
+     */
+    get isDisposed() {
+        return this._isDisposed;
+    }
+    /**
+     * Call this function to reduce memory footprint of the scene.
+     * Vertex buffers will not store CPU data anymore (this will prevent picking, collisions or physics to work correctly)
+     */
+    clearCachedVertexData() {
+        for (let meshIndex = 0; meshIndex < this.meshes.length; meshIndex++) {
+            const mesh = this.meshes[meshIndex];
+            const geometry = mesh.geometry;
+            if (geometry) {
+                geometry.clearCachedData();
+            }
+        }
+    }
+    /**
+     * This function will remove the local cached buffer data from texture.
+     * It will save memory but will prevent the texture from being rebuilt
+     */
+    cleanCachedTextureBuffer() {
+        for (const baseTexture of this.textures) {
+            const buffer = baseTexture._buffer;
+            if (buffer) {
+                baseTexture._buffer = null;
+            }
+        }
+    }
+    /**
+     * Get the world extend vectors with an optional filter
+     *
+     * @param filterPredicate the predicate - which meshes should be included when calculating the world size
+     * @returns {{ min: Vector3; max: Vector3 }} min and max vectors
+     */
+    getWorldExtends(filterPredicate) {
+        const min = new Vector3(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE);
+        const max = new Vector3(-Number.MAX_VALUE, -Number.MAX_VALUE, -Number.MAX_VALUE);
+        filterPredicate = filterPredicate || (() => true);
+        const meshes = this.meshes.filter(filterPredicate);
+        for (const mesh of meshes) {
+            mesh.computeWorldMatrix(true);
+            if (!mesh.subMeshes || mesh.subMeshes.length === 0 || mesh.infiniteDistance) {
+                continue;
+            }
+            const boundingInfo = mesh.getBoundingInfo();
+            const minBox = boundingInfo.boundingBox.minimumWorld;
+            const maxBox = boundingInfo.boundingBox.maximumWorld;
+            Vector3.CheckExtends(minBox, min, max);
+            Vector3.CheckExtends(maxBox, min, max);
+        }
+        return min.x === Number.MAX_VALUE
+            ? { min: Vector3.Zero(), max: Vector3.Zero() }
+            : {
+                min: min,
+                max: max,
+            };
+    }
+    // Picking
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Creates a ray that can be used to pick in the scene
+     * @param x defines the x coordinate of the origin (on-screen)
+     * @param y defines the y coordinate of the origin (on-screen)
+     * @param world defines the world matrix to use if you want to pick in object space (instead of world space)
+     * @param camera defines the camera to use for the picking
+     * @param cameraViewSpace defines if picking will be done in view space (false by default)
+     * @returns a Ray
+     */
+    createPickingRay(x, y, world, camera, cameraViewSpace = false) {
+        throw _WarnImport("Ray");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Creates a ray that can be used to pick in the scene
+     * @param x defines the x coordinate of the origin (on-screen)
+     * @param y defines the y coordinate of the origin (on-screen)
+     * @param world defines the world matrix to use if you want to pick in object space (instead of world space)
+     * @param result defines the ray where to store the picking ray
+     * @param camera defines the camera to use for the picking
+     * @param cameraViewSpace defines if picking will be done in view space (false by default)
+     * @param enableDistantPicking defines if picking should handle large values for mesh position/scaling (false by default)
+     * @returns the current scene
+     */
+    createPickingRayToRef(x, y, world, result, camera, cameraViewSpace = false, enableDistantPicking = false) {
+        throw _WarnImport("Ray");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Creates a ray that can be used to pick in the scene
+     * @param x defines the x coordinate of the origin (on-screen)
+     * @param y defines the y coordinate of the origin (on-screen)
+     * @param camera defines the camera to use for the picking
+     * @returns a Ray
+     */
+    createPickingRayInCameraSpace(x, y, camera) {
+        throw _WarnImport("Ray");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Creates a ray that can be used to pick in the scene
+     * @param x defines the x coordinate of the origin (on-screen)
+     * @param y defines the y coordinate of the origin (on-screen)
+     * @param result defines the ray where to store the picking ray
+     * @param camera defines the camera to use for the picking
+     * @returns the current scene
+     */
+    createPickingRayInCameraSpaceToRef(x, y, result, camera) {
+        throw _WarnImport("Ray");
+    }
+    /** Launch a ray to try to pick a mesh in the scene
+     * @param x position on screen
+     * @param y position on screen
+     * @param predicate Predicate function used to determine eligible meshes. Can be set to null. In this case, a mesh must be enabled, visible and with isPickable set to true. thinInstanceIndex is -1 when the mesh is non-instanced
+     * @param fastCheck defines if the first intersection will be used (and not the closest)
+     * @param camera to use for the picking ray and camera-dependent mesh transforms. When omitted, the scene's default cameras are used
+     * @param trianglePredicate defines an optional predicate used to select faces when a mesh intersection is detected
+     * @returns a PickingInfo
+     */
+    pick(x, y, predicate, fastCheck, camera, trianglePredicate) {
+        const warn = _WarnImport("Ray", true);
+        if (warn) {
+            Logger.Warn(warn);
+        }
+        // Dummy info if picking as not been imported
+        return new PickingInfo();
+    }
+    /** Launch a ray to try to pick a mesh in the scene using only bounding information of the main mesh (not using submeshes)
+     * @param x position on screen
+     * @param y position on screen
+     * @param predicate Predicate function used to determine eligible meshes. Can be set to null. In this case, a mesh must be enabled, visible and with isPickable set to true. thinInstanceIndex is -1 when the mesh is non-instanced
+     * @param fastCheck defines if the first intersection will be used (and not the closest)
+     * @param camera to use for computing the picking ray. Can be set to null. In this case, the scene.activeCamera will be used
+     * @returns a PickingInfo (Please note that some info will not be set like distance, bv, bu and everything that cannot be capture by only using bounding infos)
+     */
+    pickWithBoundingInfo(x, y, predicate, fastCheck, camera) {
+        const warn = _WarnImport("Ray", true);
+        if (warn) {
+            Logger.Warn(warn);
+        }
+        // Dummy info if picking as not been imported
+        return new PickingInfo();
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Use the given ray to pick a mesh in the scene. A mesh triangle can be picked both from its front and back sides,
+     * irrespective of orientation.
+     * @param ray The ray to use to pick meshes
+     * @param predicate Predicate function used to determine eligible meshes. Can be set to null. In this case, a mesh must have isPickable set to true. thinInstanceIndex is -1 when the mesh is non-instanced
+     * @param fastCheck defines if the first intersection will be used (and not the closest)
+     * @param trianglePredicate defines an optional predicate used to select faces when a mesh intersection is detected
+     * @returns a PickingInfo
+     */
+    pickWithRay(ray, predicate, fastCheck, trianglePredicate) {
+        throw _WarnImport("Ray");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Launch a ray to try to pick a mesh in the scene. A mesh triangle can be picked both from its front and back sides,
+     * irrespective of orientation.
+     * @param x X position on screen
+     * @param y Y position on screen
+     * @param predicate Predicate function used to determine eligible meshes and instances. Can be set to null. In this case, a mesh must be enabled, visible and with isPickable set to true. thinInstanceIndex is -1 when the mesh is non-instanced
+     * @param camera camera to use for computing the picking ray. Can be set to null. In this case, the scene.activeCamera will be used
+     * @param trianglePredicate defines an optional predicate used to select faces when a mesh intersection is detected
+     * @returns an array of PickingInfo
+     */
+    multiPick(x, y, predicate, camera, trianglePredicate) {
+        throw _WarnImport("Ray");
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * Launch a ray to try to pick a mesh in the scene
+     * @param ray Ray to use
+     * @param predicate Predicate function used to determine eligible meshes and instances. Can be set to null. In this case, a mesh must be enabled, visible and with isPickable set to true. thinInstanceIndex is -1 when the mesh is non-instanced
+     * @param trianglePredicate defines an optional predicate used to select faces when a mesh intersection is detected
+     * @returns an array of PickingInfo
+     */
+    multiPickWithRay(ray, predicate, trianglePredicate) {
+        throw _WarnImport("Ray");
+    }
+    /**
+     * Force the value of meshUnderPointer
+     * @param mesh defines the mesh to use
+     * @param pointerId optional pointer id when using more than one pointer
+     * @param pickResult optional pickingInfo data used to find mesh
+     */
+    setPointerOverMesh(mesh, pointerId, pickResult) {
+        this._inputManager.setPointerOverMesh(mesh, pointerId, pickResult);
+    }
+    /**
+     * Gets the mesh under the pointer
+     * @returns a Mesh or null if no mesh is under the pointer
+     */
+    getPointerOverMesh() {
+        return this._inputManager.getPointerOverMesh();
+    }
+    // Misc.
+    /** @internal */
+    _rebuildGeometries() {
+        for (const geometry of this.geometries) {
+            geometry._rebuild();
+        }
+        for (const mesh of this.meshes) {
+            mesh._rebuild();
+        }
+        if (this.postProcessManager) {
+            this.postProcessManager._rebuild();
+        }
+        for (const component of this._components) {
+            component.rebuild();
+        }
+        for (const system of this.particleSystems) {
+            system.rebuild();
+        }
+        if (this.spriteManagers) {
+            for (const spriteMgr of this.spriteManagers) {
+                spriteMgr.rebuild();
+            }
+        }
+    }
+    /** @internal */
+    _rebuildTextures() {
+        for (const texture of this.textures) {
+            texture._rebuild(true);
+        }
+        this.markAllMaterialsAsDirty(Constants.MATERIAL_TextureDirtyFlag);
+    }
+    /**
+     * Get from a list of objects by tags
+     * @param list the list of objects to use
+     * @param tagsQuery the query to use
+     * @param filter a predicate to filter for tags
+     * @returns
+     */
+    _getByTags(list, tagsQuery, filter) {
+        if (tagsQuery === undefined) {
+            // returns the complete list (could be done with Tags.MatchesQuery but no need to have a for-loop here)
+            return list;
+        }
+        const listByTags = [];
+        for (const i in list) {
+            const item = list[i];
+            if (Tags && Tags.MatchesQuery(item, tagsQuery) && (!filter || filter(item))) {
+                listByTags.push(item);
+            }
+        }
+        return listByTags;
+    }
+    /**
+     * Get a list of meshes by tags
+     * @param tagsQuery defines the tags query to use
+     * @param filter defines a predicate used to filter results
+     * @returns an array of Mesh
+     */
+    getMeshesByTags(tagsQuery, filter) {
+        return this._getByTags(this.meshes, tagsQuery, filter);
+    }
+    /**
+     * Get a list of cameras by tags
+     * @param tagsQuery defines the tags query to use
+     * @param filter defines a predicate used to filter results
+     * @returns an array of Camera
+     */
+    getCamerasByTags(tagsQuery, filter) {
+        return this._getByTags(this.cameras, tagsQuery, filter);
+    }
+    /**
+     * Get a list of lights by tags
+     * @param tagsQuery defines the tags query to use
+     * @param filter defines a predicate used to filter results
+     * @returns an array of Light
+     */
+    getLightsByTags(tagsQuery, filter) {
+        return this._getByTags(this.lights, tagsQuery, filter);
+    }
+    /**
+     * Get a list of materials by tags
+     * @param tagsQuery defines the tags query to use
+     * @param filter defines a predicate used to filter results
+     * @returns an array of Material
+     */
+    getMaterialByTags(tagsQuery, filter) {
+        return this._getByTags(this.materials, tagsQuery, filter).concat(this._getByTags(this.multiMaterials, tagsQuery, filter));
+    }
+    /**
+     * Get a list of transform nodes by tags
+     * @param tagsQuery defines the tags query to use
+     * @param filter defines a predicate used to filter results
+     * @returns an array of TransformNode
+     */
+    getTransformNodesByTags(tagsQuery, filter) {
+        return this._getByTags(this.transformNodes, tagsQuery, filter);
+    }
+    /**
+     * Overrides the default sort function applied in the rendering group to prepare the meshes.
+     * This allowed control for front to back rendering or reversly depending of the special needs.
+     *
+     * @param renderingGroupId The rendering group id corresponding to its index
+     * @param opaqueSortCompareFn The opaque queue comparison function use to sort.
+     * @param alphaTestSortCompareFn The alpha test queue comparison function use to sort.
+     * @param transparentSortCompareFn The transparent queue comparison function use to sort.
+     */
+    setRenderingOrder(renderingGroupId, opaqueSortCompareFn = null, alphaTestSortCompareFn = null, transparentSortCompareFn = null) {
+        this._renderingManager.setRenderingOrder(renderingGroupId, opaqueSortCompareFn, alphaTestSortCompareFn, transparentSortCompareFn);
+    }
+    /**
+     * Specifies whether or not the stencil and depth buffer are cleared between two rendering groups.
+     *
+     * @param renderingGroupId The rendering group id corresponding to its index
+     * @param autoClearDepthStencil Automatically clears depth and stencil between groups if true.
+     * @param depth Automatically clears depth between groups if true and autoClear is true.
+     * @param stencil Automatically clears stencil between groups if true and autoClear is true.
+     */
+    setRenderingAutoClearDepthStencil(renderingGroupId, autoClearDepthStencil, depth = true, stencil = true) {
+        this._renderingManager.setRenderingAutoClearDepthStencil(renderingGroupId, autoClearDepthStencil, depth, stencil);
+    }
+    /**
+     * Gets the current auto clear configuration for one rendering group of the rendering
+     * manager.
+     * @param index the rendering group index to get the information for
+     * @returns The auto clear setup for the requested rendering group
+     */
+    getAutoClearDepthStencilSetup(index) {
+        return this._renderingManager.getAutoClearDepthStencilSetup(index);
+    }
+    /** @internal */
+    _forceBlockMaterialDirtyMechanism(value) {
+        this._blockMaterialDirtyMechanism = value;
+    }
+    /** Gets or sets a boolean blocking all the calls to markAllMaterialsAsDirty (ie. the materials won't be updated if they are out of sync) */
+    get blockMaterialDirtyMechanism() {
+        return this._blockMaterialDirtyMechanism;
+    }
+    set blockMaterialDirtyMechanism(value) {
+        if (this._blockMaterialDirtyMechanism === value) {
+            return;
+        }
+        this._blockMaterialDirtyMechanism = value;
+        if (!value) {
+            // Do a complete update
+            this.markAllMaterialsAsDirty(Constants.MATERIAL_AllDirtyFlag);
+        }
+    }
+    /**
+     * Will flag all materials as dirty to trigger new shader compilation
+     * @param flag defines the flag used to specify which material part must be marked as dirty
+     * @param predicate If not null, it will be used to specify if a material has to be marked as dirty
+     */
+    markAllMaterialsAsDirty(flag, predicate) {
+        if (this._blockMaterialDirtyMechanism) {
+            return;
+        }
+        for (const material of this.materials) {
+            if (predicate && !predicate(material)) {
+                continue;
+            }
+            material.markAsDirty(flag);
+        }
+    }
+    /**
+     * @internal
+     */
+    _loadFile(fileOrUrl, onSuccess, onProgress, useOfflineSupport, useArrayBuffer, onError, onOpened) {
+        const request = LoadFile(fileOrUrl, onSuccess, onProgress, useOfflineSupport ? this.offlineProvider : undefined, useArrayBuffer, onError, onOpened);
+        this._activeRequests.push(request);
+        request.onCompleteObservable.add((request) => {
+            this._activeRequests.splice(this._activeRequests.indexOf(request), 1);
+        });
+        return request;
+    }
+    /**
+     * @internal
+     */
+    async _loadFileAsync(fileOrUrl, onProgress, useOfflineSupport, useArrayBuffer, onOpened) {
+        return await new Promise((resolve, reject) => {
+            this._loadFile(fileOrUrl, (data) => {
+                resolve(data);
+            }, onProgress, useOfflineSupport, useArrayBuffer, (request, exception) => {
+                // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+                reject(exception);
+            }, onOpened);
+        });
+    }
+    /**
+     * Loads a delay-loading file (e.g. a `.babylonbinarymeshdata` geometry file), coalescing concurrent
+     * requests for the same url so the file is only fetched once even when many meshes or geometries share it.
+     * The same loaded data is resolved to every caller that requested it while the request was in flight.
+     * @param url defines the url of the file to load
+     * @param useArrayBuffer defines whether the file must be loaded as an ArrayBuffer (binary) or a string
+     * @param useOfflineSupport defines whether the offline provider should be used when available
+     * @returns a promise that resolves with the loaded data (shared across coalesced callers)
+     * @internal
+     */
+    async _loadDelayedFileAsync(url, useArrayBuffer, useOfflineSupport) {
+        if (!this._delayedFileRequests) {
+            this._delayedFileRequests = new Map();
+        }
+        // The same url can be requested both as binary and as string, so the cache key must include the data type.
+        const key = `${url}|${useArrayBuffer ? "binary" : "string"}`;
+        let request = this._delayedFileRequests.get(key);
+        if (!request) {
+            // Branch on the literal type so the correct _loadFileAsync overload is selected without an unsafe cast.
+            request = useArrayBuffer ? this._loadFileAsync(url, undefined, useOfflineSupport, true) : this._loadFileAsync(url, undefined, useOfflineSupport, false);
+            // Only coalesce while the request is in flight: remove it once settled so later loads can re-fetch.
+            const requestToClear = request;
+            void (async () => {
+                try {
+                    await requestToClear;
+                }
+                catch {
+                    // The failure is surfaced to the awaiting callers; here we only need to clear the in-flight entry.
+                }
+                this._delayedFileRequests?.delete(key);
+            })();
+            this._delayedFileRequests.set(key, request);
+        }
+        return await request;
+    }
+    /**
+     * @internal
+     */
+    _requestFile(url, onSuccess, onProgress, useOfflineSupport, useArrayBuffer, onError, onOpened) {
+        const request = RequestFile(url, onSuccess, onProgress, useOfflineSupport ? this.offlineProvider : undefined, useArrayBuffer, onError, onOpened);
+        this._activeRequests.push(request);
+        request.onCompleteObservable.add((request) => {
+            this._activeRequests.splice(this._activeRequests.indexOf(request), 1);
+        });
+        return request;
+    }
+    /**
+     * @internal
+     */
+    async _requestFileAsync(url, onProgress, useOfflineSupport, useArrayBuffer, onOpened) {
+        return await new Promise((resolve, reject) => {
+            this._requestFile(url, (data) => {
+                resolve(data);
+            }, onProgress, useOfflineSupport, useArrayBuffer, (error) => {
+                reject(error);
+            }, onOpened);
+        });
+    }
+    /**
+     * @internal
+     */
+    _readFile(file, onSuccess, onProgress, useArrayBuffer, onError) {
+        const request = ReadFile(file, onSuccess, onProgress, useArrayBuffer, onError);
+        this._activeRequests.push(request);
+        request.onCompleteObservable.add((request) => {
+            this._activeRequests.splice(this._activeRequests.indexOf(request), 1);
+        });
+        return request;
+    }
+    /**
+     * @internal
+     */
+    async _readFileAsync(file, onProgress, useArrayBuffer) {
+        return await new Promise((resolve, reject) => {
+            this._readFile(file, (data) => {
+                resolve(data);
+            }, onProgress, useArrayBuffer, (error) => {
+                reject(error);
+            });
+        });
+    }
+    // eslint-disable-next-line jsdoc/require-returns-check
+    /**
+     * This method gets the performance collector belonging to the scene, which is generally shared with the inspector.
+     * @returns the perf collector belonging to the scene.
+     */
+    getPerfCollector() {
+        throw _WarnImport("performanceViewerSceneExtension");
+    }
+    // deprecated
+    /**
+     * Sets the active camera of the scene using its Id
+     * @param id defines the camera's Id
+     * @returns the new active camera or null if none found.
+     * @deprecated Please use setActiveCameraById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    setActiveCameraByID(id) {
+        return this.setActiveCameraById(id);
+    }
+    /**
+     * Get a material using its id
+     * @param id defines the material's Id
+     * @returns the material or null if none found.
+     * @deprecated Please use getMaterialById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getMaterialByID(id) {
+        return this.getMaterialById(id);
+    }
+    /**
+     * Gets a the last added material using a given id
+     * @param id defines the material's Id
+     * @returns the last material with the given id or null if none found.
+     * @deprecated Please use getLastMaterialById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLastMaterialByID(id) {
+        return this.getLastMaterialById(id);
+    }
+    /**
+     * Get a texture using its unique id
+     * @param uniqueId defines the texture's unique id
+     * @returns the texture or null if none found.
+     * @deprecated Please use getTextureByUniqueId instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getTextureByUniqueID(uniqueId) {
+        return this.getTextureByUniqueId(uniqueId);
+    }
+    /**
+     * Gets a camera using its Id
+     * @param id defines the Id to look for
+     * @returns the camera or null if not found
+     * @deprecated Please use getCameraById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getCameraByID(id) {
+        return this.getCameraById(id);
+    }
+    /**
+     * Gets a camera using its unique Id
+     * @param uniqueId defines the unique Id to look for
+     * @returns the camera or null if not found
+     * @deprecated Please use getCameraByUniqueId instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getCameraByUniqueID(uniqueId) {
+        return this.getCameraByUniqueId(uniqueId);
+    }
+    /**
+     * Gets a bone using its Id
+     * @param id defines the bone's Id
+     * @returns the bone or null if not found
+     * @deprecated Please use getBoneById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getBoneByID(id) {
+        return this.getBoneById(id);
+    }
+    /**
+     * Gets a light node using its Id
+     * @param id defines the light's Id
+     * @returns the light or null if none found.
+     * @deprecated Please use getLightById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLightByID(id) {
+        return this.getLightById(id);
+    }
+    /**
+     * Gets a light node using its scene-generated unique Id
+     * @param uniqueId defines the light's unique Id
+     * @returns the light or null if none found.
+     * @deprecated Please use getLightByUniqueId instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLightByUniqueID(uniqueId) {
+        return this.getLightByUniqueId(uniqueId);
+    }
+    /**
+     * Gets a particle system by Id
+     * @param id defines the particle system Id
+     * @returns the corresponding system or null if none found
+     * @deprecated Please use getParticleSystemById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getParticleSystemByID(id) {
+        return this.getParticleSystemById(id);
+    }
+    /**
+     * Gets a geometry using its Id
+     * @param id defines the geometry's Id
+     * @returns the geometry or null if none found.
+     * @deprecated Please use getGeometryById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getGeometryByID(id) {
+        return this.getGeometryById(id);
+    }
+    /**
+     * Gets the first added mesh found of a given Id
+     * @param id defines the Id to search for
+     * @returns the mesh found or null if not found at all
+     * @deprecated Please use getMeshById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getMeshByID(id) {
+        return this.getMeshById(id);
+    }
+    /**
+     * Gets a mesh with its auto-generated unique Id
+     * @param uniqueId defines the unique Id to search for
+     * @returns the found mesh or null if not found at all.
+     * @deprecated Please use getMeshByUniqueId instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getMeshByUniqueID(uniqueId) {
+        return this.getMeshByUniqueId(uniqueId);
+    }
+    /**
+     * Gets a the last added mesh using a given Id
+     * @param id defines the Id to search for
+     * @returns the found mesh or null if not found at all.
+     * @deprecated Please use getLastMeshById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLastMeshByID(id) {
+        return this.getLastMeshById(id);
+    }
+    /**
+     * Gets a list of meshes using their Id
+     * @param id defines the Id to search for
+     * @returns a list of meshes
+     * @deprecated Please use getMeshesById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getMeshesByID(id) {
+        return this.getMeshesById(id);
+    }
+    /**
+     * Gets the first added transform node found of a given Id
+     * @param id defines the Id to search for
+     * @returns the found transform node or null if not found at all.
+     * @deprecated Please use getTransformNodeById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getTransformNodeByID(id) {
+        return this.getTransformNodeById(id);
+    }
+    /**
+     * Gets a transform node with its auto-generated unique Id
+     * @param uniqueId defines the unique Id to search for
+     * @returns the found transform node or null if not found at all.
+     * @deprecated Please use getTransformNodeByUniqueId instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getTransformNodeByUniqueID(uniqueId) {
+        return this.getTransformNodeByUniqueId(uniqueId);
+    }
+    /**
+     * Gets a list of transform nodes using their Id
+     * @param id defines the Id to search for
+     * @returns a list of transform nodes
+     * @deprecated Please use getTransformNodesById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getTransformNodesByID(id) {
+        return this.getTransformNodesById(id);
+    }
+    /**
+     * Gets a node (Mesh, Camera, Light) using a given Id
+     * @param id defines the Id to search for
+     * @returns the found node or null if not found at all
+     * @deprecated Please use getNodeById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getNodeByID(id) {
+        return this.getNodeById(id);
+    }
+    /**
+     * Gets a the last added node (Mesh, Camera, Light) using a given Id
+     * @param id defines the Id to search for
+     * @returns the found node or null if not found at all
+     * @deprecated Please use getLastEntryById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLastEntryByID(id) {
+        return this.getLastEntryById(id);
+    }
+    /**
+     * Gets a skeleton using a given Id (if many are found, this function will pick the last one)
+     * @param id defines the Id to search for
+     * @returns the found skeleton or null if not found at all.
+     * @deprecated Please use getLastSkeletonById instead
+     */
+    // eslint-disable-next-line @typescript-eslint/naming-convention
+    getLastSkeletonByID(id) {
+        return this.getLastSkeletonById(id);
+    }
+}
+/** The fog is deactivated */
+Scene.FOGMODE_NONE = Constants.FOGMODE_NONE;
+/** The fog density is following an exponential function */
+Scene.FOGMODE_EXP = Constants.FOGMODE_EXP;
+/** The fog density is following an exponential function faster than FOGMODE_EXP */
+Scene.FOGMODE_EXP2 = Constants.FOGMODE_EXP2;
+/** The fog density is following a linear function. */
+Scene.FOGMODE_LINEAR = Constants.FOGMODE_LINEAR;
+/**
+ * Gets or sets the minimum deltatime when deterministic lock step is enabled
+ * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/advanced_animations#deterministic-lockstep
+ */
+Scene.MinDeltaTime = 1.0;
+/**
+ * Gets or sets the maximum deltatime when deterministic lock step is enabled
+ * @see https://doc.babylonjs.com/features/featuresDeepDive/animation/advanced_animations#deterministic-lockstep
+ */
+Scene.MaxDeltaTime = 1000.0;
+Scene._OriginalDefaultMaterialFactory = Scene.DefaultMaterialFactory;
+// Register Class Name
+let _Registered = false;
+/**
+ * Register side effects for scene.
+ * Safe to call multiple times; only the first call has an effect.
+ */
+export function RegisterScene() {
+    if (_Registered) {
+        return;
+    }
+    _Registered = true;
+    RegisterClass("BABYLON.Scene", Scene);
+}
+// #region GENERATED_SIDE_EFFECT_STUBS — do not edit, regenerate with `npm run generate:side-effect-stubs`
+Scene.prototype.sortActiveAnimatables ??= _MissingSideEffect("Scene", "sortActiveAnimatables");
+Scene.prototype.beginWeightedAnimation ??= _MissingSideEffect("Scene", "beginWeightedAnimation");
+Scene.prototype.beginAnimation ??= _MissingSideEffect("Scene", "beginAnimation");
+Scene.prototype.beginHierarchyAnimation ??= _MissingSideEffect("Scene", "beginHierarchyAnimation");
+Scene.prototype.beginDirectAnimation ??= _MissingSideEffect("Scene", "beginDirectAnimation");
+Scene.prototype.beginDirectHierarchyAnimation ??= _MissingSideEffect("Scene", "beginDirectHierarchyAnimation");
+Scene.prototype.getAnimatableByTarget ??= _MissingSideEffect("Scene", "getAnimatableByTarget");
+Scene.prototype.getAllAnimatablesByTarget ??= _MissingSideEffect("Scene", "getAllAnimatablesByTarget");
+Scene.prototype.stopAllAnimations ??= _MissingSideEffect("Scene", "stopAllAnimations");
+Scene.prototype.getSoundByName ??= _MissingSideEffect("Scene", "getSoundByName");
+Scene.prototype.createOrUpdateSelectionOctree ??= _MissingSideEffect("Scene", "createOrUpdateSelectionOctree");
+Scene.prototype.createDefaultLight ??= _MissingSideEffect("Scene", "createDefaultLight");
+Scene.prototype.createDefaultCamera ??= _MissingSideEffect("Scene", "createDefaultCamera");
+Scene.prototype.createDefaultCameraOrLight ??= _MissingSideEffect("Scene", "createDefaultCameraOrLight");
+Scene.prototype.createDefaultSkybox ??= _MissingSideEffect("Scene", "createDefaultSkybox");
+Scene.prototype.createDefaultEnvironment ??= _MissingSideEffect("Scene", "createDefaultEnvironment");
+Scene.prototype.createDefaultVRExperience ??= _MissingSideEffect("Scene", "createDefaultVRExperience");
+Scene.prototype.createDefaultXRExperienceAsync ??= _MissingSideEffect("Scene", "createDefaultXRExperienceAsync");
+Scene.prototype.getGlowLayerByName ??= _MissingSideEffect("Scene", "getGlowLayerByName");
+Scene.prototype.getHighlightLayerByName ??= _MissingSideEffect("Scene", "getHighlightLayerByName");
+Scene.prototype.getSelectionOutlineLayerByName ??= _MissingSideEffect("Scene", "getSelectionOutlineLayerByName");
+Scene.prototype.removeLensFlareSystem ??= _MissingSideEffect("Scene", "removeLensFlareSystem");
+Scene.prototype.addLensFlareSystem ??= _MissingSideEffect("Scene", "addLensFlareSystem");
+Scene.prototype.getLensFlareSystemByName ??= _MissingSideEffect("Scene", "getLensFlareSystemByName");
+Scene.prototype.getLensFlareSystemByID ??= _MissingSideEffect("Scene", "getLensFlareSystemByID");
+Scene.prototype.getLensFlareSystemById ??= _MissingSideEffect("Scene", "getLensFlareSystemById");
+Scene.prototype.getPhysicsEngine ??= _MissingSideEffect("Scene", "getPhysicsEngine");
+Scene.prototype.enablePhysics ??= _MissingSideEffect("Scene", "enablePhysics");
+Scene.prototype.disablePhysicsEngine ??= _MissingSideEffect("Scene", "disablePhysicsEngine");
+Scene.prototype.isPhysicsEnabled ??= _MissingSideEffect("Scene", "isPhysicsEnabled");
+Scene.prototype.deleteCompoundImpostor ??= _MissingSideEffect("Scene", "deleteCompoundImpostor");
+Scene.prototype.removeReflectionProbe ??= _MissingSideEffect("Scene", "removeReflectionProbe");
+Scene.prototype.addReflectionProbe ??= _MissingSideEffect("Scene", "addReflectionProbe");
+Scene.prototype.getBoundingBoxRenderer ??= _MissingSideEffect("Scene", "getBoundingBoxRenderer");
+Scene.prototype.enableDepthRenderer ??= _MissingSideEffect("Scene", "enableDepthRenderer");
+Scene.prototype.disableDepthRenderer ??= _MissingSideEffect("Scene", "disableDepthRenderer");
+Scene.prototype.enableFluidRenderer ??= _MissingSideEffect("Scene", "enableFluidRenderer");
+Scene.prototype.disableFluidRenderer ??= _MissingSideEffect("Scene", "disableFluidRenderer");
+Scene.prototype.enableGeometryBufferRenderer ??= _MissingSideEffect("Scene", "enableGeometryBufferRenderer");
+Scene.prototype.disableGeometryBufferRenderer ??= _MissingSideEffect("Scene", "disableGeometryBufferRenderer");
+Scene.prototype.enableIblCdfGenerator ??= _MissingSideEffect("Scene", "enableIblCdfGenerator");
+Scene.prototype.disableIblCdfGenerator ??= _MissingSideEffect("Scene", "disableIblCdfGenerator");
+Scene.prototype.getOutlineRenderer ??= _MissingSideEffect("Scene", "getOutlineRenderer");
+Scene.prototype.enablePrePassRenderer ??= _MissingSideEffect("Scene", "enablePrePassRenderer");
+Scene.prototype.disablePrePassRenderer ??= _MissingSideEffect("Scene", "disablePrePassRenderer");
+Scene.prototype.enableSubSurfaceForPrePass ??= _MissingSideEffect("Scene", "enableSubSurfaceForPrePass");
+Scene.prototype.disableSubSurfaceForPrePass ??= _MissingSideEffect("Scene", "disableSubSurfaceForPrePass");
+Scene.prototype.pickSprite ??= _MissingSideEffect("Scene", "pickSprite");
+Scene.prototype.pickSpriteWithRay ??= _MissingSideEffect("Scene", "pickSpriteWithRay");
+Scene.prototype.multiPickSprite ??= _MissingSideEffect("Scene", "multiPickSprite");
+Scene.prototype.multiPickSpriteWithRay ??= _MissingSideEffect("Scene", "multiPickSpriteWithRay");
+Scene.prototype.setPointerOverSprite ??= _MissingSideEffect("Scene", "setPointerOverSprite");
+Scene.prototype.getPointerOverSprite ??= _MissingSideEffect("Scene", "getPointerOverSprite");
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "mainSoundTrack")) {
+    Object.defineProperty(Scene.prototype, "mainSoundTrack", _MissingSideEffectProperty("Scene", "mainSoundTrack"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "soundTracks")) {
+    Object.defineProperty(Scene.prototype, "soundTracks", _MissingSideEffectProperty("Scene", "soundTracks"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "audioEnabled")) {
+    Object.defineProperty(Scene.prototype, "audioEnabled", _MissingSideEffectProperty("Scene", "audioEnabled"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "headphone")) {
+    Object.defineProperty(Scene.prototype, "headphone", _MissingSideEffectProperty("Scene", "headphone"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "audioListenerPositionProvider")) {
+    Object.defineProperty(Scene.prototype, "audioListenerPositionProvider", _MissingSideEffectProperty("Scene", "audioListenerPositionProvider"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "audioListenerRotationProvider")) {
+    Object.defineProperty(Scene.prototype, "audioListenerRotationProvider", _MissingSideEffectProperty("Scene", "audioListenerRotationProvider"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "audioPositioningRefreshRate")) {
+    Object.defineProperty(Scene.prototype, "audioPositioningRefreshRate", _MissingSideEffectProperty("Scene", "audioPositioningRefreshRate"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "selectionOctree")) {
+    Object.defineProperty(Scene.prototype, "selectionOctree", _MissingSideEffectProperty("Scene", "selectionOctree"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "debugLayer")) {
+    Object.defineProperty(Scene.prototype, "debugLayer", _MissingSideEffectProperty("Scene", "debugLayer"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "gamepadManager")) {
+    Object.defineProperty(Scene.prototype, "gamepadManager", _MissingSideEffectProperty("Scene", "gamepadManager"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "simplificationQueue")) {
+    Object.defineProperty(Scene.prototype, "simplificationQueue", _MissingSideEffectProperty("Scene", "simplificationQueue"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "onBeforePhysicsObservable")) {
+    Object.defineProperty(Scene.prototype, "onBeforePhysicsObservable", _MissingSideEffectProperty("Scene", "onBeforePhysicsObservable"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "onAfterPhysicsObservable")) {
+    Object.defineProperty(Scene.prototype, "onAfterPhysicsObservable", _MissingSideEffectProperty("Scene", "onAfterPhysicsObservable"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "reflectionProbes")) {
+    Object.defineProperty(Scene.prototype, "reflectionProbes", _MissingSideEffectProperty("Scene", "reflectionProbes"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "forceShowBoundingBoxes")) {
+    Object.defineProperty(Scene.prototype, "forceShowBoundingBoxes", _MissingSideEffectProperty("Scene", "forceShowBoundingBoxes"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "depthPeelingRenderer")) {
+    Object.defineProperty(Scene.prototype, "depthPeelingRenderer", _MissingSideEffectProperty("Scene", "depthPeelingRenderer"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "useOrderIndependentTransparency")) {
+    Object.defineProperty(Scene.prototype, "useOrderIndependentTransparency", _MissingSideEffectProperty("Scene", "useOrderIndependentTransparency"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "fluidRenderer")) {
+    Object.defineProperty(Scene.prototype, "fluidRenderer", _MissingSideEffectProperty("Scene", "fluidRenderer"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "geometryBufferRenderer")) {
+    Object.defineProperty(Scene.prototype, "geometryBufferRenderer", _MissingSideEffectProperty("Scene", "geometryBufferRenderer"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "iblCdfGenerator")) {
+    Object.defineProperty(Scene.prototype, "iblCdfGenerator", _MissingSideEffectProperty("Scene", "iblCdfGenerator"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "prePassRenderer")) {
+    Object.defineProperty(Scene.prototype, "prePassRenderer", _MissingSideEffectProperty("Scene", "prePassRenderer"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "subSurfaceConfiguration")) {
+    Object.defineProperty(Scene.prototype, "subSurfaceConfiguration", _MissingSideEffectProperty("Scene", "subSurfaceConfiguration"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "spriteManagers")) {
+    Object.defineProperty(Scene.prototype, "spriteManagers", _MissingSideEffectProperty("Scene", "spriteManagers"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "onBeforeSpritesRenderingObservable")) {
+    Object.defineProperty(Scene.prototype, "onBeforeSpritesRenderingObservable", _MissingSideEffectProperty("Scene", "onBeforeSpritesRenderingObservable"));
+}
+if (!Object.getOwnPropertyDescriptor(Scene.prototype, "onAfterSpritesRenderingObservable")) {
+    Object.defineProperty(Scene.prototype, "onAfterSpritesRenderingObservable", _MissingSideEffectProperty("Scene", "onAfterSpritesRenderingObservable"));
+}
+// #endregion GENERATED_SIDE_EFFECT_STUBS

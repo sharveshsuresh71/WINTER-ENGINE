@@ -26,6 +26,12 @@ import {
   constraintTargets, defaultConstraint, validateConstraint, pruneConstraints,
   degreesToRadians, radiansToDegrees, listConstraints,
 } from "./constraints.js";
+// The single validated write path for scene edits. Inspector changes go through these commands so a
+// user edit gets exactly the validation an AI edit gets, and is refused when the value would make the
+// scene unsavable. Before this, the inspector mutated state.scene directly and could write an
+// animation with an empty clip or a null skeleton — shapes project.cjs validateAnimation rejects at
+// save time, so the editor produced projects that could not be saved.
+import * as SC from "./scene-commands.js";
 
 const $ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
@@ -137,6 +143,22 @@ function markDirty(label = "Edit") {
 function resetHistory() {
   history.clear();
   lastCommitted = state.scene ? structuredClone(state.scene) : null;
+}
+
+/**
+ * Commits the result of a scene-commands.js command. A refused command leaves the scene untouched and
+ * reports why, instead of writing a value the backend would reject on save. The inspector previously
+ * mutated the live entity first and only then discovered the problem, if ever.
+ */
+function commitEdit(label, result) {
+  if (!result.ok) {
+    refreshInspector();
+    log(result.error ?? "edit refused", "warn");
+    return false;
+  }
+  state.scene = result.scene;
+  markDirty(label);
+  return true;
 }
 
 // Undo or redo one edit. Keeps the selection only if the entity still exists.
@@ -1353,30 +1375,41 @@ $("aLoop").addEventListener("change", () => {
 $("fMesh").addEventListener("change", () => {
   const e = selectedEntity();
   if (!e) return;
-  e.mesh = $("fMesh").value || null;
-  if (e.mesh) loadAsset(e.mesh);
-  markDirty();
+  const value = $("fMesh").value;
+  if (!value) {
+    // Clearing the mesh removes the field. An animation needs a mesh on the same entity, so it goes
+    // with it rather than being left pointing at a mesh that no longer exists.
+    if (commitEdit("clear mesh", SC.removeComponent(state.scene, e.id, "mesh")) && e.animation) {
+      commitEdit("clear animation with mesh", SC.removeComponent(state.scene, e.id, "animation"));
+      refreshInspector();
+    }
+    return;
+  }
+  if (commitEdit("set mesh", SC.setMesh(state.scene, e.id, value))) loadAsset(value);
 });
 
-$("anSkel").addEventListener("change", () => {
+// An animation needs BOTH a skeleton and a clip: project.cjs validateAnimation refuses either one
+// missing, so a half-picked animation is never committed and the dropdowns stay where they were.
+// Clearing both removes the component instead of writing null into a field the backend validates.
+function applyAnimation() {
   const e = selectedEntity();
   if (!e) return;
   const skel = $("anSkel").value || null;
-  if (skel && !e.animation) e.animation = { skeleton: skel, clip: e.animation?.clip ?? "" };
-  else if (e.animation) e.animation.skeleton = skel;
-  if (!skel && e.animation) e.animation.skeleton = null;
-  markDirty();
-});
-
-$("anClip").addEventListener("change", () => {
-  const e = selectedEntity();
-  if (!e) return;
   const clip = $("anClip").value || null;
-  if (clip && !e.animation) e.animation = { skeleton: e.animation?.skeleton ?? "", clip };
-  else if (e.animation) e.animation.clip = clip;
-  if (!clip && e.animation) e.animation.clip = null;
-  markDirty();
-});
+  if (!skel && !clip) {
+    commitEdit("clear animation", SC.removeComponent(state.scene, e.id, "animation"));
+    return;
+  }
+  if (!skel || !clip) {
+    refreshInspector();
+    log("An animation needs both a skeleton and a clip", "warn");
+    return;
+  }
+  commitEdit("set animation", SC.setAnimation(state.scene, e.id, { skeleton: skel, clip }));
+}
+
+$("anSkel").addEventListener("change", applyAnimation);
+$("anClip").addEventListener("change", applyAnimation);
 
 const DEFAULT_ENEMY = { speed: 3, detectRange: 12, loseRange: 18, attackRange: 1.8, attackCooldown: 1.5, damage: 20, patrolRadius: 0 };
 

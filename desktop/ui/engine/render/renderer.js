@@ -1,0 +1,412 @@
+// WebGL 2 forward renderer: depth-tested meshes, one directional light, optional texture,
+// frustum culling per mesh, instanced draws, and an opt-in post-process pipeline (HDR scene,
+// SSAO, bloom, ACES tone map; see post.ts). Model matrices must be rigid or uniformly scaled so
+// the model matrix can be used for normals.
+import { normalize } from "./math.js";
+import { aabbInFrustum } from "./camera.js";
+import { createProgram } from "./gl.js";
+import { PostProcess } from "./post.js";
+import { GpuParticleRenderer } from "./gpu-particles.js";
+const VERTEX_SHADER = `#version 300 es
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec4 aTangent;
+layout(location = 4) in uvec4 aJoints;
+layout(location = 5) in vec4 aWeights;
+layout(location = 6) in vec4 aInst0;
+layout(location = 7) in vec4 aInst1;
+layout(location = 8) in vec4 aInst2;
+layout(location = 9) in vec4 aInst3;
+uniform bool uUseSkin; uniform mat4 uBones[64];
+uniform bool uInstanced;
+uniform mat4 uModel;
+uniform mat4 uViewProjection;
+out vec3 vNormal;
+out vec2 vUv;
+out vec3 vTangent;
+out float vHandedness;
+out vec3 vWorldPosition;
+out vec4 vShadowCoord;
+uniform mat4 uLightViewProjection;
+void main() {
+  mat4 model = uInstanced ? mat4(aInst0, aInst1, aInst2, aInst3) : uModel;
+  mat4 skin = mat4(1.0);
+  if (uUseSkin) { skin = mat4(0.0); float totalWeight=0.0; for (int i=0;i<4;i++) { uint j=min(aJoints[i],63u); skin += uBones[int(j)] * aWeights[i]; totalWeight += aWeights[i]; } skin = totalWeight>0.0001 ? skin/totalWeight : mat4(1.0); }
+  vec4 localPosition = uUseSkin ? skin * vec4(aPosition,1.0) : vec4(aPosition,1.0);
+  vec3 localNormal = uUseSkin ? mat3(skin) * aNormal : aNormal;
+  vNormal = mat3(model) * localNormal;
+  vUv = aUv;
+  vTangent = mat3(model) * (uUseSkin ? mat3(skin) * aTangent.xyz : aTangent.xyz);
+  vHandedness = aTangent.w;
+  vWorldPosition = (model * localPosition).xyz;
+  vShadowCoord = uLightViewProjection * model * localPosition;
+  gl_Position = uViewProjection * model * localPosition;
+}`;
+const FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec3 vNormal; in vec2 vUv; in vec3 vTangent; in float vHandedness; in vec3 vWorldPosition; in vec4 vShadowCoord;
+uniform vec3 uColor; uniform sampler2D uTexture; uniform sampler2D uNormalTexture;
+uniform sampler2D uMetalRoughTexture; uniform sampler2D uEmissiveTexture;
+uniform bool uUseTexture; uniform bool uUseNormal; uniform bool uUseMetalRough; uniform bool uUseEmissive;
+uniform float uMetallic; uniform float uRoughness; uniform vec3 uEmissive;
+uniform vec3 uLightToward; uniform vec3 uLightColor; uniform vec3 uAmbient; uniform vec3 uCameraPosition;
+uniform sampler2D uShadowMap; uniform bool uUseShadow;
+uniform bool uHdrOutput;   // true when the post-process pipeline tone-maps the frame
+out vec4 outColor;
+const float PI=3.14159265359;
+void main() {
+  vec3 N=normalize(vNormal);
+  if (uUseNormal) { vec3 T=normalize(vTangent-N*dot(N,vTangent)); vec3 B=normalize(cross(N,T))*vHandedness;
+    vec3 mapN=texture(uNormalTexture,vUv).xyz*2.0-1.0; N=normalize(mat3(T,B,N)*mapN); }
+  vec3 base=uColor; if(uUseTexture) base*=texture(uTexture,vUv).rgb;
+  float metallic=clamp(uMetallic,0.0,1.0), roughness=clamp(uRoughness,0.045,1.0);
+  if(uUseMetalRough){vec4 mr=texture(uMetalRoughTexture,vUv); roughness*=mr.g; metallic*=mr.b;}
+  vec3 V=normalize(uCameraPosition-vWorldPosition); vec3 L=normalize(uLightToward); vec3 H=normalize(V+L);
+  float NoL=max(dot(N,L),0.0), NoV=max(dot(N,V),0.001), NoH=max(dot(N,H),0.0), VoH=max(dot(V,H),0.0);
+  float a=roughness*roughness, a2=a*a; float d=a2/(PI*pow(NoH*NoH*(a2-1.0)+1.0,2.0));
+  float k=pow(roughness+1.0,2.0)/8.0; float gv=NoV/(NoV*(1.0-k)+k), gl=NoL/(NoL*(1.0-k)+k);
+  vec3 f0=mix(vec3(0.04),base,metallic); vec3 F=f0+(1.0-f0)*pow(1.0-VoH,5.0);
+  vec3 spec=(d*gv*gl*F)/max(4.0*NoV*NoL,0.001); vec3 kd=(1.0-F)*(1.0-metallic);
+  float shadow=1.0; if(uUseShadow){vec3 sc=vShadowCoord.xyz/vShadowCoord.w;sc=sc*0.5+0.5;if(sc.z>0.0&&sc.z<1.0&&sc.x>0.0&&sc.x<1.0&&sc.y>0.0&&sc.y<1.0){vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float sum=0.0;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){float depth=texture(uShadowMap,sc.xy+vec2(float(x),float(y))*texel).r;sum+=sc.z-0.0015<=depth?1.0:0.35;}shadow=sum/9.0;}}
+  vec3 direct=(kd*base/PI+spec)*uLightColor*NoL*shadow;
+  vec3 ambient=base*uAmbient*(1.0-metallic); vec3 emission=uEmissive;
+  if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
+  vec3 color=ambient+direct+emission;
+  if(uHdrOutput){ outColor=vec4(color,1.0); return; }
+  color=color/(color+vec3(1.0)); color=pow(color,vec3(1.0/2.2));
+  outColor=vec4(color,1.0);
+}`;
+export class Renderer {
+    constructor(canvas, options = {}) {
+        this.stats = { drawn: 0, culled: 0 };
+        this.drawCallCount = 0;
+        this.lightViewProjection = new Float32Array(16);
+        this.clearColor = [0.52, 0.72, 0.9, 1];
+        this.disposed = false;
+        this.renderScale = 1;
+        this.postSamples = 4;
+        // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
+        // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
+        // the application, which owns the meshes and textures and must upload them again.
+        this.lost = false;
+        this.restoreListeners = new Set();
+        this.handleContextLost = (e) => {
+            e.preventDefault(); // without this the browser never sends webglcontextrestored
+            this.lost = true;
+        };
+        this.handleContextRestored = () => {
+            this.rebuildAfterRestore();
+        };
+        this.frustumPlanes = [];
+        const gl = canvas.getContext("webgl2", { antialias: options.antialias ?? true, depth: true });
+        if (!gl)
+            throw new Error("WebGL 2 is not available in this browser or GPU driver.");
+        this.gl = gl;
+        this.canvas = canvas;
+        // A canvas that is sized only by its backing store (no inline or stylesheet size) has a CSS box equal to
+        // its backing store. Render scale changes the backing store, so that box would feed back into the next
+        // resize and shrink the canvas each time. Pin such a canvas to the size it has now. A canvas sized by CSS
+        // or by its layout (the editor viewport is 100% of its container) has a CSS box of its own and is left alone.
+        const sizedByBackingStore = canvas.clientWidth === canvas.width && canvas.clientHeight === canvas.height;
+        if (sizedByBackingStore && canvas.style.width === "" && canvas.style.height === "" && canvas.width > 0 && canvas.height > 0) {
+            canvas.style.width = `${canvas.width}px`;
+            canvas.style.height = `${canvas.height}px`;
+        }
+        this.buildGlState();
+        canvas.addEventListener("webglcontextlost", this.handleContextLost, false);
+        canvas.addEventListener("webglcontextrestored", this.handleContextRestored, false);
+        gl.enable(gl.DEPTH_TEST);
+        this.resize();
+    }
+    // Creates the shader program, its uniform locations and the default texture. Used at construction and
+    // again after a context restore, because the old handles are gone.
+    buildGlState() {
+        const gl = this.gl;
+        this.program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
+        this.uniforms = {};
+        for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin", "uInstanced", "uHdrOutput"]) {
+            this.uniforms[name] = gl.getUniformLocation(this.program, name);
+        }
+        this.uniforms.uBones = gl.getUniformLocation(this.program, "uBones[0]");
+        const white = gl.createTexture();
+        if (!white)
+            throw new Error("gl.createTexture failed");
+        gl.bindTexture(gl.TEXTURE_2D, white);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+        this.defaultTexture = white;
+    }
+    // Runs after the browser restores a lost context. Rebuilds the renderer's objects, drops the shadow map
+    // (its textures are gone; the caller sets it again), and tells every listener.
+    rebuildAfterRestore() {
+        if (this.disposed)
+            return;
+        const gl = this.gl;
+        this.buildGlState();
+        gl.enable(gl.DEPTH_TEST);
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        this.post = this.postSettings ? new PostProcess(gl, { samples: this.postSamples }) : undefined;
+        this.shadowMap = undefined;
+        this.particleRenderer = undefined;
+        this.lost = false;
+        for (const listener of [...this.restoreListeners]) {
+            try {
+                listener();
+            }
+            catch (err) {
+                console.error("Renderer restore listener failed", err);
+            }
+        }
+    }
+    /** True between a context loss and its restore. Nothing is drawn while true. */
+    isContextLost() {
+        return this.lost;
+    }
+    /**
+     * Calls `listener` after the context is restored. Upload meshes, textures and the shadow map again here,
+     * because their GL handles were lost. Returns a function that removes the listener.
+     */
+    onContextRestored(listener) {
+        this.restoreListeners.add(listener);
+        return () => this.restoreListeners.delete(listener);
+    }
+    /**
+     * Frees the shader program, the renderer's default texture and any post-process targets. The
+     * shadow map is borrowed through setShadowMap, so the caller owns and disposes it. Idempotent.
+     * Drawing after this throws.
+     */
+    dispose() {
+        if (this.disposed)
+            return;
+        this.disposed = true;
+        this.canvas.removeEventListener("webglcontextlost", this.handleContextLost, false);
+        this.canvas.removeEventListener("webglcontextrestored", this.handleContextRestored, false);
+        this.restoreListeners.clear();
+        this.particleRenderer?.dispose();
+        this.particleRenderer = undefined;
+        this.post?.dispose();
+        this.post = undefined;
+        this.gl.deleteProgram(this.program);
+        this.gl.deleteTexture(this.defaultTexture);
+    }
+    isDisposed() {
+        return this.disposed;
+    }
+    assertAlive() {
+        if (this.disposed)
+            throw new Error("Renderer is disposed");
+    }
+    // Matches the backing store to the CSS size and device pixel ratio. Returns true if it changed.
+    resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.floor(this.canvas.clientWidth * dpr * this.renderScale));
+        const h = Math.max(1, Math.floor(this.canvas.clientHeight * dpr * this.renderScale));
+        if (this.canvas.width === w && this.canvas.height === h)
+            return false;
+        this.canvas.width = w;
+        this.canvas.height = h;
+        this.gl.viewport(0, 0, w, h);
+        return true;
+    }
+    /** Fraction of the native backing-store size to render at (quality preset). Range (0, 2]. */
+    setRenderScale(scale) {
+        this.assertAlive();
+        if (!(scale > 0 && scale <= 2))
+            throw new Error("render scale must be in (0, 2]");
+        this.renderScale = scale;
+        this.resize();
+    }
+    getRenderScale() {
+        return this.renderScale;
+    }
+    setClearColor(r, g, b, a = 1) {
+        this.clearColor = [r, g, b, a];
+    }
+    /**
+     * Turns the post-process pipeline on (SSAO, bloom, ACES tone map through an HDR target) or off
+     * (null). Off restores the original inline tone map. The settings take effect on the next frame.
+     */
+    setPostProcess(settings, options = {}) {
+        this.assertAlive();
+        if (settings === null) {
+            this.post?.dispose();
+            this.post = undefined;
+            this.postSettings = undefined;
+            return;
+        }
+        this.postSamples = options.samples ?? 4;
+        if (!this.post)
+            this.post = new PostProcess(this.gl, { samples: this.postSamples });
+        this.postSettings = { ...settings };
+    }
+    /** What the post-process pipeline is actually using, or null when it is off. */
+    postProcessInfo() {
+        if (!this.post || !this.postSettings)
+            return null;
+        return { hdr: this.post.hdr, samples: this.post.samples, bloom: this.postSettings.bloom, ssao: this.postSettings.ssao };
+    }
+    /** Number of draw calls issued since the last beginFrame (an instanced draw counts once). */
+    drawCalls() {
+        return this.drawCallCount;
+    }
+    // Clears and sets per-frame state. Call before any drawMesh for a frame.
+    beginFrame(camera, light) {
+        this.assertAlive();
+        if (this.lost)
+            return;
+        const gl = this.gl;
+        camera.aspect = this.canvas.width / Math.max(1, this.canvas.height);
+        camera.update();
+        this.frameCamera = camera;
+        if (this.post)
+            this.post.bindScene(this.canvas.width, this.canvas.height);
+        const cc = this.clearColor;
+        // The post path stores linear values, so the clear colour is converted from sRGB first.
+        const clear = this.post
+            ? [Math.pow(cc[0], 2.2), Math.pow(cc[1], 2.2), Math.pow(cc[2], 2.2), cc[3]]
+            : cc;
+        gl.clearColor(...clear);
+        gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        gl.useProgram(this.program);
+        const toward = normalize([-light.direction[0], -light.direction[1], -light.direction[2]]);
+        gl.uniformMatrix4fv(this.uniforms.uViewProjection, false, camera.viewProjection);
+        gl.uniform3f(this.uniforms.uLightToward, toward[0], toward[1], toward[2]);
+        gl.uniform3f(this.uniforms.uLightColor, ...light.color);
+        gl.uniform3f(this.uniforms.uAmbient, ...light.ambient);
+        gl.uniform3f(this.uniforms.uCameraPosition, ...camera.position);
+        gl.uniform1i(this.uniforms.uTexture, 0);
+        gl.uniform1i(this.uniforms.uNormalTexture, 1);
+        gl.uniform1i(this.uniforms.uMetalRoughTexture, 2);
+        gl.uniform1i(this.uniforms.uEmissiveTexture, 3);
+        gl.uniform1i(this.uniforms.uShadowMap, 4);
+        gl.uniform1i(this.uniforms.uHdrOutput, this.post ? 1 : 0);
+        gl.uniform1i(this.uniforms.uInstanced, 0);
+        gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, this.lightViewProjection);
+        gl.uniform1i(this.uniforms.uUseShadow, this.shadowMap ? 1 : 0);
+        if (this.shadowMap) {
+            gl.activeTexture(gl.TEXTURE4);
+            gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.texture);
+            gl.activeTexture(gl.TEXTURE0);
+        }
+        this.stats = { drawn: 0, culled: 0 };
+        this.drawCallCount = 0;
+        this.frustumPlanes = camera.planes;
+    }
+    /** Attach a depth map rendered by DirectionalShadowMap. Supply the same light VP used for its depth pass. */
+    setShadowMap(shadowMap, lightViewProjection) {
+        this.shadowMap = shadowMap;
+        if (lightViewProjection)
+            this.lightViewProjection = lightViewProjection;
+    }
+    // Draws a mesh unless its transformed bounds lie fully outside the frustum.
+    drawMesh(mesh, model, material) {
+        this.assertAlive();
+        if (this.lost)
+            return false;
+        const visible = aabbInFrustum(this.frustumPlanes, ...transformedBounds(model, mesh.min, mesh.max));
+        if (!visible) {
+            this.stats.culled++;
+            return false;
+        }
+        const gl = this.gl;
+        gl.uniform1i(this.uniforms.uInstanced, 0);
+        gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
+        this.applyMaterial(material);
+        const bones = material.boneMatrices;
+        if (bones && (bones.length % 16 !== 0 || bones.length > 64 * 16))
+            throw new RangeError("Skin palette must contain at most 64 mat4 values");
+        gl.uniform1i(this.uniforms.uUseSkin, bones && bones.length ? 1 : 0);
+        if (bones && bones.length)
+            gl.uniformMatrix4fv(this.uniforms.uBones, false, bones);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElements(gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
+        gl.bindVertexArray(null);
+        gl.activeTexture(gl.TEXTURE0);
+        this.stats.drawn++;
+        this.drawCallCount++;
+        return true;
+    }
+    /**
+     * Draws every instance of an instanced mesh in one call. Instances are not culled individually:
+     * the caller sets the count with setInstances (see gl.ts) and is responsible for keeping
+     * instances in view. Instanced meshes do not cast shadows and do not skin.
+     */
+    drawInstanced(mesh, material) {
+        this.assertAlive();
+        if (this.lost)
+            return false;
+        if (mesh.instanceCount === 0)
+            return false;
+        const gl = this.gl;
+        gl.uniform1i(this.uniforms.uInstanced, 1);
+        this.applyMaterial(material);
+        gl.uniform1i(this.uniforms.uUseSkin, 0);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawElementsInstanced(gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0, mesh.instanceCount);
+        gl.bindVertexArray(null);
+        gl.uniform1i(this.uniforms.uInstanced, 0);
+        gl.activeTexture(gl.TEXTURE0);
+        this.stats.drawn++;
+        this.drawCallCount++;
+        return true;
+    }
+    // Binds textures and sets the material uniforms. Skinning is handled by drawMesh.
+    applyMaterial(material) {
+        const gl = this.gl;
+        gl.uniform3f(this.uniforms.uColor, ...material.color);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, material.texture ?? this.defaultTexture);
+        gl.uniform1i(this.uniforms.uUseTexture, material.texture ? 1 : 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, material.normalTexture ?? null);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, material.metallicRoughnessTexture ?? null);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, material.emissiveTexture ?? null);
+        gl.uniform1i(this.uniforms.uUseNormal, material.normalTexture ? 1 : 0);
+        gl.uniform1i(this.uniforms.uUseMetalRough, material.metallicRoughnessTexture ? 1 : 0);
+        gl.uniform1i(this.uniforms.uUseEmissive, material.emissiveTexture ? 1 : 0);
+        gl.uniform1f(this.uniforms.uMetallic, material.metallic ?? 0);
+        gl.uniform1f(this.uniforms.uRoughness, material.roughness ?? 1);
+        gl.uniform3f(this.uniforms.uEmissive, ...(material.emissive ?? [0, 0, 0]));
+    }
+    /** Draws a ParticleEmitter snapshot with a GPU-streamed point-sprite pass. Call after beginFrame. */
+    drawParticles(particles, options = {}) {
+        this.assertAlive();
+        if (this.lost || particles.length === 0 || !this.frameCamera)
+            return 0;
+        this.particleRenderer ??= new GpuParticleRenderer(this.gl);
+        const calls = this.particleRenderer.draw(particles, this.frameCamera.viewProjection, options);
+        this.drawCallCount += calls;
+        return calls;
+    }
+    endFrame() {
+        this.assertAlive();
+        if (this.lost)
+            return { ...this.stats };
+        if (this.post && this.postSettings && this.frameCamera) {
+            const cam = this.frameCamera;
+            this.post.compose({ projection: cam.projection, fovy: cam.fovy, aspect: cam.aspect, near: cam.near, far: cam.far }, this.postSettings, this.canvas.width, this.canvas.height);
+            this.gl.useProgram(this.program);
+        }
+        return { ...this.stats };
+    }
+}
+// World-space AABB of a local-space box under a model matrix.
+function transformedBounds(m, min, max) {
+    const outMin = [Infinity, Infinity, Infinity];
+    const outMax = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < 8; i++) {
+        const p = [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]];
+        const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12];
+        const y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13];
+        const z = m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14];
+        outMin[0] = Math.min(outMin[0], x);
+        outMax[0] = Math.max(outMax[0], x);
+        outMin[1] = Math.min(outMin[1], y);
+        outMax[1] = Math.max(outMax[1], y);
+        outMin[2] = Math.min(outMin[2], z);
+        outMax[2] = Math.max(outMax[2], z);
+    }
+    return [outMin, outMax];
+}

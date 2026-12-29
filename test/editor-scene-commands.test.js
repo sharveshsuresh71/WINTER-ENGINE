@@ -17,6 +17,7 @@ const require = createRequire(import.meta.url);
 const project = require("../desktop-electron/backend/project.cjs");
 
 const empty = () => ({ formatVersion: 1, nextId: 1, entities: [] });
+const T = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 
 function freshProject(label = "winter-commands-") {
   const root = join(mkdtempSync(join(tmpdir(), label)), "game");
@@ -186,6 +187,50 @@ test("an animation without a skeleton is refused, and with a skeleton the backen
   project.saveScene(root, "scenes/main.scene.json", { formatVersion: 1, name: "Main", nextId: ok.scene.nextId, entities: ok.scene.entities });
   const loaded = project.loadScene(root, "scenes/main.scene.json");
   assert.deepEqual(loaded.entities[0].animation, { skeleton: "assets/rig.ozz", clip: "assets/idle.ozz" });
+});
+
+test("the half-written animation the inspector used to produce is unsavable, and the command layer refuses it", () => {
+  // The inspector let the user pick a skeleton without a clip and wrote `{ skeleton, clip: "" }`,
+  // and clearing a dropdown wrote `skeleton: null`. project.cjs validateAnimation requires BOTH to
+  // be non-empty assets/*.ozz strings, so those scenes could not be saved at all.
+  const root = freshProject("winter-anim-bad-");
+  const bad = {
+    formatVersion: 1, name: "Main", nextId: 2,
+    entities: [{ id: 1, name: "Rig", parent: null, transform: T, mesh: "assets/rig.glb", animation: { skeleton: "assets/rig.ozz", clip: "" } }],
+  };
+  // The real refusal, from safeRelative inside validateAnimation: an empty clip is not a path.
+  assert.throws(() => project.saveScene(root, "scenes/main.scene.json", bad), /empty or NUL path/);
+
+  const nullSkel = {
+    formatVersion: 1, name: "Main", nextId: 2,
+    entities: [{ id: 1, name: "Rig", parent: null, transform: T, mesh: "assets/rig.glb", animation: { skeleton: null, clip: "assets/idle.ozz" } }],
+  };
+  assert.throws(() => project.saveScene(root, "scenes/main.scene.json", nullSkel));
+
+  // The command layer refuses the same shapes, so the editor cannot commit them.
+  let s = C.createEntity(empty(), { name: "Rig" }).scene;
+  s = C.setMesh(s, 1, "assets/rig.glb").scene;
+  assert.equal(C.setAnimation(s, 1, { skeleton: "assets/rig.ozz", clip: "" }).ok, false);
+  assert.equal(C.setAnimation(s, 1, { skeleton: null, clip: "assets/idle.ozz" }).ok, false);
+  assert.equal(C.setAnimation(s, 1, { skeleton: "", clip: "" }).ok, false);
+});
+
+test("clearing an animation or a mesh removes the field rather than writing null", () => {
+  let s = C.createEntity(empty(), { name: "Rig" }).scene;
+  s = C.setMesh(s, 1, "assets/rig.glb").scene;
+  s = C.setAnimation(s, 1, { skeleton: "assets/rig.ozz", clip: "assets/idle.ozz" }).scene;
+  assert.equal(s.entities[0].animation.clip, "assets/idle.ozz");
+
+  const cleared = C.removeComponent(s, 1, "animation");
+  assert.equal(cleared.ok, true);
+  assert.equal("animation" in cleared.scene.entities[0], false, "the field is gone, not set to null");
+
+  const noMesh = C.removeComponent(cleared.scene, 1, "mesh");
+  assert.equal(noMesh.ok, true);
+  assert.equal("mesh" in noMesh.scene.entities[0], false);
+
+  // Removing a field that is not there is a clean refusal, not a crash.
+  assert.equal(C.removeComponent(noMesh.scene, 1, "animation").ok, false);
 });
 
 test("an animation on an entity with no mesh is refused, matching the backend", () => {

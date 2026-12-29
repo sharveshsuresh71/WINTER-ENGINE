@@ -1,0 +1,15 @@
+@import "Colors.scss";
+.label {
+    composes: fontRegular from "Fonts.scss";
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.dark {
+    color: $dark-color;
+}
+
+.light {
+    color: $light-color;
+}
