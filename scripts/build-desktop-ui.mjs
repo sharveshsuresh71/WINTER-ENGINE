@@ -33,13 +33,17 @@ if (!existsSync(join(joltDist, "jolt-physics.js"))) {
   process.exit(1);
 }
 cpSync(joltDist, join(ui, "engine/vendor/jolt"), { recursive: true, force: true });
-// The Ozz runtime (app.js loads ./engine/wasm/ozz.wasm). It is built into assets/wasm, not dist/, so copy it
-// explicitly. Without it the editor's Play mode fails to create the animation runtime.
-const ozzWasm = join(root, "assets/wasm/ozz.wasm");
-if (!existsSync(ozzWasm)) {
-  console.error("assets/wasm/ozz.wasm is missing. It is required by the editor's Ozz animation runtime.");
-  process.exit(1);
+// The Ozz and Recast runtimes (app.js loads ./engine/wasm/ozz.wasm; Play loads the navmesh WASM
+// from ./engine/wasm/recast.wasm, and the game export ships both under engine/assets/wasm). They are
+// built into assets/wasm, not dist/, so copy them explicitly. Without them the editor's Play mode
+// fails to create the animation runtime and scenes with baked navmesh entities cannot start.
+for (const name of ["ozz.wasm", "recast.wasm"]) {
+  const from = join(root, "assets/wasm", name);
+  if (!existsSync(from)) {
+    console.error(`assets/wasm/${name} is missing. It is required by the editor's runtime (${name === "ozz.wasm" ? "Ozz animation" : "Recast navigation"}).`);
+    process.exit(1);
+  }
+  mkdirSync(join(ui, "engine/wasm"), { recursive: true });
+  copyFileSync(from, join(ui, "engine/wasm", name));
 }
-mkdirSync(join(ui, "engine/wasm"), { recursive: true });
-copyFileSync(ozzWasm, join(ui, "engine/wasm/ozz.wasm"));
 console.log("desktop/ui is ready: compiled engine copied from dist/");
