@@ -16,6 +16,8 @@ const REQUIRED_ENGINE_FILES = [
   "render/camera.js",
   "render/gl.js",
   "render/gltf.js",
+  "render/ktx2.js", // KTX2/BasisLZ textures: nothing else in the closure imports it, so without
+                    // this entry the module never ships and exported games cannot decode KTX2.
   "render/model.js",
   "render/math.js",
   "physics/world3d.js",
@@ -32,11 +34,13 @@ const isBinaryPlayerFile = (f) => f.endsWith(".png");
 const MANIFEST_FILE = "export-manifest.json";
 const BARE_IMPORTS_OK = new Set(Object.keys(IMPORT_MAP));
 // The WASM runtimes the player loads at runtime: Ozz for skinned animation (player.js creates it on
-// every start) and Recast for scenes with baked navmesh entities. Neither is referenced by a scene
-// asset (unlike .ozz skeleton/clip files), so they ship explicitly. npm run desktop:ui copies both
-// from assets/wasm into the compiled engine's wasm/ folder; a compiled engine without them would
-// produce an export that fails at startup, so their absence stops the export instead.
-const ENGINE_WASM = ["ozz.wasm", "recast.wasm"];
+// every start), Recast for scenes with baked navmesh entities, and the Basis Universal transcoder
+// (JS glue + WASM) that loadKtx2Bytes needs to decode KTX2/BasisLZ textures. None is referenced by
+// a scene asset (unlike .ozz skeleton/clip files), so they ship explicitly. npm run desktop:ui
+// copies them from assets/wasm into the compiled engine's wasm/ folder; a compiled engine without
+// them would produce an export that fails at startup, so their absence stops the export instead.
+// Entries are relative to the engine's wasm/ folder, so subfolders (basis/) work as-is.
+const ENGINE_WASM = ["ozz.wasm", "recast.wasm", "basis/basis_transcoder.js", "basis/basis_transcoder.wasm"];
 
 // Every project-relative path a scene points at.
 function referencedAssets(scene) {

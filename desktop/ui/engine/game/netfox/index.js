@@ -84,6 +84,18 @@ export class RollbackSession {
     get currentState() {
         return structuredClone(this.state);
     }
+    /** The most recent recorded snapshot; the relay server broadcasts this every tick. */
+    latest() {
+        return this.history.latest();
+    }
+    /** The state recorded at `tick`, for answering client sync requests. */
+    stateAt(tick) {
+        return this.history.get(tick);
+    }
+    /** The player ids this session accepts input from. */
+    getPlayerIds() {
+        return [...this.players];
+    }
     submitInput(player, tick, input) {
         if (!this.players.includes(player))
             throw new Error(`unknown player ${player}`);

@@ -1,0 +1,20 @@
+Basis Universal transcoder (basis_transcoder.js / basis_transcoder.wasm)
+=========================================================================
+
+Provenance
+----------
+The Basis Universal transcoder is part of the Basis Universal project by
+Binomial LLC (https://github.com/BinomialLLC/basis_universal), licensed under
+the Apache License, Version 2.0 (the full text of which accompanies this file
+as LICENSE-APACHE-2.0.txt where packaged, and is available at
+http://www.apache.org/licenses/LICENSE-2.0).
+
+The exact JS+WASM pair vendored here was taken from the three.js project's
+bundled copy (https://github.com/mrdoob/three.js, examples/jsm/libs/basis/,
+dev branch, fetched 2026-12-30). three.js is licensed under the MIT License
+and redistributes the official Basis Universal transcoder build for exactly
+this purpose (KTX2/BasisLZ texture transcoding in WebGL). This build exposes
+the KTX2File container API used by src/render/ktx2.ts.
+
+The transcoder decodes ETC1S, UASTC and UASTC-HDR Basis Universal streams.
+Encoding is not part of this package.

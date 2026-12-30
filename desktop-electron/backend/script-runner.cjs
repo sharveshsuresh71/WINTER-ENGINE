@@ -25,12 +25,16 @@ function limitOutput(text, error) {
   return text;
 }
 
-function run(input) {
-  if (!input || typeof input.source !== "string") return { ok: false, error: "the runner needs a script source" };
+// Builds the program that wraps the user source. Exported so the debugger (script-debugger.cjs)
+// runs the exact same program the child-process runner executes — one template, one line mapping.
+// Returns { program, sourceLineOffset }: sourceLineOffset is the 0-based program line at which the
+// user's line 1 starts, so a breakpoint on user line L maps to program line sourceLineOffset + L - 1
+// and a paused frame's program line maps back to user line lineNumber - sourceLineOffset + 1.
+function buildProgram(input) {
+  if (!input || typeof input.source !== "string") throw new Error("the runner needs a script source");
   // Build a program made only of primitives. JSON.stringify twice turns the state into a JS string
   // literal, so the context parses its own objects and never sees a host reference.
   const stateLiteral = JSON.stringify(JSON.stringify(input.state ?? null));
-  const timeoutMs = Number.isFinite(input.timeoutMs) ? Math.max(1, Math.min(input.timeoutMs, 60000)) : 1000;
   const program = `"use strict";
 const __logs = [];
 function __pushLog(args) {
@@ -67,6 +71,20 @@ ${input.source}
 }
 __result;
 `;
+  // Line mapping for debuggers: the user's line 1 starts right after the "(function () {" opener.
+  const marker = "(function () {\n";
+  const idx = program.indexOf(marker);
+  if (idx < 0) throw new Error("internal: the runner template lost the source insertion point");
+  const prefix = program.slice(0, idx + marker.length);
+  let sourceLineOffset = 0;
+  for (let i = 0; i < prefix.length; i++) if (prefix[i] === "\n") sourceLineOffset++;
+  return { program, sourceLineOffset };
+}
+
+function run(input) {
+  if (!input || typeof input.source !== "string") return { ok: false, error: "the runner needs a script source" };
+  const { program } = buildProgram(input);
+  const timeoutMs = Number.isFinite(input.timeoutMs) ? Math.max(1, Math.min(input.timeoutMs, 60000)) : 1000;
 
   // The context seeds no host objects. Standard globals (Object, JSON, ...) come from the new realm.
   const context = vm.createContext(Object.create(null), {
@@ -90,15 +108,21 @@ __result;
   return out;
 }
 
-let raw = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { raw += chunk; });
-process.stdin.on("end", () => {
-  let out;
-  try {
-    out = run(JSON.parse(raw));
-  } catch (err) {
-    out = { ok: false, error: `the script runner failed: ${err && err.message ? err.message : err}` };
-  }
-  process.stdout.write(JSON.stringify(out));
-});
+// Child-process bootstrap: only when started directly (the debugger imports buildProgram above
+// without this side effect).
+if (require.main === module) {
+  let raw = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    let out;
+    try {
+      out = run(JSON.parse(raw));
+    } catch (err) {
+      out = { ok: false, error: `the script runner failed: ${err && err.message ? err.message : err}` };
+    }
+    process.stdout.write(JSON.stringify(out));
+  });
+}
+
+module.exports = { buildProgram };

@@ -13,6 +13,7 @@ const gameplayState = require("./gameplay-state.cjs");
 const scriptSandbox = require("./script-sandbox.cjs");
 const terrain = require("./terrain.cjs");
 const navmesh = require("./navmesh.cjs");
+const scriptDebugger = require("./script-debugger.cjs");
 const debugPanel = require("./debug-panel.cjs");
 const { requirePath } = require("./sanitize.cjs");
 
@@ -173,6 +174,20 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
         engineDir: gameExport ? gameExport.engineDir : undefined,
       });
       return result;
+    },
+    script_debug_run: ({ source, state, breakpoints, watchExpressions, pauseOnAllExceptions, timeoutMs }) => {
+      // One-shot real debug run on the V8 inspector: breakpoints at user source lines, watch
+      // expressions evaluated at every pause, auto-resume so the script always completes and the
+      // full report (pauses, frames, evaluations, result) comes back to the caller.
+      if (typeof source !== "string") throw new Error("script_debug_run requires the script source text");
+      return scriptDebugger.runDebugSession({
+        source,
+        state: state ?? null,
+        breakpoints: Array.isArray(breakpoints) ? breakpoints.map(Number) : [],
+        watchExpressions: Array.isArray(watchExpressions) ? watchExpressions.map(String) : [],
+        pauseOnAllExceptions: pauseOnAllExceptions === true,
+        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 5000,
+      });
     },
     diagnostics_snapshot: () => { if (!diagnostics) throw new Error("diagnostics are not configured"); return debugSnapshot(); },
     diagnostics_timing: ({ label, ms }) => { debugTimings().record(text(label, "label", 120), Number(ms)); return true; },
