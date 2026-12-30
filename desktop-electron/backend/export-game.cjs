@@ -31,9 +31,12 @@ const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js", "t
 const isBinaryPlayerFile = (f) => f.endsWith(".png");
 const MANIFEST_FILE = "export-manifest.json";
 const BARE_IMPORTS_OK = new Set(Object.keys(IMPORT_MAP));
-// Ozz WASM runtime is required for skinned animation in the exported player. It is not referenced
-// by any scene entity (unlike .ozz skeleton/clip files), so it must be copied explicitly.
-const OZZ_WASM = "assets/wasm/ozz.wasm";
+// The WASM runtimes the player loads at runtime: Ozz for skinned animation (player.js creates it on
+// every start) and Recast for scenes with baked navmesh entities. Neither is referenced by a scene
+// asset (unlike .ozz skeleton/clip files), so they ship explicitly. npm run desktop:ui copies both
+// from assets/wasm into the compiled engine's wasm/ folder; a compiled engine without them would
+// produce an export that fails at startup, so their absence stops the export instead.
+const ENGINE_WASM = ["ozz.wasm", "recast.wasm"];
 
 // Every project-relative path a scene points at.
 function referencedAssets(scene) {
@@ -240,6 +243,11 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
   if (!fs.existsSync(path.join(joltDir, "jolt-physics.js"))) {
     throw new Error(`engine file ${JOLT_ENTRY} is missing from ${engineDir}. Run npm run desktop:ui first.`);
   }
+  const wasmDir = path.join(engineDir, "wasm");
+  const missingWasm = ENGINE_WASM.filter((name) => !fs.existsSync(path.join(wasmDir, name)));
+  if (missingWasm.length) {
+    throw new Error(`engine wasm ${missingWasm.join(", ")} missing from ${engineDir}. Run npm run desktop:ui first.`);
+  }
 
   // Everything is checked before the destination is touched, so a failed export leaves nothing behind.
   // The engine files the player imports are followed too, so a new import in the player cannot be left out.
@@ -273,9 +281,8 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
     const bytes = name.endsWith(".js") ? stripNodeImports(fs.readFileSync(from, "utf8")) : fs.readFileSync(from);
     out.write(key, bytes);
   }
-  // Ozz WASM runtime is required for skinned animation in the exported player.
-  const ozzPath = path.join(projectRoot, OZZ_WASM);
-  if (fs.existsSync(ozzPath)) out.write(`engine/${OZZ_WASM}`, fs.readFileSync(ozzPath));
+  // The WASM runtimes the player fetches from engine/assets/wasm/ at startup (see ENGINE_WASM).
+  for (const name of ENGINE_WASM) out.write(`engine/assets/wasm/${name}`, fs.readFileSync(path.join(wasmDir, name)));
   for (const f of PLAYER_FILES) out.write(f, pagePlayer[f]);
   // The scene's visual settings are checked here, so a bad value stops the export rather than the player.
   const env = environment.normalizeEnvironment(scene.environment ?? {});

@@ -162,7 +162,16 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
     navmesh_bake: async ({ path: root, scene: scenePath, entity: entityId, sources, params }) => {
       if (!entityId) throw new Error("navmesh_bake requires an entity id");
       if (!params) throw new Error("navmesh_bake requires bake parameters");
-      const result = await navmesh.bakeNavmesh({ path: root, scene: scenePath, entity: entityId, sources, params });
+      // The bake loads recast.wasm and the compiled engine modules; hand over the engine folder the
+      // export already uses so a freshly created project (which has no wasm of its own) can bake.
+      const result = await navmesh.bakeNavmesh({
+        path: root,
+        scene: scenePath,
+        entity: entityId,
+        sources,
+        params,
+        engineDir: gameExport ? gameExport.engineDir : undefined,
+      });
       return result;
     },
     diagnostics_snapshot: () => { if (!diagnostics) throw new Error("diagnostics are not configured"); return debugSnapshot(); },

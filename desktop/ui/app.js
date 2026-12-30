@@ -258,6 +258,9 @@ function matrixFrom(pos, rot, scale) {
   return mat4.fromRotationTranslationScale(mat4.create(), quat.fromValues(...r), pos, scale);
 }
 
+// Identity pose for entities with no transform: a navmesh is baked in world space and carries none.
+const IDENTITY_TRS = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
+
 // World matrices from the hierarchy. During Play, entities with physics use the simulated pose
 // instead of their stored transform (the play session's overrides), so children follow their parents.
 function computeWorlds() {
@@ -266,8 +269,9 @@ function computeWorlds() {
   const world = (e) => {
     if (out.has(e.id)) return out.get(e.id);
     const ov = isPlaying() ? (play.session.overrides.get(e.id) ?? play.enemyPoses.get(e.id)) : null;
+    const t = e.transform ?? IDENTITY_TRS;
     let m = ov ? matrixFrom(ov.position, ov.rotation, ov.scale)
-               : matrixFrom(e.transform.position, e.transform.rotation, e.transform.scale);
+               : matrixFrom(t.position, t.rotation, t.scale);
     const parent = e.parent == null ? null : byId.get(e.parent);
     if (parent) m = mat4.multiply(mat4.create(), world(parent), m);
     out.set(e.id, m);
@@ -444,10 +448,15 @@ function frameScene() {
 // ---- Play mode ---------------------------------------------------------------------------------
 // The simulation lives in the engine (PlaySession, src/game/runtime/play-session.ts). This section
 // resolves scene entities to world-space poses, turns keys into input, and plays scene sounds.
+// Scene entities that take part in Play. Their stored transform is their rest pose. Navmesh and
+// crowd entities are forwarded too, so Play loads the scene's baked Recast data (the exported
+// player does the same). They are baked in world space and may have no transform, so the world
+// matrix falls back to an identity pose for them.
 function resolvePlayEntities() {
   const rest = computeWorlds();
-  return state.scene.entities.filter((e) => e.body || e.character).map((e) => {
+  return state.scene.entities.filter((e) => e.body || e.character || e.navmesh || e.crowd).map((e) => {
     const m = rest.get(e.id);
+    const t = e.transform ?? IDENTITY_TRS;
     return {
       id: e.id,
       name: e.name,
@@ -455,11 +464,21 @@ function resolvePlayEntities() {
       body: e.body,
       character: e.character,
       constraint: e.constraint,
-      position: [...mat4.getTranslation(vec3.create(), m)],
-      rotation: [...mat4.getRotation(quat.create(), m)],
-      scale: [...mat4.getScaling(vec3.create(), m)],
+      navmesh: e.navmesh,
+      crowd: e.crowd,
+      position: m ? [...mat4.getTranslation(vec3.create(), m)] : [...t.position],
+      rotation: m ? [...mat4.getRotation(quat.create(), m)] : [...t.rotation],
+      scale: m ? [...mat4.getScaling(vec3.create(), m)] : [...t.scale],
     };
   });
+}
+
+// Fetches the Recast WASM runtime from the compiled engine folder. npm run desktop:ui copies it
+// there from assets/wasm/recast.wasm (see scripts/build-desktop-ui.mjs).
+async function fetchRecastWasm() {
+  const res = await fetch(new URL("./engine/wasm/recast.wasm", import.meta.url));
+  if (!res.ok) throw new Error(`cannot fetch recast.wasm (${res.status})`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 async function startPlay() {
@@ -469,7 +488,10 @@ async function startPlay() {
   if (entities.length === 0) log("No body or character in this scene: Play runs with nothing to simulate", "warn");
 
   const snapshot = structuredClone(state.scene);
-  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0] });
+  // The Recast WASM is fetched only when the scene carries baked navmesh data, so an ordinary
+  // scene makes no extra request. Without it a navmesh scene fails here with a named fetch error.
+  const navWasm = entities.some((e) => e.navmesh) ? await fetchRecastWasm() : undefined;
+  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0], navWasm });
   let anims = new Map();
   let audioEngine = null;
   let enemyStart;

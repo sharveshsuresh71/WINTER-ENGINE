@@ -3,7 +3,26 @@ import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { profiler } from '../../engine/profiler.js';
-import { Buffer } from 'node:buffer';
+/**
+ * Decodes standard base64 without importing `node:buffer`. The editor loads this module directly in
+ * the browser (desktop/ui/app.js imports PlaySession), where `node:*` built-ins cannot be resolved
+ * and the import fails the whole module graph. The navmesh baker writes standard base64 with
+ * Buffer.toString("base64") (desktop-electron/backend/navmesh.cjs), so Node keeps using its Buffer
+ * global for byte-identical behaviour and browsers decode with atob.
+ */
+function decodeBase64(data) {
+    const g = globalThis;
+    if (g.Buffer)
+        return g.Buffer.from(data, 'base64');
+    if (typeof g.atob === 'function') {
+        const binary = g.atob(data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++)
+            bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    }
+    throw new Error('base64 decoding is unavailable: this environment provides neither Buffer nor atob');
+}
 export const MAX_STEP_SECONDS = 0.05;
 function maxAbs(v) {
     return Math.max(Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2]));
@@ -50,7 +69,11 @@ export class PlaySession {
     /** Builds the world and every entity's physics components. On failure the world is destroyed. */
     static async start(entities, options) {
         const physics = entities.filter((e) => e.body || e.character || e.terrain || e.animation || e.navmesh || e.crowd);
-        for (const e of physics) {
+        // Navmesh entities are processed first: a crowd agent navigates on one, and a scene lists its
+        // entities in authoring order, so a crowd entity that happens to be listed before its navmesh
+        // must still find it. Navmeshes add no bodies, so body creation order is unchanged.
+        const ordered = [...physics.filter((e) => e.navmesh), ...physics.filter((e) => !e.navmesh)];
+        for (const e of ordered) {
             if (e.hasParent)
                 throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
         }
@@ -67,7 +90,7 @@ export class PlaySession {
             if (navEntities.length > 0 && options.navWasm) {
                 session.navRuntime = await RecastRuntime.create(options.navWasm);
             }
-            for (const e of physics)
+            for (const e of ordered)
                 session.addEntity(world, e);
             for (const e of entities)
                 if (e.constraint)
@@ -143,7 +166,7 @@ export class PlaySession {
             // runtime so navigation queries (nearestPoint, findPath) can be served during gameplay.
             if (!this.navRuntime)
                 throw new Error(`entity ${e.id} has navmesh data but no Recast runtime`);
-            const bytes = Buffer.from(e.navmesh.data, 'base64');
+            const bytes = decodeBase64(e.navmesh.data);
             const navMesh = this.navRuntime.loadNavMesh(bytes);
             this.navMeshes.set(e.id, navMesh);
         }
@@ -152,8 +175,13 @@ export class PlaySession {
             // in crowd.navmeshEntityId (defaults to the first navmesh entity in the scene).
             const c = e.crowd;
             const navmeshEntityId = c.navmeshEntityId ?? undefined;
-            const navMeshKey = navmeshEntityId !== undefined ? String(navmeshEntityId) : this.navMeshes.keys().next().value;
-            const navMesh = navMeshKey !== undefined ? this.navMeshes.get(navMeshKey) : undefined;
+            // Scene ids are numbers while hand-authored ids may be strings, and navMeshes is keyed by
+            // whatever id the scene carried. Match on the string form of both sides so either spelling of
+            // the same id finds its navmesh; with no id given, the first navmesh wins, as before.
+            const wanted = navmeshEntityId !== undefined ? String(navmeshEntityId) : null;
+            const navMesh = wanted !== null
+                ? [...this.navMeshes.entries()].find(([id]) => String(id) === wanted)?.[1]
+                : this.navMeshes.values().next().value;
             if (!navMesh) {
                 throw new Error(`crowd entity ${e.id} has no navmesh to navigate on`);
             }

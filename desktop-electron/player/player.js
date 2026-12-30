@@ -104,12 +104,15 @@ function mul(a, b) {
 
 // World matrices follow the parent chain, like the editor's computeWorlds. `poses` holds the
 // simulated pose of each physics entity this frame; it replaces the stored transform.
+const IDENTITY_TRS = { position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
 function worldMatrices(scene, poses = new Map()) {
   const byId = new Map(scene.entities.map((e) => [e.id, e]));
   const memo = new Map();
   const world = (e) => {
     if (memo.has(e.id)) return memo.get(e.id);
-    const local = fromTrs(poses.get(e.id) ?? e.transform);
+    // A navmesh entity is baked in world space and may carry no transform. It never draws, so an
+    // identity pose keeps the walk over every entity from crashing on it.
+    const local = fromTrs(poses.get(e.id) ?? e.transform ?? IDENTITY_TRS);
     const m = e.parent !== null && e.parent !== undefined && byId.has(e.parent) ? mul(world(byId.get(e.parent)), local) : local;
     memo.set(e.id, m);
     return m;
@@ -120,17 +123,21 @@ function worldMatrices(scene, poses = new Map()) {
 
 // Scene entities that take part in physics. Their stored transform is their rest pose. Constraints
 // are forwarded like the editor does, so an exported game runs the same joints the scene was authored with.
+// Navmesh and crowd entities are forwarded too: PlaySession loads their baked Recast data when the
+// scene carries it. They are baked in world space and may have no transform, so they get an identity pose.
 function playEntities(scene) {
-  return scene.entities.filter((e) => e.body || e.character).map((e) => ({
+  return scene.entities.filter((e) => e.body || e.character || e.navmesh || e.crowd).map((e) => ({
     id: e.id,
     name: e.name,
     hasParent: e.parent !== null && e.parent !== undefined,
     body: e.body,
     character: e.character,
     constraint: e.constraint,
-    position: [...e.transform.position],
-    rotation: [...e.transform.rotation],
-    scale: [...e.transform.scale],
+    navmesh: e.navmesh,
+    crowd: e.crowd,
+    position: [...(e.transform?.position ?? IDENTITY_TRS.position)],
+    rotation: [...(e.transform?.rotation ?? IDENTITY_TRS.rotation)],
+    scale: [...(e.transform?.scale ?? IDENTITY_TRS.scale)],
   }));
 }
 
@@ -262,7 +269,14 @@ async function start() {
   const loadedSave = loadFromStorage(window.localStorage, saveKey);
   let gameplayState = loadedSave.state;
   let saveDirty = false;
-  const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY, navWasm: wasmBytes });
+  const entities = playEntities(scene);
+  // The Recast WASM is only fetched when the scene carries baked navmesh data, so a game without
+  // navmesh makes no extra request. The export ships the file at engine/assets/wasm/recast.wasm
+  // (see export-game.cjs); without it a navmesh scene fails here with a named fetch error.
+  const navWasm = entities.some((e) => e.navmesh)
+    ? await getBytes(new URL("engine/assets/wasm/recast.wasm", import.meta.url))
+    : undefined;
+  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: GRAVITY, navWasm });
   const runtime = new GameRuntime(session);
 
   // Initialize Ozz runtime for skinned animation.
@@ -312,6 +326,11 @@ async function start() {
   // Machine-readable state for tests and tools: physics bodies, frames run, ground state and landings.
   document.body.dataset.bodies = String(session.bodyCount);
   document.body.dataset.frames = "0";
+  // Whether Play loaded the scene's baked navmesh. start() throws if the Recast runtime or a
+  // navmesh fails to load, so reaching here with navmesh entities means they all loaded.
+  document.body.dataset.navmesh = entities.some((e) => e.navmesh) ? "1" : "0";
+  // The first crowd agent, so tests can watch it patrol through dataset.crowd below.
+  const crowdAgentId = entities.find((e) => e.crowd)?.id ?? null;
 
   let followPoint = [...view.centre];
   let last = performance.now();
@@ -362,6 +381,10 @@ async function start() {
     document.body.dataset.frames = String(Number(document.body.dataset.frames) + 1);
     document.body.dataset.grounded = runtime.grounded ? "1" : "0";
     document.body.dataset.landings = String(runtime.landings);
+    if (crowdAgentId !== null) {
+      const agent = session.crowdAgentState(crowdAgentId);
+      if (agent) document.body.dataset.crowd = `${agent.position[0].toFixed(3)},${agent.position[2].toFixed(3)}`;
+    }
     renderer.beginFrame(camera, light);
     for (const e of scene.entities) {
       const m = worlds.get(e.id);

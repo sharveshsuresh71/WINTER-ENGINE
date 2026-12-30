@@ -8,10 +8,23 @@ const project = require("./project.cjs");
 
 const RECAST_WASM = "assets/wasm/recast.wasm";
 
+// The Recast runtime ships with the compiled engine (npm run desktop:ui copies it to wasm/), and a
+// project may also pin its own copy under assets/wasm. Projects are created without wasm files, so
+// the engine copy is the normal source; fail with both searched paths named instead of an ENOENT.
+function resolveRecastWasm(root, engineDir) {
+  const projectPath = project.resolveInProject(root, RECAST_WASM);
+  if (fs.existsSync(projectPath)) return projectPath;
+  const enginePath = engineDir ? path.join(engineDir, "wasm", "recast.wasm") : null;
+  if (enginePath && fs.existsSync(enginePath)) return enginePath;
+  throw new Error(
+    `recast.wasm not found: looked in ${projectPath}${enginePath ? ` and ${enginePath}` : " (no engine directory was configured)"}. Run npm run desktop:ui to build the engine runtime.`
+  );
+}
+
 // Collects triangle geometry from mesh entities referenced in the scene.
 // Returns flat positions (x,y,z,...) and indices (triplet indices into positions).
 async function collectSceneGeometry(root, scene, sourceEntityIds) {
-  const { parseGltf } = await import("../dist/render/gltf.js");
+  const { parseGltf } = await import("../../dist/render/gltf.js");
   const allPositions = [];
   const allIndices = [];
   let positionBase = 0;
@@ -71,11 +84,13 @@ async function collectSceneGeometry(root, scene, sourceEntityIds) {
 }
 
 // Bakes a navmesh from scene geometry and stores it as base64 on the navmesh entity.
-async function bakeNavmesh({ path: root, scene: scenePath, entity: entityId, sources, params }) {
-  // Load Recast WASM
-  const wasmPath = project.resolveInProject(root, RECAST_WASM);
+async function bakeNavmesh({ path: root, scene: scenePath, entity: entityId, sources, params, engineDir }) {
+  // Load Recast WASM from the project when it pins one, otherwise from the compiled engine.
+  const wasmPath = resolveRecastWasm(root, engineDir);
   const wasmBytes = fs.readFileSync(wasmPath);
-  const { RecastRuntime } = await import("../../src/game/recast-navigation/native.js");
+  // The backend runs on plain Node, so it loads the compiled engine modules from dist/, like the
+  // tests do; src/ only holds the TypeScript sources these are built from.
+  const { RecastRuntime } = await import("../../dist/game/recast-navigation/native.js");
   const runtime = await RecastRuntime.create(wasmBytes);
 
   try {
