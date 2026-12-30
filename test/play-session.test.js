@@ -495,6 +495,42 @@ test("crowd agent patrols between points on navmesh", async () => {
   }
 });
 
+// Scenes store numeric ids and list entities in authoring order. A crowd agent must find its
+// navmesh whether the ids are numbers and whether the navmesh is listed before or after it:
+// this fails if ids are stringified on one side only, or if the crowd is processed first.
+test("crowd agent works with scene-style numeric ids and with the navmesh listed after it", async () => {
+  const { base64 } = await bakeTestNavmesh();
+  const crowdEntity = {
+    id: 2, name: "Patrol", hasParent: false,
+    crowd: {
+      radius: 0.4, height: 1.8, speed: 3, acceleration: 12,
+      navmeshEntityId: 1,
+      patrolPoints: [{ x: -8, z: 0 }, { x: 8, z: 0 }],
+    },
+    position: [-8, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],
+  };
+  const navEntity = {
+    id: 1, name: "NavMesh", hasParent: false,
+    navmesh: { data: base64, cellSize: 0.2, agentHeight: 2, agentRadius: 0.4 },
+    position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],
+  };
+  const session = await PlaySession.start([crowdEntity, navEntity], {
+    createWorld: createWorld3D,
+    navWasm: wasmBytes,
+  });
+  try {
+    const startState = session.crowdAgentState(2);
+    assert.ok(startState, "crowd agent state returned for a numeric entity id");
+    assert.ok(startState.moving, "crowd agent is moving");
+    for (let i = 0; i < 100; i++) session.step(0.016);
+    const final = session.crowdAgentState(2);
+    const distMoved = Math.hypot(final.position[0] - -8, final.position[2] - 0);
+    assert.ok(distMoved > 0.5, `crowd agent moved ${distMoved.toFixed(2)} metres`);
+  } finally {
+    session.stop();
+  }
+});
+
 test("crowd agent setDestination returns false for invalid entity", async () => {
   const { base64 } = await bakeTestNavmesh();
   const navEntity = {

@@ -40,6 +40,9 @@ function fakeEngine(overrides = {}) {
     "engine/profiler.js": 'import { performance } from "node:perf_hooks";\nexport const profiler = { now: () => performance.now() };\n',
     "vendor/jolt/jolt-physics.js": "export default async function Jolt() { return {}; }\n",
     "vendor/jolt/jolt-physics.wasm": "wasm",
+    // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
+    "wasm/ozz.wasm": "wasm",
+    "wasm/recast.wasm": "wasm",
     // Files the exporter follows from the player's imports (added to the engine after this fixture was written).
     "profiler.js": "export const profiler = {};\n",
     "core/input.js": "export const input = {};\n",
@@ -162,6 +165,17 @@ test("export needs the Jolt build, and says how to get it", () => {
   assert.throws(
     () => exporter.exportGame({ projectRoot: gameProject(), dest: out, engineDir: engine, playerDir }),
     /jolt-physics\.js is missing[\s\S]*npm run desktop:ui/
+  );
+  assert.equal(existsSync(out), false);
+});
+
+test("export needs the WASM runtimes, and says how to get them", () => {
+  const engine = fakeEngine();
+  rmSync(join(engine, "wasm", "ozz.wasm"));
+  const out = join(tempDir("nowasm"), "build");
+  assert.throws(
+    () => exporter.exportGame({ projectRoot: gameProject(), dest: out, engineDir: engine, playerDir }),
+    /ozz\.wasm missing[\s\S]*npm run desktop:ui/
   );
   assert.equal(existsSync(out), false);
 });

@@ -166,6 +166,9 @@ test("the backend acceptance run passes every automated step and records the evi
     "render/quality-apply.js": "export function applyQuality() { return {}; }\n",
     "vendor/jolt/jolt-physics.js": "export default async function Jolt() { return {}; }\n",
     "vendor/jolt/jolt-physics.wasm": "wasm",
+    // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
+    "wasm/ozz.wasm": "wasm",
+    "wasm/recast.wasm": "wasm",
     // Ozz runtime modules imported by player.js (added for skinned animation support in export)
     "game/ozz/index.js": "export const OzzRuntime = {}; export const PlayAnimation = {};\n",
     "game/ozz/animation.js": "export class AnimationClip {} export class AnimationMixer {} export function sampleClip() {} export function blendPoses() {} export function buildSkinPalette() {};\n",

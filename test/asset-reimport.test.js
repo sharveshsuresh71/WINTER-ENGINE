@@ -68,6 +68,9 @@ function fakeEngine() {
   put("vendor/jolt/jolt-physics.js", `export default async function Jolt() { return {}; }\n`);
   put("vendor/jolt/jolt-physics.wasm", "wasm");
   put("vendor/gl-matrix/index.js", "export {};");
+  // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
+  put("wasm/ozz.wasm", "wasm");
+  put("wasm/recast.wasm", "wasm");
   // Ozz runtime modules imported by player.js for skinned animation in the exported player.
   put("game/ozz/index.js", `export const OzzRuntime = {}; export const PlayAnimation = {};\n`);
   put("game/ozz/animator.js", `export class OzzAnimator {};\n`);
