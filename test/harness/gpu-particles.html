@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>GPU particle harness</title></head>
+<body style="margin:0;background:#000">
+<script type="module">
+// Shared harness for the GPU particle browser tests: one canvas + WebGL2 context, column-major
+// mat4 helpers (the engine's layout), framebuffer measurement, and the compiled engine modules
+// under test. The tests drive everything from page.evaluate.
+const canvas = document.createElement("canvas");
+canvas.width = 256;
+canvas.height = 256;
+document.body.appendChild(canvas);
+const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
+if (!gl) throw new Error("WebGL2 is not available");
+// Without preventDefault the browser may skip webglcontextrestored on manual restores.
+canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+
+function perspective(fovY, aspect, near, far) {
+  const f = 1 / Math.tan(fovY / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+function translation(x, y, z) {
+  return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+}
+function mul(a, b) {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0;
+    for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    out[c * 4 + r] = s;
+  }
+  return out;
+}
+// Camera 6 m back on +Z looking at the origin: particles near the origin project near canvas centre.
+const VIEW_PROJECTION = mul(perspective(Math.PI / 4, 1, 0.1, 100), translation(0, 0, -6));
+
+function clear() {
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
+// Lit-pixel count, weighted centroid and spread (RMS radius around the centroid) in canvas pixels.
+// Spread grows as an emitted shell expands, which is how the tests measure motion over frames.
+function measure() {
+  const w = canvas.width, h = canvas.height;
+  const buf = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+  const pts = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const o = (y * w + x) * 4;
+    const lum = buf[o] + buf[o + 1] + buf[o + 2];
+    if (lum > 24) pts.push([x, y, lum]);
+  }
+  if (!pts.length) return { count: 0, cx: 0, cy: 0, spread: 0 };
+  let sx = 0, sy = 0, sum = 0;
+  for (const [x, y, lum] of pts) { sx += x * lum; sy += y * lum; sum += lum; }
+  const cx = sx / sum, cy = sy / sum;
+  let varSum = 0;
+  for (const [x, y, lum] of pts) varSum += lum * ((x - cx) * (x - cx) + (y - cy) * (y - cy));
+  return { count: pts.length, cx, cy, spread: Math.sqrt(varSum / sum) };
+}
+
+async function load() {
+  const [gp, pe, ren, cam] = await Promise.all([
+    import("/dist/render/gpu-particles.js"),
+    import("/dist/game/runtime/particles.js"),
+    import("/dist/render/renderer.js"),
+    import("/dist/render/camera.js"),
+  ]);
+  return {
+    GpuParticleSystem: gp.GpuParticleSystem,
+    PARTICLE_SHADERS: gp.PARTICLE_SHADERS,
+    ParticleEmitter: pe.ParticleEmitter,
+    Renderer: ren.Renderer,
+    PerspectiveCamera: cam.PerspectiveCamera,
+  };
+}
+
+window.lab = { canvas, gl, VIEW_PROJECTION, clear, measure, load };
+window.pageReady = true;
+</script>
+</body>
+</html>

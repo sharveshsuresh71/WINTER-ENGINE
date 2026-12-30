@@ -3,3 +3,4 @@
 export * from './noise.js';
 export * from './poisson.js';
 export * from './chunk-stream.js';
+export * from './streaming-world.js';

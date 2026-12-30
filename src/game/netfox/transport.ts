@@ -101,14 +101,19 @@ export class NetfoxClient<S, I> {
   private room: string;
   private playerId: string;
   private reconnecting = false;
+  private closedByUser = false;
   private reconnectDelay = 1000;
   private maxReconnectDelay = 30000;
   private listeners = new Map<string, Set<(msg: unknown) => void>>();
+  /** Messages sent while disconnected, flushed on the next open (bounded; oldest dropped first). */
+  private outbox: TransportMessage[] = [];
+  private wsFactory: ((url: string) => WebSocket) | null;
 
-  constructor(url: string, room: string, playerId: string) {
+  constructor(url: string, room: string, playerId: string, wsFactory?: (url: string) => WebSocket) {
     this.url = url;
     this.room = room;
     this.playerId = playerId;
+    this.wsFactory = wsFactory ?? null;
   }
 
   on<T>(type: string, handler: (msg: T) => void): () => void {
@@ -141,14 +146,18 @@ export class NetfoxClient<S, I> {
         return;
       }
 
-      this.ws = new WebSocket(this.url);
+      // The factory hook exists so tests (and fault-injection harnesses) can wrap the socket with
+      // latency/loss; production uses the global WebSocket.
+      this.ws = this.wsFactory ? this.wsFactory(this.url) : new WebSocket(this.url);
       this.ws.binaryType = "arraybuffer";
 
       this.ws.onopen = () => {
+        this.closedByUser = false;
         this.reconnecting = false;
         this.reconnectDelay = 1000;
-        // Send join message
+        // Send join message, then anything queued during the dropout.
         this.send({ type: "join", room: this.room, playerId: this.playerId });
+        this.flushOutbox();
         resolve();
       };
 
@@ -165,7 +174,8 @@ export class NetfoxClient<S, I> {
       this.ws.onclose = () => {
         this.ws = null;
         this.emit("close", undefined);
-        if (!this.reconnecting) this.scheduleReconnect();
+        // A deliberate disconnect() must stay disconnected; only unexpected drops reconnect.
+        if (!this.reconnecting && !this.closedByUser) this.scheduleReconnect();
       };
 
       this.ws.onerror = (err) => {
@@ -178,6 +188,7 @@ export class NetfoxClient<S, I> {
   }
 
   private scheduleReconnect(): void {
+    if (this.closedByUser) return;
     this.reconnecting = true;
     setTimeout(() => {
       this.connect().catch(() => this.scheduleReconnect());
@@ -188,7 +199,18 @@ export class NetfoxClient<S, I> {
   send(message: TransportMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(serializeMessage(message));
+      return;
     }
+    // Queue while disconnected (bounded; oldest dropped first) and flush on the next open, so
+    // inputs sent during a brief dropout are not silently lost.
+    this.outbox.push(message);
+    if (this.outbox.length > 256) this.outbox.splice(0, this.outbox.length - 256);
+  }
+
+  private flushOutbox(): void {
+    const pending = this.outbox;
+    this.outbox = [];
+    for (const message of pending) this.send(message);
   }
 
   sendInput(tick: number, input: I): void {
@@ -200,10 +222,13 @@ export class NetfoxClient<S, I> {
   }
 
   disconnect(): void {
+    this.closedByUser = true;
     this.reconnecting = false;
+    this.outbox.length = 0;
     if (this.ws) {
-      this.ws.close();
+      const ws = this.ws;
       this.ws = null;
+      ws.close();
     }
   }
 
@@ -236,11 +261,13 @@ export class NetfoxRelayServer<S, I> {
 
   constructor(private readonly createRoom: (roomId: string) => RelayRoomOptions<any, any>) {}
 
-  async start(port: number): Promise<void> {
-    return new Promise(async (resolve) => {
+  /** Starts listening and resolves with the actually bound port (0 asks the OS for an ephemeral one). */
+  async start(port: number): Promise<number> {
+    return new Promise((resolve, reject) => {
       // Dynamic import for ws package (Node.js only)
-      const { WebSocketServer } = await import("ws");
+      import("ws").then(({ WebSocketServer }) => {
       this.wss = new WebSocketServer({ port });
+      this.wss.on("error", reject);
 
       this.wss.on("connection", (ws: any, req: any) => {
         let clientId = "";
@@ -293,11 +320,19 @@ export class NetfoxRelayServer<S, I> {
         });
       });
 
-      this.wss.on("listening", () => resolve());
+      this.wss.on("listening", () => {
+        const address = this.wss.address();
+        resolve(address && typeof address === "object" ? address.port : port);
+      });
+      }).catch(reject);
     });
   }
 
   stop(): Promise<void> {
+    // Rooms run their own tick timers; stop them with the server so nothing keeps ticking or
+    // broadcasting after shutdown.
+    for (const room of this.rooms.values()) room.close();
+    this.rooms.clear();
     return new Promise((resolve) => {
       if (this.wss) {
         this.wss.close(() => resolve());
@@ -349,13 +384,15 @@ export class RelayRoom<S, I> {
     const client: RelayClient = { id: playerId, ws, playerId };
     this.clients.set(playerId, client);
 
-    // Send welcome message with current state
+    // Send welcome message with current state. The roster lists the clients actually connected to
+    // the room (the joiner included — it was added just above), not the session's configured
+    // player list: a late joiner needs to know who is really here.
     const welcome = {
       type: "welcome",
       playerId,
       tick: this.session.currentTick,
       state: this.session.currentState,
-      players: this.session["players"] as string[],
+      players: [...this.clients.keys()],
     };
     ws.send(serializeMessage(welcome));
 
@@ -378,11 +415,11 @@ export class RelayRoom<S, I> {
   }
 
   handleSync(playerId: string, tick: number): void {
-    const snapshot = this.session["history"].get(tick);
-    if (snapshot) {
+    const state = this.session.stateAt(tick);
+    if (state !== undefined) {
       const client = this.clients.get(playerId);
       if (client) {
-        client.ws.send(serializeMessage({ type: "snapshot", tick, state: snapshot }));
+        client.ws.send(serializeMessage({ type: "snapshot", tick, state }));
       }
     }
   }

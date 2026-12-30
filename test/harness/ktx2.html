@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>KTX2 test page</title></head>
+<body style="margin:0;background:#000">
+<script type="module">
+// Bare page for the KTX2 browser tests: one WebGL2 canvas; the tests drive module loading,
+// transcoding, texture upload and pixel readback from page.evaluate.
+const canvas = document.createElement("canvas");
+canvas.width = 256;
+canvas.height = 256;
+document.body.appendChild(canvas);
+const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
+if (!gl) throw new Error("WebGL2 is not available");
+window.lab = { canvas, gl };
+window.pageReady = true;
+</script>
+</body>
+</html>

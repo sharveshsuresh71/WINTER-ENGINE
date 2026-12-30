@@ -156,6 +156,7 @@ test("the backend acceptance run passes every automated step and records the evi
     "render/renderer.js": "export const a = 1;\n", "render/camera.js": "export const a = 1;\n", "render/gl.js": "export const a = 1;\n",
     "render/gltf.js": "export const a = 1;\n", "render/model.js": "export const a = 1;\n", "render/math.js": "export const a = 1;\n",
     "render/shadow.js": "export class DirectionalShadowMap {}\n", "render/demo.js": "export function lightViewProjection() { return null; }\n",
+    "render/ktx2.js": "export const a = 1;\n",
     "physics/world3d.js": 'import Jolt from "jolt-physics";\nexport async function createWorld3D() { return Jolt; }\n',
     "game/runtime/play-session.js": 'import { profiler } from "../../engine/profiler.js";\nexport const MAX_STEP_SECONDS = 0.05;\nexport class PlaySession {}\n',
     "engine/profiler.js": "export const profiler = {};\n",
@@ -169,6 +170,9 @@ test("the backend acceptance run passes every automated step and records the evi
     // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
     "wasm/ozz.wasm": "wasm",
     "wasm/recast.wasm": "wasm",
+    // The Basis Universal transcoder the KTX2 loader needs in the exported player.
+    "wasm/basis/basis_transcoder.js": "wasm",
+    "wasm/basis/basis_transcoder.wasm": "wasm",
     // Ozz runtime modules imported by player.js (added for skinned animation support in export)
     "game/ozz/index.js": "export const OzzRuntime = {}; export const PlayAnimation = {};\n",
     "game/ozz/animation.js": "export class AnimationClip {} export class AnimationMixer {} export function sampleClip() {} export function blendPoses() {} export function buildSkinPalette() {};\n",

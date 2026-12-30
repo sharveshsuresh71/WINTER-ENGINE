@@ -34,9 +34,11 @@ if (!existsSync(join(joltDist, "jolt-physics.js"))) {
 }
 cpSync(joltDist, join(ui, "engine/vendor/jolt"), { recursive: true, force: true });
 // The Ozz and Recast runtimes (app.js loads ./engine/wasm/ozz.wasm; Play loads the navmesh WASM
-// from ./engine/wasm/recast.wasm, and the game export ships both under engine/assets/wasm). They are
-// built into assets/wasm, not dist/, so copy them explicitly. Without them the editor's Play mode
-// fails to create the animation runtime and scenes with baked navmesh entities cannot start.
+// from ./engine/wasm/recast.wasm, and the game export ships both under engine/assets/wasm) plus the
+// Basis Universal transcoder folder (render/ktx2.ts loads ../wasm/basis/basis_transcoder.js|.wasm to
+// decode KTX2/BasisLZ textures). They are built/vendored into assets/wasm, not dist/, so copy them
+// explicitly. Without them the editor's Play mode fails to create the animation runtime, scenes with
+// baked navmesh entities cannot start, and KTX2 textures cannot be decoded.
 for (const name of ["ozz.wasm", "recast.wasm"]) {
   const from = join(root, "assets/wasm", name);
   if (!existsSync(from)) {
@@ -45,5 +47,14 @@ for (const name of ["ozz.wasm", "recast.wasm"]) {
   }
   mkdirSync(join(ui, "engine/wasm"), { recursive: true });
   copyFileSync(from, join(ui, "engine/wasm", name));
+}
+for (const name of ["basis_transcoder.js", "basis_transcoder.wasm", "LICENSE-basis.txt"]) {
+  const from = join(root, "assets/wasm/basis", name);
+  if (!existsSync(from)) {
+    console.error(`assets/wasm/basis/${name} is missing. It is required to decode KTX2 BasisLZ textures (Basis Universal transcoder).`);
+    process.exit(1);
+  }
+  mkdirSync(join(ui, "engine/wasm/basis"), { recursive: true });
+  copyFileSync(from, join(ui, "engine/wasm/basis", name));
 }
 console.log("desktop/ui is ready: compiled engine copied from dist/");

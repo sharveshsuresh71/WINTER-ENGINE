@@ -411,7 +411,10 @@ export class Renderer {
     this.assertAlive();
     if (this.lost || particles.length === 0 || !this.frameCamera) return 0;
     this.particleRenderer ??= new GpuParticleSystem(this.gl);
-    const calls = this.particleRenderer.draw(this.gl, this.frameCamera.viewProjection, options);
+    // The list IS the simulation (editor presets and the effects system run the deterministic CPU
+    // ParticleEmitter), so stream these exact particles through the sprite pass; running the
+    // system's own GPU simulation here would ignore the caller's particles and draw nothing.
+    const calls = this.particleRenderer.drawSnapshot(this.gl, particles, this.frameCamera.viewProjection, options);
     this.drawCallCount += calls;
     return calls;
   }

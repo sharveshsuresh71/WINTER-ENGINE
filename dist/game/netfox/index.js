@@ -33,6 +33,19 @@ export class InputBuffer {
             }
         }
     }
+    /**
+     * Drops PREDICTED frames at `tick` and later; confirmed frames are authoritative and stay.
+     * Rollback uses this so the re-simulation re-predicts from the confirmed inputs instead of
+     * replaying stale guesses from the abandoned timeline.
+     */
+    discardPredictedFrom(tick) {
+        for (const p of this.frames.values()) {
+            for (const [t, frame] of p) {
+                if (t >= tick && frame.predicted)
+                    p.delete(t);
+            }
+        }
+    }
 }
 export class SnapshotBuffer {
     constructor(capacity = 120) {
@@ -84,6 +97,18 @@ export class RollbackSession {
     get currentState() {
         return structuredClone(this.state);
     }
+    /** The most recent recorded snapshot; the relay server broadcasts this every tick. */
+    latest() {
+        return this.history.latest();
+    }
+    /** The state recorded at `tick`, for answering client sync requests. */
+    stateAt(tick) {
+        return this.history.get(tick);
+    }
+    /** The player ids this session accepts input from. */
+    getPlayerIds() {
+        return [...this.players];
+    }
     submitInput(player, tick, input) {
         if (!this.players.includes(player))
             throw new Error(`unknown player ${player}`);
@@ -108,6 +133,10 @@ export class RollbackSession {
         const base = this.history.get(from - 1);
         if (base === undefined)
             return;
+        // Predicted input frames at and after `from` belong to the abandoned timeline. Drop them so
+        // the re-simulation re-predicts from the confirmed inputs; keeping them made getOrPredict
+        // replay stale guesses and the resimulated state froze at the first confirmed tick.
+        this.inputs.discardPredictedFrom(from);
         this.state = base;
         this.tick = from - 1;
         while (this.tick < target)

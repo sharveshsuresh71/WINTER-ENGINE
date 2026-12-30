@@ -30,6 +30,7 @@ function fakeEngine(overrides = {}) {
     "render/renderer.js": "export const a = 1;\n",
     "render/camera.js": "export const a = 1;\n",
     "render/gl.js": "export const a = 1;\n",
+    "render/ktx2.js": "export const a = 1;\n",
     "render/gltf.js": "export const a = 1;\n",
     "render/model.js": "export const a = 1;\n",
     "render/math.js": "export const a = 1;\n",
@@ -43,6 +44,9 @@ function fakeEngine(overrides = {}) {
     // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
     "wasm/ozz.wasm": "wasm",
     "wasm/recast.wasm": "wasm",
+    // The Basis Universal transcoder the KTX2 loader needs in the exported player.
+    "wasm/basis/basis_transcoder.js": "wasm",
+    "wasm/basis/basis_transcoder.wasm": "wasm",
     // Files the exporter follows from the player's imports (added to the engine after this fixture was written).
     "profiler.js": "export const profiler = {};\n",
     "core/input.js": "export const input = {};\n",

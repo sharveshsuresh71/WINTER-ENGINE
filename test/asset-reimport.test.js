@@ -71,6 +71,9 @@ function fakeEngine() {
   // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
   put("wasm/ozz.wasm", "wasm");
   put("wasm/recast.wasm", "wasm");
+  // The Basis Universal transcoder the KTX2 loader needs in the exported player.
+  put("wasm/basis/basis_transcoder.js", "wasm");
+  put("wasm/basis/basis_transcoder.wasm", "wasm");
   // Ozz runtime modules imported by player.js for skinned animation in the exported player.
   put("game/ozz/index.js", `export const OzzRuntime = {}; export const PlayAnimation = {};\n`);
   put("game/ozz/animator.js", `export class OzzAnimator {};\n`);

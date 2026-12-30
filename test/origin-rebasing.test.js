@@ -119,3 +119,30 @@ test("listener cleanup via unsubscribe", () => {
   rebaser.rebase([20, 0, 0]);
   assert.equal(count, 1, "unsubscribed listener not called again");
 });
+
+test("200 repeated rebases keep world/local round trips exact and leak no listeners", () => {
+  const rebaser = new OriginRebaser();
+  let eventCount = 0;
+  const unsubscribe = rebaser.onRebaseEvent(() => { eventCount++; });
+  for (let i = 1; i <= 200; i++) {
+    rebaser.rebase([i * 1e6, 0, 0]); // origin walks out to 2e8
+    const w = [i * 1e6 + 5, 2, -3];
+    const rt = rebaser.localToWorld(rebaser.worldToLocal(w));
+    assert.ok(Math.abs(rt[0] - w[0]) < 1e-3, "round-trip drift at rebase " + i + ": " + rt[0] + " vs " + w[0]);
+    assert.equal(rt[1], w[1]);
+    assert.equal(rt[2], w[2]);
+    // The point of rebasing: local coordinates stay in the high-precision range near zero.
+    const loc = rebaser.worldToLocal(w);
+    assert.ok(Math.abs(loc[0] - 5) < 1e-3, "local x stays near the entity: " + loc[0]);
+  }
+  assert.equal(eventCount, 200, "every rebase notified the listener");
+  assert.equal(rebaser.rebaseCount, 200);
+  assert.deepEqual(rebaser.getOrigin(), [200e6, 0, 0]);
+  const saved = rebaser.serialize();
+  const restored = new OriginRebaser();
+  restored.deserialize(saved);
+  assert.deepEqual(restored.getOrigin(), rebaser.getOrigin(), "serialize/deserialize survives 200 rebases");
+  unsubscribe();
+  rebaser.rebase([201e6, 0, 0]);
+  assert.equal(eventCount, 200, "unsubscribed listener got no further events");
+});

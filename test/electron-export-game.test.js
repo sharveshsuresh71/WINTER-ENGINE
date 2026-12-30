@@ -52,6 +52,9 @@ function fakeEngine() {
   // The WASM runtimes the export requires from the compiled engine (see export-game.cjs).
   put("wasm/ozz.wasm", "wasm");
   put("wasm/recast.wasm", "wasm");
+  // The Basis Universal transcoder the KTX2 loader needs in the exported player.
+  put("wasm/basis/basis_transcoder.js", "wasm");
+  put("wasm/basis/basis_transcoder.wasm", "wasm");
   // Ozz runtime modules imported by player.js for skinned animation in the exported player.
   put("game/ozz/index.js", `export const OzzRuntime = {}; export const PlayAnimation = {};\n`);
   put("game/ozz/animator.js", `export class OzzAnimator {};\n`);
@@ -90,7 +93,7 @@ test("export copies the scene, every referenced asset, the engine and the player
   const root = gameProject();
   const out = join(tempDir("out"), "game-build");
   const result = exporter.exportGame({ projectRoot: root, dest: out, engineDir: fakeEngine(), playerDir: join(electronDir, "player") });
-  for (const f of ["game.json", "index.html", "player.js", "export-manifest.json", "scenes/main.scene.json", "assets/hero.glb", "assets/logo.png", "engine/render/renderer.js", "engine/physics/world3d.js", "engine/game/runtime/play-session.js", "engine/engine/profiler.js", "engine/vendor/jolt/jolt-physics.wasm", "engine/assets/wasm/ozz.wasm", "engine/assets/wasm/recast.wasm"]) {
+  for (const f of ["game.json", "index.html", "player.js", "export-manifest.json", "scenes/main.scene.json", "assets/hero.glb", "assets/logo.png", "engine/render/renderer.js", "engine/physics/world3d.js", "engine/game/runtime/play-session.js", "engine/engine/profiler.js", "engine/vendor/jolt/jolt-physics.wasm", "engine/assets/wasm/ozz.wasm", "engine/assets/wasm/recast.wasm", "engine/assets/wasm/basis/basis_transcoder.js", "engine/assets/wasm/basis/basis_transcoder.wasm"]) {
     assert.ok(result.files.includes(f), `missing from export list: ${f}`);
     assert.ok(existsSync(join(out, f)), `missing on disk: ${f}`);
   }
