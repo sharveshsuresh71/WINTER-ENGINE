@@ -7,6 +7,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript" };
@@ -29,15 +30,12 @@ async function launchBrowser() {
 }
 
 test("demo applies each quality tier to shadows, LOD, grass and particles", { timeout: 600000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
+  const page = await newPage();
   await page.setViewport({ width: 640, height: 400, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e.message)));
-  await page.goto(`http://127.0.0.1:${port}/test/harness/demo.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/harness/demo.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.demoReady === true", { timeout: 180000 });
   const startErr = await page.evaluate(() => window.demoError);
   assert.equal(startErr, undefined, startErr);

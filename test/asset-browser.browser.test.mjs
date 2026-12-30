@@ -12,6 +12,7 @@ import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
 import { insideDir } from "./harness/inside.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = join(root, "desktop", "ui");
@@ -106,14 +107,12 @@ function serve() {
 
 async function openPanel(t) {
   const tree = await describeAssets();
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
+  const page = await newPage();
   await page.setViewport({ width: 1400, height: 900 });
   const diag = trackPage(page);
   await page.evaluateOnNewDocument(bridgeMock(tree));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterAssets !== undefined && window.winterEditor !== undefined, { timeout: 60000 });
   // Open the project through the editor's own Open button, so the editor's state matches what the panel shows.
   await page.evaluate(() => { window.__dialogResult = { canceled: false, filePaths: ["/proj"] }; });

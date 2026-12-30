@@ -166,6 +166,25 @@ test("the backend acceptance run passes every automated step and records the evi
     "render/quality-apply.js": "export function applyQuality() { return {}; }\n",
     "vendor/jolt/jolt-physics.js": "export default async function Jolt() { return {}; }\n",
     "vendor/jolt/jolt-physics.wasm": "wasm",
+    // Ozz runtime modules imported by player.js (added for skinned animation support in export)
+    "game/ozz/index.js": "export const OzzRuntime = {}; export const PlayAnimation = {};\n",
+    "game/ozz/animation.js": "export class AnimationClip {} export class AnimationMixer {} export function sampleClip() {} export function blendPoses() {} export function buildSkinPalette() {};\n",
+    "game/ozz/character-animator.js": "export class CharacterAnimator {};\n",
+    "game/ozz/script-runtime.js": "export const scriptRuntime = {};\n",
+    "game/ozz/animation-state-machine.js": "export class AnimationStateMachine {};\n",
+    "game/ozz/ik.js": "export function solveTwoBoneIK() {};\n",
+    "game/ozz/script-sandbox-protocol.js": "export const scriptSandboxProtocol = {};\n",
+    "game/ozz/joint-map.js": "export const jointMap = {};\n",
+    "game/ozz/ozz.js": "export const ozz = {};\n",
+    "game/ozz/play-animation.js": "export class PlayAnimation {};\n",
+    "game/ozz/playback.js": "export class Playback {};\n",
+    "game/ozz/retarget.js": "export function buildRetargetMap() {};\n",
+    "game/ozz/skeleton-archive.js": "export function skeletonArchive() {};\n",
+    // Particle runtime module imported by player.js
+    "game/runtime/particles.js": "export interface Particle { position:[number,number,number]; velocity:[number,number,number]; age:number; lifetime:number; size:number; }\nexport interface ParticleEmitterOptions { rate:number; lifetime:[number,number]; speed:[number,number]; gravity?:[number,number,number]; maxParticles?:number; seed?:number; }\nexport class ParticleEmitter { constructor(opts) {} burst() {} update() {} clear() {} get particles() { return []; } }\n",
+    // Gameplay modules imported by character-animator.js
+    "game/gameplay/locomotion-states.js": "export class LocomotionMachine {};\n",
+    "game/gameplay/character-controller.js": "export class CharacterController {};\n",
   };
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(dirname(join(engine, f)), { recursive: true });

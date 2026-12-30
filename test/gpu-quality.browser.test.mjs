@@ -12,6 +12,7 @@ import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
 import { insideDir } from "./harness/inside.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript" };
@@ -32,13 +33,11 @@ function serve() {
 }
 
 async function open(t) {
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
+  const page = await newPage();
   await page.setViewport({ width: 300, height: 300 });
   const diag = trackPage(page);
-  await page.goto(`http://127.0.0.1:${server.address().port}/test/harness/quality.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/harness/quality.html`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "quality harness did not start", () => window.qualityReady === true, { timeout: 60000 });
   return { page, diag };
 }

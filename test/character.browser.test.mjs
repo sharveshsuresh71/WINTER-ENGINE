@@ -10,6 +10,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".glb": "model/gltf-binary", ".wasm": "application/wasm", ".ozz": "application/octet-stream" };
@@ -45,18 +46,15 @@ function compare(a, b, tol = 8) {
 }
 
 test("CesiumMan renders: bind pose matches the unskinned mesh, the animation moves, pause and resume work", { timeout: 400000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
 
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.setViewport({ width: 640, height: 480, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
-  await page.goto(`http://127.0.0.1:${port}/examples/character/index.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/examples/character/index.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.winterReady === true", { timeout: 300000 });
 
   const stats = await page.evaluate(() => window.character.stats());

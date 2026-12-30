@@ -15,6 +15,8 @@ import type { Mat4 } from "./math.js";
 export interface PostSettings {
   bloom: boolean;
   ssao: boolean;
+  /** Tone mapping mode: 0 = none, 1 = reinhard, 2 = aces. Default 2. */
+  tonemapMode?: number;
   /** Linear exposure multiplier applied before tone mapping. Default 1. */
   exposure?: number;
   /** Bloom add-back strength. Default 0.6. */
@@ -154,16 +156,23 @@ uniform float uAoStrength;
 uniform float uUseBloom;
 uniform float uBloomStrength;
 uniform float uExposure;
+uniform float uTonemapMode;  // 0 = none, 1 = reinhard, 2 = aces
 out vec4 outColor;
 vec3 aces(vec3 x) {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+vec3 reinhard(vec3 x) {
+  return x / (1.0 + x);
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / uSize;
   vec3 c = texture(uScene, uv).rgb;
   if (uUseAo > 0.5) c *= mix(1.0, texture(uAo, uv).r, uAoStrength);
   if (uUseBloom > 0.5) c += texture(uBloom, uv).rgb * uBloomStrength;
-  c = aces(c * uExposure);
+  c *= uExposure;
+  if (uTonemapMode == 1.0) c = reinhard(c);
+  else if (uTonemapMode == 2.0) c = aces(c);
+  // mode 0 = none: no tone mapping applied
   outColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
 }`;
 
@@ -269,7 +278,7 @@ export class PostProcess {
     this.aoBlurLoc = locate(gl, this.aoBlurProg, ["uSrc", "uSize", "uTexel"]);
     this.brightLoc = locate(gl, this.brightProg, ["uSrc", "uSize", "uTexel", "uThreshold"]);
     this.blurLoc = locate(gl, this.blurProg, ["uSrc", "uSize", "uDir"]);
-    this.compositeLoc = locate(gl, this.compositeProg, ["uScene", "uAo", "uBloom", "uSize", "uUseAo", "uAoStrength", "uUseBloom", "uBloomStrength", "uExposure"]);
+    this.compositeLoc = locate(gl, this.compositeProg, ["uScene", "uAo", "uBloom", "uSize", "uUseAo", "uAoStrength", "uUseBloom", "uBloomStrength", "uExposure", "uTonemapMode"]);
   }
 
   /** Makes the scene target match the canvas size, then binds it for drawing. */
@@ -368,6 +377,7 @@ export class PostProcess {
       gl.uniform1f(this.compositeLoc.uUseBloom, s.bloom ? 1 : 0);
       gl.uniform1f(this.compositeLoc.uBloomStrength, s.bloomStrength ?? 0.6);
       gl.uniform1f(this.compositeLoc.uExposure, s.exposure ?? 1);
+    gl.uniform1f(this.compositeLoc.uTonemapMode, s.tonemapMode ?? 0);
     }, w, h);
 
     gl.bindVertexArray(null);

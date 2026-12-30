@@ -9,6 +9,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
@@ -34,18 +35,15 @@ async function launchBrowser() {
 }
 
 test("engine lifecycle in the browser: loop runs physics, stop halts it, destroy releases everything", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
 
-  const page = await browser.newPage();
+  const page = await newPage();
   await page.setViewport({ width: 480, height: 320, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
-  await page.goto(`http://127.0.0.1:${port}/examples/third-person/index.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/examples/third-person/index.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
 
   // The engine owns the loop: it is running right after load, and physics settles inside it.

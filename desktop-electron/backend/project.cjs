@@ -158,6 +158,33 @@ function validateTerrain(e) {
   }
 }
 
+// Port of validate_navmesh. A navmesh entity stores baked Recast/Detour navmesh data as base64
+// (exported via NavMesh.export()). It is static level geometry used for pathfinding and crowd
+// navigation; it has no transform and no body.
+function validateNavmesh(e) {
+  if (!e.navmesh) return;
+  const n = e.navmesh;
+  const bad = (m) => {
+    throw invalid(`entity ${e.id} navmesh: ${m}`);
+  };
+  if (typeof n.data !== "string") bad("data must be a base64 string");
+  try {
+    const bytes = Buffer.from(n.data, "base64");
+    if (bytes.length < 1) bad("data decodes to zero bytes");
+  } catch {
+    bad("data is not valid base64");
+  }
+  if (n.cellSize !== undefined && (!isFiniteNum(n.cellSize) || n.cellSize <= 0)) {
+    bad("cellSize must be a finite number above 0");
+  }
+  if (n.agentHeight !== undefined && (!isFiniteNum(n.agentHeight) || n.agentHeight <= 0)) {
+    bad("agentHeight must be a finite number above 0");
+  }
+  if (n.agentRadius !== undefined && (!isFiniteNum(n.agentRadius) || n.agentRadius <= 0)) {
+    bad("agentRadius must be a finite number above 0");
+  }
+}
+
 // Port of validate_animation.
 function validateAnimation(e) {
   if (!e.animation) return;
@@ -224,6 +251,7 @@ function validateScene(scene) {
     validatePhysics(e);
     validateConstraint(e);
     validateTerrain(e);
+    validateNavmesh(e);
     validateAnimation(e);
     validateTexture(e);
     if (typeof e.name !== "string" || e.name.trim() === "" || e.name.length > 128) {

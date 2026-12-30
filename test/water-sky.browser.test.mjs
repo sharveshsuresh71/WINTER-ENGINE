@@ -9,6 +9,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript" };
@@ -32,13 +33,11 @@ async function launchBrowser() {
 }
 
 test("Gerstner ocean and cloud layer compile and draw in WebGL 2", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
+  const page = await newPage();
   const pageErrors = [];
   page.on("pageerror", e => pageErrors.push(e.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}/test/fixtures/water-sky.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/fixtures/water-sky.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction(() => window.__result !== undefined, { timeout: 300000 });
   const r = await page.evaluate(() => window.__result);
   assert.deepEqual(pageErrors, [], "no page errors");

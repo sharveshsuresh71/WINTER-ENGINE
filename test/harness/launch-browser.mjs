@@ -41,12 +41,20 @@ export async function launchChrome(puppeteer) {
   const bundledArgs = usingBundled ? (await import("@sparticuz/chromium")).default.args : [];
   // Chrome refuses to start as root without --no-sandbox. CI runners and normal users are not root.
   const root = typeof process.getuid === "function" && process.getuid() === 0;
+  // Each launch gets its own user data dir so concurrent instances (--test-concurrency) do not
+  // collide on the default profile, locks, or remote-debugging port.
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const userDataDir = mkdtempSync(join(tmpdir(), "winter-chrome-"));
   const args = [
     ...bundledArgs,
     ...(root ? ["--no-sandbox"] : []),
+    `--user-data-dir=${userDataDir}`,
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
     "--ignore-gpu-blocklist",
+    "--disable-dev-shm-usage",
   ];
   try {
     return await lib.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });

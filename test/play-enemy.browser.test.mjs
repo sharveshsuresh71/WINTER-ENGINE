@@ -11,6 +11,7 @@ import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { insideDir } from "./harness/inside.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = join(root, "desktop", "ui");
@@ -85,15 +86,12 @@ async function launchBrowser() {
 }
 
 async function openEditor(t, sceneJson) {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
+  const page = await newPage();
   const diag = trackPage(page);
   const errors = diag.errors;
   await page.evaluateOnNewDocument(tauriMock(sceneJson));
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
   page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push("console: " + m.text()); });
   await page.click("#btnOpen");

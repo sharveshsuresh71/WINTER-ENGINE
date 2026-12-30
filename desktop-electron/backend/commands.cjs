@@ -12,6 +12,7 @@ const assetWorkflow = require("./asset-workflow.cjs");
 const gameplayState = require("./gameplay-state.cjs");
 const scriptSandbox = require("./script-sandbox.cjs");
 const terrain = require("./terrain.cjs");
+const navmesh = require("./navmesh.cjs");
 const debugPanel = require("./debug-panel.cjs");
 const { requirePath } = require("./sanitize.cjs");
 
@@ -58,6 +59,7 @@ const PATH_ARGS = {
   terrain_add: ["path"],
   terrain_edit: ["path"],
   terrain_build: ["path"],
+  navmesh_bake: ["path"],
   session_begin: ["path"],
   session_touch: ["path"],
   session_end: ["path"],
@@ -156,6 +158,12 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       if (!e || !e.terrain) throw new Error(`entity ${entity} is not terrain`);
       const built = terrain.buildTerrain(e.terrain);
       return { resolution: built.resolution, heights: Array.from(built.heights), materials: Array.from(built.materials) };
+    },
+    navmesh_bake: async ({ path: root, scene: scenePath, entity: entityId, sources, params }) => {
+      if (!entityId) throw new Error("navmesh_bake requires an entity id");
+      if (!params) throw new Error("navmesh_bake requires bake parameters");
+      const result = await navmesh.bakeNavmesh({ path: root, scene: scenePath, entity: entityId, sources, params });
+      return result;
     },
     diagnostics_snapshot: () => { if (!diagnostics) throw new Error("diagnostics are not configured"); return debugSnapshot(); },
     diagnostics_timing: ({ label, ms }) => { debugTimings().record(text(label, "label", 120), Number(ms)); return true; },

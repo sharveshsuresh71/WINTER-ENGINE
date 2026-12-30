@@ -12,6 +12,112 @@ export const LAYER_CHARACTER = 2; // CharacterVirtual controllers (not rigid bod
 export const LAYER_GHOST = 3; // bodies that rigid bodies hit but characters pass through
 const OBJECT_LAYERS = 4;
 const BP_LAYERS = 2; // broadphase 0 = non-moving, 1 = moving
+const MATERIALS = 4;
+const EDIT_TYPES = ["raise", "smooth", "flatten", "paint"];
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const fail = (msg) => { throw new Error(msg); };
+// Integer hash to [0, 1). Same inputs always give the same value.
+function hash(seed, x, z) {
+    let h = (Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + Math.imul(seed | 0, 1442695041)) >>> 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+// Smooth value noise in [0, 1].
+function noise(seed, x, z) {
+    const x0 = Math.floor(x), z0 = Math.floor(z);
+    const tx = x - x0, tz = z - z0;
+    const sx = tx * tx * (3 - 2 * tx), sz = tz * tz * (3 - 2 * tz);
+    const a = hash(seed, x0, z0), b = hash(seed, x0 + 1, z0);
+    const c = hash(seed, x0, z0 + 1), d = hash(seed + 1, x0 + 1, z0 + 1);
+    return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sz;
+}
+// Checks a terrain definition.
+function checkDef(def) {
+    if (!def || typeof def !== "object")
+        fail("terrain must be an object");
+    if (!Array.isArray(def.size) || def.size.length !== 2 || !def.size.every((v) => isNum(v) && v > 0 && v <= 2000))
+        fail("terrain size must be two numbers between 0 and 2000 metres");
+    if (!Number.isInteger(def.resolution) || def.resolution < 2 || def.resolution > 256)
+        fail(`terrain resolution must be a whole number from 2 to 256`);
+    if (!isNum(def.height) || def.height < 0 || def.height > 500)
+        fail("terrain height must be between 0 and 500 metres");
+    if (def.seed !== undefined && (!Number.isInteger(def.seed) || def.seed < 0))
+        fail("terrain seed must be a whole number, zero or more");
+    return def;
+}
+// Checks one edit against the terrain it applies to.
+function checkEdit(def, edit) {
+    if (!edit || typeof edit !== "object")
+        fail("an edit must be an object");
+    if (!EDIT_TYPES.includes(edit.type))
+        fail(`edit type must be one of ${EDIT_TYPES.join(", ")}`);
+    const [sx, sz] = def.size;
+    if (!isNum(edit.x) || edit.x < 0 || edit.x > sx)
+        fail("edit x must be inside the terrain");
+    if (!isNum(edit.z) || edit.z < 0 || edit.z > sz)
+        fail("edit z must be inside the terrain");
+    const maxRadius = Math.max(sx, sz) / 2;
+    if (!isNum(edit.radius) || edit.radius <= 0 || edit.radius > maxRadius)
+        fail(`edit radius must be above 0 and at most ${maxRadius} metres`);
+    if (edit.type === "raise" || edit.type === "flatten") {
+        if (!isNum(edit.amount) || Math.abs(edit.amount) > def.height)
+            fail("edit amount must be within the terrain height");
+    }
+    if (edit.type === "paint") {
+        if (!Number.isInteger(edit.material) || edit.material < 0 || edit.material >= MATERIALS)
+            fail(`material must be a whole number from 0 to ${MATERIALS - 1}`);
+    }
+    return edit;
+}
+// Builds the heightfield description for a terrain definition. Heights are row-major
+// (index = z * sampleCount + x), in metres, with every stored edit applied in order. The grid is
+// centred on x/z = 0; the caller places it via `position`. This is the single source of truth for
+// turning a scene terrain definition into a Jolt heightfield collider, used by PlaySession so the
+// runtime collider matches the authored terrain exactly.
+export function buildTerrainHeightField(def) {
+    checkDef(def);
+    const n = def.resolution;
+    const seed = def.seed ?? 0;
+    const heights = new Float32Array(n * n);
+    const scale = 3 / (n - 1);
+    for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++) {
+            heights[j * n + i] = def.height * (0.6 * noise(seed, i * scale, j * scale) + 0.4 * noise(seed + 7, i * scale * 2.1, j * scale * 2.1));
+        }
+    const cell = (i) => (i / (n - 1)) * def.size[0];
+    const cellZ = (j) => (j / (n - 1)) * def.size[1];
+    for (const edit of def.edits ?? []) {
+        const { type, x, z, radius, amount = 0 } = checkEdit(def, edit);
+        for (let j = 0; j < n; j++)
+            for (let i = 0; i < n; i++) {
+                const dx = cell(i) - x, dz = cellZ(j) - z;
+                const d = Math.hypot(dx, dz);
+                if (d > radius)
+                    continue;
+                const w = 1 - d / radius;
+                const k = j * n + i;
+                if (type === "raise")
+                    heights[k] = Math.min(def.height, Math.max(0, heights[k] + amount * w));
+                else if (type === "flatten")
+                    heights[k] = heights[k] + (amount - heights[k]) * w;
+                else if (type === "smooth") {
+                    let sum = 0, cnt = 0;
+                    for (let oj = -1; oj <= 1; oj++)
+                        for (let oi = -1; oi <= 1; oi++) {
+                            const ii = i + oi, jj = j + oj;
+                            if (ii < 0 || jj < 0 || ii >= n || jj >= n)
+                                continue;
+                            sum += heights[jj * n + ii];
+                            cnt++;
+                        }
+                    heights[k] = heights[k] + (sum / cnt - heights[k]) * w;
+                }
+                // paint only changes materials, not heights, so the heightfield is unaffected.
+            }
+    }
+    const cellSize = (def.size[0] > 0 && n > 1) ? def.size[0] / (n - 1) : 1;
+    return { heights, sampleCount: n, cellSize, position: [0, 0, 0] };
+}
 /** Events the game must not lose: a missed landing or takeoff leaves gameplay state wrong. */
 const CRITICAL_EVENT_TYPES = new Set(["characterLanded", "characterLeftGround"]);
 /**

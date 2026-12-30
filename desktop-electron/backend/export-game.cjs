@@ -31,6 +31,9 @@ const PLAYER_FILES = ["index.html", "player.js", "controls.js", "runtime.js", "t
 const isBinaryPlayerFile = (f) => f.endsWith(".png");
 const MANIFEST_FILE = "export-manifest.json";
 const BARE_IMPORTS_OK = new Set(Object.keys(IMPORT_MAP));
+// Ozz WASM runtime is required for skinned animation in the exported player. It is not referenced
+// by any scene entity (unlike .ozz skeleton/clip files), so it must be copied explicitly.
+const OZZ_WASM = "assets/wasm/ozz.wasm";
 
 // Every project-relative path a scene points at.
 function referencedAssets(scene) {
@@ -270,6 +273,9 @@ function exportGame({ projectRoot, dest, engineDir, playerDir }) {
     const bytes = name.endsWith(".js") ? stripNodeImports(fs.readFileSync(from, "utf8")) : fs.readFileSync(from);
     out.write(key, bytes);
   }
+  // Ozz WASM runtime is required for skinned animation in the exported player.
+  const ozzPath = path.join(projectRoot, OZZ_WASM);
+  if (fs.existsSync(ozzPath)) out.write(`engine/${OZZ_WASM}`, fs.readFileSync(ozzPath));
   for (const f of PLAYER_FILES) out.write(f, pagePlayer[f]);
   // The scene's visual settings are checked here, so a bad value stops the export rather than the player.
   const env = environment.normalizeEnvironment(scene.environment ?? {});

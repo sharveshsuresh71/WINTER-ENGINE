@@ -9,6 +9,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript" };
@@ -31,15 +32,12 @@ function serve() {
 }
 
 async function withLab(t, fn) {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
+  const page = await newPage();
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  await page.goto(`http://127.0.0.1:${port}/test/harness/pixels.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/harness/pixels.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.labReady === true", { timeout: 120000 });
   const result = await page.evaluate(fn);
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);

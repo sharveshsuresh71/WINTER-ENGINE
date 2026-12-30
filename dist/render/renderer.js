@@ -6,7 +6,7 @@ import { normalize } from "./math.js";
 import { aabbInFrustum } from "./camera.js";
 import { createProgram } from "./gl.js";
 import { PostProcess } from "./post.js";
-import { GpuParticleRenderer } from "./gpu-particles.js";
+import { GpuParticleSystem } from "./gpu-particles.js";
 const VERTEX_SHADER = `#version 300 es
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
@@ -375,8 +375,8 @@ export class Renderer {
         this.assertAlive();
         if (this.lost || particles.length === 0 || !this.frameCamera)
             return 0;
-        this.particleRenderer ??= new GpuParticleRenderer(this.gl);
-        const calls = this.particleRenderer.draw(particles, this.frameCamera.viewProjection, options);
+        this.particleRenderer ??= new GpuParticleSystem(this.gl);
+        const calls = this.particleRenderer.draw(this.gl, this.frameCamera.viewProjection, options);
         this.drawCallCount += calls;
         return calls;
     }

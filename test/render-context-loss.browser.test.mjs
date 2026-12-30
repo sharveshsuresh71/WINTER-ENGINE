@@ -9,6 +9,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { closeBrowser, closeServer } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm" };
@@ -30,18 +31,24 @@ before(async () => {
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await launchChrome(puppeteer);
+  try {
+    browser = await launchChrome(puppeteer);
+  } catch (err) {
+    try { await closeServer(server); } catch { /* best effort */ }
+    throw err;
+  }
   page = await browser.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.errors = errors;
-  await page.goto(`${origin}/test/harness/context-loss.html`, { waitUntil: "load" });
+  await page.goto(`${origin}/test/harness/context-loss.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.ready === true", { timeout: 60000 });
 });
 
 after(async () => {
-  await browser?.close();
-  server?.close();
+  try { await page.close().catch(() => {}); } catch { /* best effort */ }
+  try { await closeBrowser(browser); } catch { /* best effort */ }
+  try { await closeServer(server); } catch { /* best effort */ }
 });
 
 test("a drawn frame has pixels, the renderer reports it is not lost", async () => {

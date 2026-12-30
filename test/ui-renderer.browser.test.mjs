@@ -11,6 +11,7 @@ import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
 import { insideDir } from "./harness/inside.mjs";
+import { serveAndLaunch, closeServer } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".fnt": "text/plain", ".png": "image/png" };
@@ -31,12 +32,14 @@ function serve() {
 }
 
 async function open(t) {
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
   const page = await browser.newPage();
   const diag = trackPage(page);
-  await page.goto(`http://127.0.0.1:${server.address().port}/test/harness/ui.html`, { waitUntil: "load" });
+  // Explicit page close on test completion so pages never leak across tests.
+  t.after(async () => {
+    try { await page.close().catch(() => {}); } catch { /* best effort */ }
+  });
+  await page.goto(`http://127.0.0.1:${port}/test/harness/ui.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await waitOrExplain(page, diag, "UI harness did not start", () => window.uiReady === true, { timeout: 60000 });
   assert.equal(await page.evaluate(() => window.uiHarness.ok), true, "WebGL 2 is available");
   return { page, diag, server };

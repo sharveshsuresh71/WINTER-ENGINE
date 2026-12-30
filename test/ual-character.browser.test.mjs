@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".glb": "model/gltf-binary" };
@@ -34,18 +35,21 @@ function serve() {
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 test("UAL character in Chromium: frames differ, and the poses are correct", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
   const page = await browser.newPage();
   await page.setViewport({ width: 640, height: 480, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  // Explicit page close on test completion so pages never leak across tests.
+  t.after(async () => {
+    try { await page.close().catch(() => {}); } catch { /* best effort */ }
+  });
 
-  await page.goto(`http://127.0.0.1:${server.address().port}/examples/ual-character/index.html`, { waitUntil: "load" });
-  await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
-  await page.waitForFunction("window.ual && window.ual.state() !== null", { timeout: 180000 });
+  await page.goto(`http://127.0.0.1:${port}/examples/ual-character/index.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
+  // Reduced from 180s: the page loads Ozz WASM + glb + ozz assets. 60s is ample on CI.
+  await page.waitForFunction("window.winterReady === true", { timeout: 60000 });
+  await page.waitForFunction("window.ual && window.ual.state() !== null", { timeout: 60000 });
 
   const info = await page.evaluate(() => ({ joints: window.ual.joints, clips: window.ual.clips }));
   assert.equal(info.joints, 53, "53-joint skeleton");

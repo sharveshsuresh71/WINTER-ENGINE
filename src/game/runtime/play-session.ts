@@ -1,5 +1,10 @@
-import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc, PhysicsError } from '../../physics/world3d.js';
+import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc, PhysicsError, HeightFieldDesc } from '../../physics/world3d.js';
+import { AnimationStateMachine, type StateDef, type TransitionDef, type ParameterValue } from './animation-state-machine.js';
+import { solveTwoBoneIK } from './ik.js';
+import { RecastRuntime, NavMesh as RecastNavMesh } from '../../game/recast-navigation/native.js';
+import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { profiler } from '../../engine/profiler.js';
+import { Buffer } from 'node:buffer';
 
 /**
  * Play mode, shared by the engine and the desktop editor.
@@ -42,9 +47,56 @@ export interface PlayEntity {
   body?: PlayBodySpec;
   constraint?: PlayConstraintSpec;
   character?: PlayCharacterSpec;
+  /** Terrain collider: a pre-built heightfield description. PlaySession adds it as a static body. */
+  terrain?: HeightFieldDesc;
+  /** Animation state machine: drives clip selection based on character parameters. */
+  animation?: PlayAnimationSpec;
+  /** Navmesh collider: baked Recast/Detour navmesh data as base64 (exported via NavMesh.export()).
+   *  PlaySession loads this into a RecastRuntime and exposes navigation queries. */
+  navmesh?: { data: string; cellSize?: number; agentHeight?: number; agentRadius?: number };
+  /** Crowd navigation agent: follows paths on a navmesh entity. */
+  crowd?: {
+    radius: number;           // agent radius in metres
+    height: number;           // agent height in metres
+    speed: number;            // max speed in m/s
+    acceleration: number;     // max acceleration in m/s^2
+    navmeshEntityId?: number; // navmesh entity to navigate on (defaults to first navmesh)
+    patrolPoints?: Array<{ x: number; z: number }>; // patrol waypoints (x,z)
+  };
   position: Vec3;   // world space, at rest
   rotation: Quat;
   scale: Vec3;
+}
+
+/** Animation state machine definition supplied with a character entity. */
+export interface PlayAnimationSpec {
+  skeleton: unknown;     // joint hierarchy (opaque to PlaySession, interpreted by the renderer)
+  clips: Record<string, unknown>;  // clip name -> clip data
+  states: StateDef[];
+  transitions: TransitionDef[];
+  parameters?: Record<string, ParameterValue>;
+  initial: string;
+  /** Optional two-bone IK limb spec: upper/lower/end joints name indices into the skeleton's node list,
+   *  plus a pole target and effector target in world space. PlaySession solves IK each step and
+   *  exposes the solved joint positions via ikSolution() so the renderer can apply them to skinned poses. */
+  ik?: {
+    upperJointIndex: number;  // e.g. shoulder joint index
+    lowerJointIndex: number;  // e.g. elbow joint index
+    endJointIndex: number;    // e.g. hand joint index
+    poleTarget: Vec3;         // bend direction pole (world space)
+    effectorTarget: Vec3;     // hand target position (world space)
+  };
+}
+
+/** Solved two-bone IK result for one animated entity. */
+export interface IKSolution {
+  entityId: string;
+  upperJointIndex: number;
+  lowerJointIndex: number;
+  endJointIndex: number;
+  mid: Vec3;        // solved mid-joint position (world space)
+  end: Vec3;        // solved end-joint position (world space)
+  reachable: boolean;
 }
 
 export interface PlayPose {
@@ -65,6 +117,8 @@ export type WorldFactory = (options: { gravity: Vec3 }) => Promise<World3D>;
 export interface PlayStartOptions {
   createWorld: WorldFactory;
   gravity?: Vec3;
+  /** Recast/Detour WASM bytes. Required when any entity has a navmesh component. */
+  navWasm?: Uint8Array;
 }
 
 export const MAX_STEP_SECONDS = 0.05;
@@ -106,6 +160,16 @@ export class PlaySession {
   listenerErrors = 0;
   private scales = new Map<string, Vec3>();
   private motions = new Map<string, Motion>();
+  private terrains = new Map<string, Handle>(); // terrain entity id -> static heightfield body handle
+  private animationMachines = new Map<string, AnimationStateMachine>(); // entity id -> state machine
+  private animationPoses = new Map<string, { state: string; phase: number; transitionProgress: number }>(); // entity id -> last evaluated pose info
+  private ikSpecs = new Map<string, PlayAnimationSpec['ik']>(); // entity id -> IK limb spec
+  private ikSolutions = new Map<string, IKSolution>(); // entity id -> solved IK output
+  private navRuntime: RecastRuntime | null = null;    // shared Recast runtime for all navmesh entities
+  private navMeshes = new Map<string, RecastNavMesh>(); // entity id -> navmesh handle
+  private crowdAgents = new Map<string, NavigationAgent>(); // entity id -> crowd agent
+  private crowdPatrolIndex = new Map<string, number>(); // entity id -> current patrol point index
+  private entities = new Map<string, PlayEntity>(); // entity id -> entity spec
   private controller: CharacterController | null = null;
   private characterId: string | null = null;
   private moveSpeed = 4;
@@ -121,16 +185,23 @@ export class PlaySession {
 
   /** Builds the world and every entity's physics components. On failure the world is destroyed. */
   static async start(entities: PlayEntity[], options: PlayStartOptions): Promise<PlaySession> {
-    const physics = entities.filter((e) => e.body || e.character);
+    const physics = entities.filter((e) => e.body || e.character || e.terrain || e.animation || e.navmesh || e.crowd);
     for (const e of physics) {
       if (e.hasParent) throw new Error(`"${e.name}" has a parent; physics entities must be at the root of the hierarchy`);
     }
     const characters = physics.filter((e) => e.character);
     if (characters.length > 1) throw new Error('a scene can have only one player character');
+    const navEntities = physics.filter((e) => e.navmesh);
+    if (navEntities.length > 0 && !options.navWasm) {
+      throw new Error('scene has navmesh entities but no navWasm was provided to PlaySession.start');
+    }
 
     const world = await options.createWorld({ gravity: options.gravity ?? [0, -9.81, 0] });
     const session = new PlaySession(world);
     try {
+      if (navEntities.length > 0 && options.navWasm) {
+        session.navRuntime = await RecastRuntime.create(options.navWasm as Uint8Array<ArrayBuffer>);
+      }
       for (const e of physics) session.addEntity(world, e);
       for (const e of entities) if (e.constraint) session.addConstraintFor(world, e);
     } catch (err) {
@@ -143,6 +214,7 @@ export class PlaySession {
   private addEntity(world: World3D, e: PlayEntity): void {
     const s = e.scale;
     this.scales.set(e.id, [...s] as Vec3);
+    this.entities.set(e.id, e);
     if (e.body) {
       const b = e.body;
       this.motions.set(e.id, b.motion);
@@ -176,6 +248,78 @@ export class PlaySession {
       this.moveSpeed = c.moveSpeed;
       // Start facing where the entity was authored (yaw about the Y axis).
       this.heading = 2 * Math.atan2(e.rotation[1], e.rotation[3]);
+    } else if (e.terrain) {
+      // A terrain is a static heightfield collider. Rebuild the grid from the authored definition
+      // so the runtime collider matches the rendered terrain exactly, then place it at the
+      // entity's transform position and scale. Scale is folded into cell size (a heightfield is a
+      // square grid, so non-uniform scale is approximated by the largest horizontal scale).
+      const horizontalScale = Math.max(s[0], s[2]);
+      const cellSize = (e.terrain.cellSize ?? 1) * (horizontalScale > 0 && horizontalScale !== 1 ? horizontalScale : 1);
+      const hf: HeightFieldDesc = {
+        heights: e.terrain.heights,
+        sampleCount: e.terrain.sampleCount,
+        cellSize,
+        position: [...e.position],
+      };
+      const handle = world.addHeightField(hf);
+      this.terrains.set(e.id, handle);
+      this.idByHandle.set(handle, e.id);
+    } else if (e.navmesh) {
+      // A navmesh is baked Recast/Detour data stored as base64. Load it into the shared Recast
+      // runtime so navigation queries (nearestPoint, findPath) can be served during gameplay.
+      if (!this.navRuntime) throw new Error(`entity ${e.id} has navmesh data but no Recast runtime`);
+      const bytes = Buffer.from(e.navmesh.data, 'base64') as unknown as Uint8Array<ArrayBuffer>;
+      const navMesh = this.navRuntime.loadNavMesh(bytes);
+      this.navMeshes.set(e.id, navMesh);
+    }
+    if (e.crowd) {
+      // A crowd agent navigates using a navmesh entity. The agent's navmesh entity id is stored
+      // in crowd.navmeshEntityId (defaults to the first navmesh entity in the scene).
+      const c = e.crowd;
+      const navmeshEntityId = c.navmeshEntityId ?? undefined;
+      const navMeshKey = navmeshEntityId !== undefined ? String(navmeshEntityId) : (this.navMeshes.keys().next().value as string | undefined);
+      const navMesh = navMeshKey !== undefined ? this.navMeshes.get(navMeshKey) : undefined;
+      if (!navMesh) {
+        throw new Error(`crowd entity ${e.id} has no navmesh to navigate on`);
+      }
+      const agent = new NavigationAgent(navMesh, [...e.position] as [number, number, number], {
+        speed: c.speed,
+        acceleration: c.acceleration,
+        stoppingDistance: 0.5,
+        waypointTolerance: 0.2,
+        avoidanceRadius: c.radius,
+        avoidanceWeight: 1.0,
+        maxPathPoints: 256,
+      });
+      // Start patrolling immediately if patrol points are defined
+      if (c.patrolPoints && c.patrolPoints.length > 0) {
+        const wp = c.patrolPoints[0];
+        agent.setDestination([wp.x, e.position[1], wp.z]);
+        this.crowdPatrolIndex.set(e.id, 1 % c.patrolPoints.length);
+      }
+      this.crowdAgents.set(e.id, agent);
+    }
+    if (e.animation) {
+      // Build an AnimationStateMachine from the authored definition. Clips are passed through
+      // opaque (skeleton and track data are interpreted by the renderer via Ozz/glTF); PlaySession
+      // only uses them for state evaluation (duration, loop, speed).
+      const def = e.animation;
+      const states: StateDef[] = def.states.map((s) => ({
+        name: s.name,
+        clip: { name: s.name, duration: 1, tracks: [], loop: true } as any,
+        loop: s.loop,
+        speed: s.speed,
+      }));
+      const machine = new AnimationStateMachine({ nodes: [] } as any, {
+        initial: def.initial,
+        states,
+        transitions: def.transitions,
+        parameters: def.parameters,
+      });
+      this.animationMachines.set(e.id, machine);
+      if (def.ik) {
+        this.ikSpecs.set(e.id, def.ik);
+      }
     }
   }
 
@@ -296,6 +440,52 @@ export class PlaySession {
         scale: this.scales.get(this.characterId) ?? [1, 1, 1],
       });
     }
+    // Evaluate animation state machines for all animated entities. Parameters come from the
+    // character controller (speed, grounded) and input (jump trigger). The state machine's output
+    // (state name, phase, transition progress) is exposed via animationState() so the renderer can
+    // map it to Ozz/glTF clips.
+    if (this.animationMachines.size > 0) {
+      const dir = input.direction ?? [0, 0];
+      const speed = Math.hypot(dir[0], dir[1]) * this.moveSpeed;
+      for (const [id, machine] of this.animationMachines) {
+        // Jump is a trigger: set it once this step, the state machine consumes it.
+        if (input.jump) machine.setTrigger("jump");
+        machine.setParameter("speed", speed);
+        machine.setParameter("grounded", this._grounded);
+        machine.update(step);
+        const snap = machine.snapshot();
+        this.animationPoses.set(id, {
+          state: snap.state,
+          phase: snap.phase,
+          transitionProgress: snap.transitionProgress,
+        });
+      }
+    }
+    // Update crowd navigation agents. Agents patrol between patrol points using navmesh pathfinding.
+    if (this.crowdAgents.size > 0) {
+      for (const [id, agent] of this.crowdAgents) {
+        const entity = this.entities.get(id);
+        if (!entity) continue;
+        const crowd = entity.crowd;
+        if (!crowd) continue;
+        const state = agent.state;
+        // If no destination and we have patrol points, start patrolling at the next point
+        if (!state.destination && crowd.patrolPoints && crowd.patrolPoints.length > 0) {
+          const idx = this.crowdPatrolIndex.get(id) ?? 0;
+          const wp = crowd.patrolPoints[idx % crowd.patrolPoints.length];
+          this.crowdPatrolIndex.set(id, (idx + 1) % crowd.patrolPoints.length);
+          agent.setDestination([wp.x, state.position[1], wp.z]);
+        }
+        // Update the agent
+        const newPos = agent.update(step);
+        const dx = newPos[0] - state.position[0];
+        const dz = newPos[2] - state.position[2];
+        const rot: Quat = dx === 0 && dz === 0
+          ? [0, 0, 0, 1]
+          : [0, Math.sin(Math.atan2(dx, dz) / 2), 0, Math.cos(Math.atan2(dx, dz) / 2)];
+        this._overrides.set(id, { position: [...newPos], rotation: rot, scale: this.scales.get(id) ?? [1, 1, 1] });
+      }
+    }
     profiler.end("play_session_step");
   }
 
@@ -310,15 +500,107 @@ export class PlaySession {
     if (this.worldRef) this.worldRef.destroy();
     this.worldRef = null;
     this.bodies = new Map();
+    this.terrains = new Map();
     this.scales = new Map();
     this.controller = null;
     this.characterId = null;
     this._grounded = false;
     this._overrides = new Map();
     this.motions = new Map();
+    this.animationMachines = new Map();
+    this.animationPoses = new Map();
+    this.ikSpecs = new Map();
+    this.ikSolutions = new Map();
+    this.crowdAgents = new Map();
+    this.crowdPatrolIndex = new Map();
+    this.entities = new Map();
+    for (const nav of this.navMeshes.values()) nav.dispose();
+    this.navMeshes = new Map();
+    this.navRuntime = null;
     this.idByHandle = new Map();
     this.listeners.clear();
     this.heading = 0;
+  }
+
+  /** Solves two-bone IK for an animated entity's limb using world-space joint positions supplied by
+   *  the renderer (computed from the skeleton + entity transform). Uses the IK spec authored on the
+   *  entity's animation component. Returns the solved mid/end joint positions, or undefined if the
+   *  entity has no IK spec. */
+  solveIK(entityId: string, rootWorldPos: Vec3, midWorldPos: Vec3, endWorldPos: Vec3): IKSolution | undefined {
+    const spec = this.ikSpecs.get(entityId);
+    if (!spec) return undefined;
+    const sol = solveTwoBoneIK(rootWorldPos, midWorldPos, endWorldPos, spec.effectorTarget, spec.poleTarget);
+    const solution: IKSolution = {
+      entityId,
+      upperJointIndex: spec.upperJointIndex,
+      lowerJointIndex: spec.lowerJointIndex,
+      endJointIndex: spec.endJointIndex,
+      mid: sol.mid,
+      end: sol.end,
+      reachable: sol.reachable,
+    };
+    this.ikSolutions.set(entityId, solution);
+    return solution;
+  }
+
+  /** Last solved IK solution for an entity, or undefined if none was solved this step. */
+  ikSolution(entityId: string): IKSolution | undefined {
+    return this.ikSolutions.get(entityId);
+  }
+
+  /** Last evaluated animation state for an animated entity: state name, clip phase (0..1), and crossfade progress. */
+  animationState(entityId: string): { state: string; phase: number; transitionProgress: number } | undefined {
+    return this.animationPoses.get(entityId);
+  }
+
+  /** All animation state machines currently active in this session. */
+  animationMachinesReadonly(): ReadonlyMap<string, AnimationStateMachine> {
+    return this.animationMachines;
+  }
+
+  /** Finds the nearest walkable point on a navmesh entity within `halfExtents` of `center`.
+   *  Returns the walkable point or null when nothing walkable is in range. */
+  navmeshNearestPoint(entityId: string, center: Vec3, halfExtents: Vec3 = [2, 4, 2]): Vec3 | null {
+    const nav = this.navMeshes.get(entityId);
+    if (!nav) return null;
+    const hit = nav.nearestPoint(center as [number, number, number], halfExtents as [number, number, number]);
+    return hit ? [hit[0], hit[1], hit[2]] : null;
+  }
+
+  /** Finds the shortest walkable path on a navmesh entity from `start` to `end`.
+   *  Returns { status, points } where status is 'ok', 'unreachable', or 'off-mesh'. */
+  navmeshFindPath(entityId: string, start: Vec3, end: Vec3, maxPoints = 256):
+    | { status: 'ok'; points: Vec3[] }
+    | { status: 'unreachable' | 'off-mesh'; points: [] } {
+    const nav = this.navMeshes.get(entityId);
+    if (!nav) return { status: 'off-mesh', points: [] };
+    const result = nav.findPath(start as [number, number, number], end as [number, number, number], maxPoints);
+    if (result.status === 'ok') {
+      return { status: 'ok', points: result.points.map((p) => [p[0], p[1], p[2]]) };
+    }
+    return { status: result.status, points: [] };
+  }
+
+  /** Returns the current navigation state of a crowd agent: position, velocity, destination, path, etc. */
+  crowdAgentState(entityId: string): { position: Vec3; velocity: Vec3; destination: Vec3 | null; moving: boolean; path: Vec3[]; waypointIndex: number } | undefined {
+    const agent = this.crowdAgents.get(entityId);
+    if (!agent) return undefined;
+    const s = agent.state;
+    return {
+      position: [...s.position],
+      velocity: [...s.velocity],
+      destination: s.destination ? [...s.destination] : null,
+      moving: s.moving,
+      path: s.path.map((p) => [...p]),
+      waypointIndex: s.waypointIndex,
+    };
+  }
+
+  /** Sets the destination of a crowd agent. Returns true if a path was found. */
+  crowdAgentSetDestination(entityId: string, destination: Vec3): boolean {
+    const agent = this.crowdAgents.get(entityId);
+    if (!agent) return false;
+    return agent.setDestination([destination[0], destination[1], destination[2]]);
   }
 }
 

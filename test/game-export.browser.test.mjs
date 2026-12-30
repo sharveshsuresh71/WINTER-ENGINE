@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import puppeteer from 'puppeteer-core';
 import { launchChrome } from './harness/launch-browser.mjs';
+import { closeBrowser, closeServer } from './harness/close.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const script = join(root, 'scripts', 'export-game.mjs');
@@ -36,12 +37,19 @@ before(async () => {
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   }).listen(0, '127.0.0.1');
-  browser = await launchChrome(puppeteer);
+  try {
+    browser = await launchChrome(puppeteer);
+  } catch (err) {
+    try { await closeServer(server); } catch { /* best effort */ }
+    throw err;
+  }
   page = await browser.newPage();
 });
 
 after(async () => {
-  await browser?.close(); server?.close();
+  try { await page.close().catch(() => {}); } catch { /* best effort */ }
+  try { await closeBrowser(browser); } catch { /* best effort */ }
+  try { await closeServer(server); } catch { /* best effort */ }
   rmSync(outDir, { recursive: true, force: true });
 });
 

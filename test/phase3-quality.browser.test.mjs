@@ -7,6 +7,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript" };
@@ -29,12 +30,9 @@ async function launchBrowser() {
 }
 
 test("render scale changes the WebGL2 backing store and restores", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${port}/test/harness/phase3.html`, { waitUntil: "load" });
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
+  const page = await newPage();
+  await page.goto(`http://127.0.0.1:${port}/test/harness/phase3.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.phase3Ready === true", { timeout: 120000 });
   const r = await page.evaluate(() => window.phase3);
   assert.equal(r.error, undefined, r.error);

@@ -16,6 +16,7 @@ import { screenRay, pickSceneEntities } from "./engine/game/runtime/picking.js";
 import { TriangleBVH } from "./engine/physics/bvh.js";
 import { CommandHistory } from "./engine/game/runtime/editor.js";
 import { AudioEngine } from "./engine/game/runtime/audio.js";
+import { ParticleEmitter } from "./engine/game/runtime/particles.js";
 import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
 import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
 import { Health } from "./engine/game/gameplay/combat.js";
@@ -58,6 +59,16 @@ const state = {
   skinnedDraws: 0,        // skinned primitives drawn with an Ozz palette in the last frame
   stats: { drawn: 0, culled: 0 },
   worldDirty: true, worlds: new Map(),
+};
+
+// Particle effect presets referenced by entity.particleEffect.name.
+// Each preset configures a CPU ParticleEmitter; rendering uses Renderer.drawParticles
+// which routes to GpuParticleSystem (GPU transform-feedback when available, CPU fallback otherwise).
+const PARTICLE_PRESETS = {
+  smoke:  { rate: 15, lifetime: [1.5, 3.0], speed: [0.3, 1.0], gravity: [0, 0.5, 0], maxParticles: 512 },
+  fire:   { rate: 30, lifetime: [0.3, 0.7], speed: [0.8, 2.0], gravity: [0, -3, 0], maxParticles: 512 },
+  spark:  { rate: 8,  lifetime: [0.2, 0.5], speed: [1.5, 4.0], gravity: [0, -9.81, 0], maxParticles: 256 },
+  magic:  { rate: 20, lifetime: [0.8, 1.5], speed: [0.2, 0.8], gravity: [0, -0.5, 0], maxParticles: 512 },
 };
 
 // Play-mode state. The scene snapshot is the copy restored on Stop.
@@ -184,6 +195,8 @@ let imageQuad = null;
 const light = { direction: [-0.3, -1, -0.5], color: [0.9, 0.9, 0.9], ambient: [0.45, 0.45, 0.5] };
 let yaw = 0.6, pitch = 0.35, distance = 8, centre = [0, 0, 0];
 let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
+let lastFrameTime = 0;
+const particleEmitters = new Map();
 
 function pickAtPointer(clientX, clientY) {
   if (typeof isPlaying === "function" && isPlaying()) return;
@@ -354,6 +367,9 @@ function frame() {
   if (!needsRender) { profiler.end("frame"); requestAnimationFrame(frame); return; }
   needsRender = false;
   let skinnedThisFrame = 0;
+  const now = performance.now();
+  const dt = lastFrameTime ? (now - lastFrameTime) / 1000 : 0;
+  lastFrameTime = now;
   renderer.resize();
   updateCamera();
   renderer.beginFrame(camera, light);
@@ -379,6 +395,30 @@ function frame() {
         if (drawn && boneMatrices) skinnedThisFrame++;
       }
     }
+    // ---- Particle effects: simulate per-entity emitters, render via GPU point sprites ----
+    let hasActiveParticles = false;
+    for (const e of state.scene.entities) {
+      if (!e.particleEffect) continue;
+      const m = worlds.get(e.id);
+      const pos = m ? [m[12], m[13], m[14]] : [0, 0, 0];
+      let emitter = particleEmitters.get(e.id);
+      if (!emitter) {
+        const preset = PARTICLE_PRESETS[e.particleEffect.name];
+        if (!preset) continue;
+        emitter = new ParticleEmitter(preset);
+        particleEmitters.set(e.id, emitter);
+      }
+      emitter.update(dt, pos);
+      if (emitter.particles.length > 0) hasActiveParticles = true;
+    }
+    for (const [id] of particleEmitters) {
+      if (!state.scene.entities.some((e) => e.id === id)) particleEmitters.delete(id);
+    }
+    for (const emitter of particleEmitters.values()) {
+      if (emitter.particles.length === 0) continue;
+      renderer.drawParticles(emitter.particles);
+    }
+    if (hasActiveParticles) needsRender = true;
   }
   state.stats = renderer.endFrame();
   state.skinnedDraws = skinnedThisFrame;

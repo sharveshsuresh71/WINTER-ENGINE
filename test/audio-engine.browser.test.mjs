@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChrome } from './harness/launch-browser.mjs';
+import { closeBrowser, closeServer } from './harness/close.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json' };
@@ -24,12 +25,21 @@ before(async () => {
       res.end(body);
     } catch { res.writeHead(404); res.end(); }
   }).listen(0, '127.0.0.1');
-  browser = await launchChrome(puppeteer);
+  try {
+    browser = await launchChrome(puppeteer);
+  } catch (err) {
+    try { await closeServer(server); } catch { /* best effort */ }
+    throw err;
+  }
   page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'load', timeout: 30000 });
 });
 
-after(async () => { await browser?.close(); server?.close(); });
+after(async () => {
+  try { await page.close().catch(() => {}); } catch { /* best effort */ }
+  try { await closeBrowser(browser); } catch { /* best effort */ }
+  try { await closeServer(server); } catch { /* best effort */ }
+});
 
 // Everything below runs inside Chromium.
 const PAGE_SETUP = () => {

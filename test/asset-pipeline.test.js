@@ -45,6 +45,21 @@ function fakeEngine() {
   put("vendor/jolt/jolt-physics.js", `export default async function Jolt() { return {}; }\n`);
   put("vendor/jolt/jolt-physics.wasm", "wasm");
   put("vendor/gl-matrix/index.js", "export {};");
+  // Ozz runtime modules imported by player.js for skinned animation in the exported player.
+  put("game/ozz/index.js", `export const OzzRuntime = {}; export const PlayAnimation = {};\n`);
+  put("game/ozz/animator.js", `export class OzzAnimator {};\n`);
+  put("game/ozz/crossfade.js", `export class Crossfade {};\n`);
+  put("game/ozz/joint-map.js", `export const jointMap = {};\n`);
+  put("game/ozz/ozz.js", `export const ozz = {};\n`);
+  put("game/ozz/play-animation.js", `export class PlayAnimation {};\n`);
+  put("game/ozz/playback.js", `export class Playback {};\n`);
+  put("game/ozz/retarget.js", `export function buildRetargetMap() {};\n`);
+  put("game/ozz/skeleton-archive.js", `export function skeletonArchive() {};\n`);
+  // Particle runtime module imported by player.js
+  put("game/runtime/particles.js", `export interface Particle { position:[number,number,number]; velocity:[number,number,number]; age:number; lifetime:number; size:number; }\nexport interface ParticleEmitterOptions { rate:number; lifetime:[number,number]; speed:[number,number]; gravity?:[number,number,number]; maxParticles?:number; seed?:number; }\nexport class ParticleEmitter { constructor(opts) {} burst() {} update() {} clear() {} get particles() { return []; } }\n`);
+  // Gameplay modules imported by character-animator.js
+  put("game/gameplay/locomotion-states.js", `export class LocomotionMachine {};\n`);
+  put("game/gameplay/character-controller.js", `export class CharacterController {};\n`);
   return dir;
 }
 

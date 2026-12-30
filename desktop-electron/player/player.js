@@ -9,6 +9,7 @@ import { createMesh, loadTexture } from "./engine/render/gl.js";
 import { lightViewProjection } from "./engine/render/demo.js";
 import { createWorld3D } from "./engine/physics/world3d.js";
 import { PlaySession } from "./engine/game/runtime/play-session.js";
+import { ParticleEmitter } from "./engine/game/runtime/particles.js";
 import { orbitPosition, smoothFollow } from "./controls.js";
 import { InputState } from "./engine/core/input.js";
 import { attachBrowserInput } from "./engine/core/input-browser.js";
@@ -18,6 +19,7 @@ import { GameRuntime } from "./runtime.js";
 import { profiler } from "./engine/profiler.js";
 import { buildTerrainMeshData } from "./terrain.js";
 import { loadFromStorage, saveToStorage, setCheckpoint, addItem, removeItem, respawnPoint } from "./gameplay-state.js";
+import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
 
 const GRAVITY = [0, -9.81, 0];
 const SHADOW_HALF_EXTENT = 30; // metres around the camera target covered by the shadow map
@@ -41,6 +43,21 @@ const images = new Map();
 const resolvedImages = new Map();
 const terrains = new Map();
 let quad = null;
+// Ozz runtime and animated character state for the exported player.
+let ozzRuntime = null;
+let ozzAnims = new Map(); // entity id -> PlayAnimation
+
+// Particle effect presets (same as editor). Entities with `particleEffect` component
+// are simulated with CPU ParticleEmitter instances and rendered via Renderer.drawParticles
+// (GPU transform-feedback path when available, CPU fallback otherwise).
+const PARTICLE_PRESETS = {
+  smoke:  { rate: 15, lifetime: [1.5, 3.0], speed: [0.3, 1.0], gravity: [0, 0.5, 0], maxParticles: 512 },
+  fire:   { rate: 30, lifetime: [0.3, 0.7], speed: [0.8, 2.0], gravity: [0, -3, 0], maxParticles: 512 },
+  spark:  { rate: 8,  lifetime: [0.2, 0.5], speed: [1.5, 4.0], gravity: [0, -9.81, 0], maxParticles: 256 },
+  magic:  { rate: 20, lifetime: [0.8, 1.5], speed: [0.2, 0.8], gravity: [0, -0.5, 0], maxParticles: 512 },
+};
+let lastFrameTime = 0;
+const particleEmitters = new Map(); // entity id -> ParticleEmitter
 
 // The exported game uses the same action-based input adapter as engine games and editor Play.
 const input = new InputState();
@@ -245,8 +262,33 @@ async function start() {
   const loadedSave = loadFromStorage(window.localStorage, saveKey);
   let gameplayState = loadedSave.state;
   let saveDirty = false;
-  const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY });
+  const session = await PlaySession.start(playEntities(scene), { createWorld: createWorld3D, gravity: GRAVITY, navWasm: wasmBytes });
   const runtime = new GameRuntime(session);
+
+  // Initialize Ozz runtime for skinned animation.
+  ozzRuntime = await OzzRuntime.create(new URL("engine/assets/wasm/ozz.wasm", import.meta.url));
+  // Build Ozz characters for animated entities.
+  for (const e of scene.entities) {
+    if (e.animation) {
+      const { skeleton, clip } = e.animation;
+      if (!e.mesh) throw new Error(`"${e.name}" has an animation but no mesh`);
+      await loadModel(e.mesh);
+      const model = models.get(e.mesh);
+      if (!model) throw new Error(`"${e.name}": ${e.mesh} did not load`);
+      const skinned = model.primitives.filter((p) => p.skin !== undefined);
+      if (skinned.length === 0) throw new Error(`"${e.name}": ${e.mesh} has no skinned mesh`);
+      const skinIndex = skinned[0].skin;
+      if (skinned.some((p) => p.skin !== skinIndex)) throw new Error(`"${e.name}": ${e.mesh} uses more than one skin`);
+      const skeletonBytes = await getBytes(skeleton);
+      const clipBytes = await getBytes(clip);
+      const anim = PlayAnimation.create(
+        ozzRuntime, skeletonBytes, clipBytes, model.skins[skinIndex],
+        skinned.map((p) => ({ joints: p.mesh.joints, weights: p.mesh.weights })),
+      );
+      anim.player.play();
+      ozzAnims.set(e.id, anim);
+    }
+  }
   const persistState = () => {
     try { saveToStorage(window.localStorage, saveKey, gameplayState); saveDirty = false; } catch { /* ignore storage quota errors */ }
   };
@@ -287,6 +329,9 @@ async function start() {
     runtime.advance(frameSeconds, frameInput);
     input.endTick();
 
+    // Update Ozz animation state machines.
+    for (const anim of ozzAnims.values()) anim.update(frameSeconds);
+
     // The camera follows the player character when there is one, otherwise it frames the scene.
     const target = runtime.characterPosition ?? view.centre;
     followPoint = smoothFollow(followPoint, target, CAMERA_FOLLOW_RATE, frameSeconds);
@@ -324,10 +369,11 @@ async function start() {
         const gpu = models.get(e.mesh);
         if (!gpu) continue;
         for (const p of gpu.primitives) {
+          const boneMatrices = ozzAnims.get(e.id)?.palette;
           renderer.drawMesh(p.mesh, m, {
             color: p.color, texture: p.texture, normalTexture: p.normalTexture,
             metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture,
-            metallic: p.metallic, roughness: p.roughness, emissive: p.emissive,
+            metallic: p.metallic, roughness: p.roughness, emissive: p.emissive, boneMatrices,
           });
         }
       } else if (e.terrain && terrains.has(e.id)) {
@@ -341,6 +387,24 @@ async function start() {
       } else if (e.texture && resolvedImages.has(e.texture)) {
         renderer.drawMesh(quad, m, { color: [1, 1, 1], texture: resolvedImages.get(e.texture) });
       }
+    }
+    // ---- Particle effects: simulate per-entity emitters, render via GPU point sprites ----
+    for (const e of scene.entities) {
+      if (!e.particleEffect) continue;
+      const m = worlds.get(e.id);
+      const pos = m ? [m[12], m[13], m[14]] : [0, 0, 0];
+      let emitter = particleEmitters.get(e.id);
+      if (!emitter) {
+        const preset = PARTICLE_PRESETS[e.particleEffect.name];
+        if (!preset) continue;
+        emitter = new ParticleEmitter(preset);
+        particleEmitters.set(e.id, emitter);
+      }
+      emitter.update(frameSeconds, pos);
+    }
+    for (const emitter of particleEmitters.values()) {
+      if (emitter.particles.length === 0) continue;
+      renderer.drawParticles(emitter.particles);
     }
     renderer.endFrame();
     profiler.end("frame");

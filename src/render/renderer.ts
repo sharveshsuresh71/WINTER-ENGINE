@@ -7,7 +7,7 @@ import { PerspectiveCamera, aabbInFrustum } from "./camera.js";
 import { Mesh, InstancedMesh, createProgram } from "./gl.js";
 import type { DirectionalShadowMap } from "./shadow.js";
 import { PostProcess, PostSettings } from "./post.js";
-import { GpuParticleRenderer } from "./gpu-particles.js";
+import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
 
 export interface Material {
@@ -123,7 +123,7 @@ export class Renderer {
   private postSettings?: PostSettings;
   private frameCamera?: PerspectiveCamera;
   private postSamples = 4;
-  private particleRenderer?: GpuParticleRenderer;
+  private particleRenderer?: GpuParticleSystem;
   // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
   // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
   // the application, which owns the meshes and textures and must upload them again.
@@ -410,9 +410,9 @@ export class Renderer {
   drawParticles(particles: readonly Particle[], options: { color?: [number, number, number, number]; pointScale?: number } = {}): number {
     this.assertAlive();
     if (this.lost || particles.length === 0 || !this.frameCamera) return 0;
-    this.particleRenderer ??= new GpuParticleRenderer(this.gl);
-    const calls=this.particleRenderer.draw(particles,this.frameCamera.viewProjection,options);
-    this.drawCallCount+=calls;
+    this.particleRenderer ??= new GpuParticleSystem(this.gl);
+    const calls = this.particleRenderer.draw(this.gl, this.frameCamera.viewProjection, options);
+    this.drawCallCount += calls;
     return calls;
   }
 

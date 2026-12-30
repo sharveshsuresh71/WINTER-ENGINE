@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { closeBrowser, closeServer } from "./harness/close.mjs";
 
 const require = createRequire(import.meta.url);
 const project = require("../desktop-electron/backend/project.cjs");
@@ -120,8 +121,8 @@ test("exported game renders multiple terrains with shadows and persists gameplay
     assert.deepEqual(failed, [], "exported game requested resources that were not served");
     assert.deepEqual(errors, []);
   } finally {
-    await browser.close();
-    server.close();
+    try { await closeBrowser(browser); } catch { /* best effort */ }
+    try { await closeServer(server); } catch { /* best effort */ }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

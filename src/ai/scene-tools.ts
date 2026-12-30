@@ -39,6 +39,23 @@ function assetPath(v: unknown, exts: string[], name: string): string {
   return v;
 }
 
+// Integer hash to [0, 1). Same inputs always give the same value. Mirrors desktop-electron/backend/terrain.cjs.
+function hash(seed: number, x: number, z: number): number {
+  let h = (Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263) + Math.imul(seed | 0, 1442695041)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+// Smooth value noise in [0, 1]. Mirrors desktop-electron/backend/terrain.cjs.
+function noise(seed: number, x: number, z: number): number {
+  const x0 = Math.floor(x), z0 = Math.floor(z);
+  const tx = x - x0, tz = z - z0;
+  const sx = tx * tx * (3 - 2 * tx), sz = tz * tz * (3 - 2 * tz);
+  const a = hash(seed, x0, z0), b = hash(seed, x0 + 1, z0);
+  const c = hash(seed, x0, z0 + 1), d = hash(seed + 1, x0 + 1, z0 + 1);
+  return (a + (b - a) * sx) + ((c + (d - c) * sx) - (a + (b - a) * sx)) * sz;
+}
+
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isPositive = (v: unknown): boolean => isNum(v) && v > 0;
 const isVec3 = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every((n) => isNum(n));
@@ -360,7 +377,139 @@ export const placeAsset: ToolDef = {
   },
 };
 
+export const terrainEdit: ToolDef = {
+  name: "terrain_edit",
+  kind: "write",
+  parse: (i: any) => ({
+    id: Number.isInteger(i?.id) ? i.id as number : (() => { throw new Error("id must be an integer"); })(),
+    edit: i?.edit && typeof i.edit === "object" && !Array.isArray(i.edit) ? i.edit : (() => { throw new Error("edit must be an object"); })(),
+  }),
+  plan: (p, scene) => {
+    const e = findEntity(scene, p.id);
+    if (!e.terrain) throw new Error(`entity ${p.id} is not terrain`);
+    const def = e.terrain;
+    const edits = def.edits ?? [];
+    if (edits.length >= 2000) throw new Error("a terrain holds at most 2000 edits");
+    const next = withEntities(scene, (s) => {
+      const t = findEntity(s, p.id);
+      t.terrain = { ...t.terrain, edits: [...edits, p.edit] };
+    });
+    return { next, resources: [`entity:${p.id}`, "field:terrain"], summary: `terrain edit on entity ${p.id}` };
+  },
+};
+
+export const terrainBuild: ToolDef = {
+  name: "terrain_build",
+  kind: "read",
+  parse: (i: any) => ({
+    id: Number.isInteger(i?.id) ? i.id as number : (() => { throw new Error("id must be an integer"); })(),
+  }),
+  run: (p, ctx) => {
+    const e = findEntity(ctx.scene, p.id);
+    if (!e.terrain) throw new Error(`entity ${p.id} is not terrain`);
+    const def = e.terrain;
+    const n = def.resolution;
+    const seed = def.seed ?? 0;
+    const heights = new Float32Array(n * n);
+    const scale = 3 / (n - 1);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      heights[j * n + i] = def.height * (0.6 * noise(seed, i * scale, j * scale) + 0.4 * noise(seed + 7, i * scale * 2.1, j * scale * 2.1));
+    }
+    const cell = (ii: number) => (ii / (n - 1)) * def.size[0];
+    const cellZ = (jj: number) => (jj / (n - 1)) * def.size[1];
+    for (const edit of def.edits ?? []) {
+      const { type, x, z, radius, amount = 0 } = edit;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const dx = cell(i) - x, dz = cellZ(j) - z;
+        const d = Math.hypot(dx, dz);
+        if (d > radius) continue;
+        const w = 1 - d / radius;
+        const k = j * n + i;
+        if (type === "raise") heights[k] = Math.min(def.height, Math.max(0, heights[k] + amount * w));
+        else if (type === "flatten") heights[k] = heights[k] + (amount - heights[k]) * w;
+        else if (type === "smooth") {
+          let sum = 0, cnt = 0;
+          for (let oj = -1; oj <= 1; oj++) for (let oi = -1; oi <= 1; oi++) {
+            const ii = i + oi, jj = j + oj;
+            if (ii < 0 || jj < 0 || ii >= n || jj >= n) continue;
+            sum += heights[jj * n + ii]; cnt++;
+          }
+          heights[k] = heights[k] + (sum / cnt - heights[k]) * w;
+        }
+      }
+    }
+    const cellSize = (def.size[0] > 0 && n > 1) ? def.size[0] / (n - 1) : 1;
+    return { resolution: n, heights: Array.from(heights), cellSize };
+  },
+};
+
+export const projectRename: ToolDef = {
+  name: "project_rename",
+  kind: "write",
+  sceneChange: false,
+  parse: (i: any) => ({
+    name: need(i?.name, "name"),
+  }),
+  effect: (p) => {
+    // The host performs the actual project rename. This tool validates input only.
+    if (p.name.length > 120) throw new Error("project name must be 1 to 120 characters");
+    return { renamed: p.name };
+  },
+};
+
+export const assetDetails: ToolDef = {
+  name: "asset_details",
+  kind: "read",
+  parse: (i: any) => ({
+    path: need(i?.path, "path"),
+  }),
+  run: (p) => {
+    if (!p.path.startsWith("assets/")) throw new Error("asset path must be under assets/");
+    return { path: p.path, kind: "asset" };
+  },
+};
+
+export const diagnosticsRecent: ToolDef = {
+  name: "diagnostics_recent",
+  kind: "read",
+  parse: (i: any) => ({
+    limit: i?.limit === undefined ? 200 : (Number.isInteger(i.limit) && i.limit > 0 ? i.limit : (() => { throw new Error("limit must be a positive integer"); })()),
+  }),
+  run: (p) => {
+    return { recent: [], limit: p.limit, note: "diagnostics available via the desktop backend" };
+  },
+};
+
+export const diagnosticsTiming: ToolDef = {
+  name: "diagnostics_timing",
+  kind: "write",
+  sceneChange: false,
+  parse: (i: any) => ({
+    label: need(i?.label, "label"),
+    ms: Number.isFinite(i?.ms) ? i.ms as number : (() => { throw new Error("ms must be a finite number"); })(),
+  }),
+  effect: (p) => {
+    if (p.label.length > 120) throw new Error("label must be 1 to 120 characters");
+    return { recorded: true, label: p.label, ms: p.ms };
+  },
+};
+
+export const gameplaySaveWrite: ToolDef = {
+  name: "gameplay_save_write",
+  kind: "write",
+  sceneChange: false,
+  parse: (i: any) => ({
+    slot: need(i?.slot, "slot"),
+    state: i?.state && typeof i.state === "object" && !Array.isArray(i.state) ? i.state : (() => { throw new Error("state must be an object"); })(),
+  }),
+  effect: (p) => {
+    if (p.slot.length > 64) throw new Error("save slot must be 1 to 64 characters");
+    return { saved: p.slot };
+  },
+};
+
 export const sceneTools: ToolDef[] = [
   readScene, inspectEntity, runtimeInspect, createEntity, setTransform, setComponent,
   setPhysics, setAnimation, setMaterial, setTerrain, setCharacter, placeAsset,
+  terrainEdit, terrainBuild, projectRename, assetDetails, diagnosticsRecent, diagnosticsTiming, gameplaySaveWrite,
 ];

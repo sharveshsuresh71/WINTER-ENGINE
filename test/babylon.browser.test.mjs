@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".glb": "model/gltf-binary", ".wasm": "application/wasm" };
@@ -48,17 +49,14 @@ async function expectedCounts(path) {
 }
 
 test("two-tris.glb imports through the Babylon bridge with the file's vertex and index counts", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
 
-  const page = await browser.newPage();
+  const page = await newPage();
   const diag = trackPage(page);
   const errors = diag.errors;
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
-  await page.goto(`http://127.0.0.1:${port}/test/fixtures/babylon-bridge.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/fixtures/babylon-bridge.html`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "babylon bridge did not load (is dist/babylon-bridge.js built?)", () => window.babylonBridge && window.babylonBridge.ready === true, { timeout: 180000 });
   const result = await page.evaluate(() => window.babylonBridge);
 

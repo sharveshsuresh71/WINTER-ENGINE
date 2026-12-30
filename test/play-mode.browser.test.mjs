@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
 import { trackPage, waitOrExplain } from "./harness/page-diagnostics.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const uiRoot = join(root, "desktop", "ui");
@@ -68,16 +69,13 @@ async function launchBrowser() {
 }
 
 test("desktop Play mode runs the engine session: physics, walking, jumping, clean stop", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const { port } = server.address();
-  const browser = await launchBrowser();
-  t.after(async () => { await browser.close(); server.close(); });
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, launchBrowser);
 
-  const page = await browser.newPage();
+  const page = await newPage();
   const diag = trackPage(page);
   const errors = diag.errors;
   await page.evaluateOnNewDocument(TAURI_MOCK);
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
 
   await page.click("#btnOpen");

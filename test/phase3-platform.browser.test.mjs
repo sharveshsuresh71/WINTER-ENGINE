@@ -8,6 +8,7 @@ import { join, extname, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { launchChrome } from "./harness/launch-browser.mjs";
+import { serveAndLaunch } from "./harness/close.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm" };
@@ -27,16 +28,14 @@ function serve() {
 }
 
 test("character on a moving platform: carry, detach on jump, landing events, teleport (Chromium)", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
+  const page = await newPage();
   await page.setViewport({ width: 400, height: 300, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
 
-  await page.goto(`http://127.0.0.1:${server.address().port}/test/fixtures/phase3-platform/index.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/fixtures/phase3-platform/index.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
   const r = await page.evaluate(() => window.runPlatformScenario());
   t.diagnostic("measured: " + JSON.stringify(r));
@@ -70,15 +69,13 @@ test("character on a moving platform: carry, detach on jump, landing events, tel
 });
 
 test("collisions in Chromium: wall and floor contact events, pushing on and off", { timeout: 300000 }, async (t) => {
-  const server = await serve();
-  const browser = await launchChrome(puppeteer);
-  t.after(async () => { await browser.close(); server.close(); });
-  const page = await browser.newPage();
+  const { server, port, browser, newPage } = await serveAndLaunch(t, serve, () => launchChrome(puppeteer));
+  const page = await newPage();
   await page.setViewport({ width: 400, height: 300, deviceScaleFactor: 1 });
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  await page.goto(`http://127.0.0.1:${server.address().port}/test/fixtures/phase3-platform/index.html`, { waitUntil: "load" });
+  await page.goto(`http://127.0.0.1:${port}/test/fixtures/phase3-platform/index.html`, { waitUntil: "load", timeout: 30000 });
   await page.waitForFunction("window.winterReady === true", { timeout: 180000 });
   const r = await page.evaluate(() => window.runCollisionScenario());
   t.diagnostic("measured: " + JSON.stringify(r));
