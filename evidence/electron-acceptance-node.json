@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-31T07:48:29.991Z",
+  "generatedAt": "2026-12-31T08:44:54.183Z",
   "automatedSteps": 12,
   "automatedPassed": true,
   "steps": [
     {
       "name": "create project",
       "ok": true,
-      "detail": "project at C:\\Users\\sweth\\AppData\\Local\\Temp\\winter-tda-accept-vXBfwu\\AcceptanceGame"
+      "detail": "project at C:\\Users\\sweth\\AppData\\Local\\Temp\\winter-tda-accept-9UdtvK\\AcceptanceGame"
     },
     {
       "name": "import assets",

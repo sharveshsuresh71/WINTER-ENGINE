@@ -10,6 +10,15 @@ import { PostProcess, PostSettings } from "./post.js";
 import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
 
+// Origin rebasing: keeps camera positions numerically stable far from the origin.
+// The editor calls setOrigin() when the player moves far from (0,0,0); the renderer subtracts
+// the offset from camera positions before uploading to the GPU.
+export class OriginTracker {
+  origin: Vec3 = [0, 0, 0];
+  setOrigin(o: Vec3) { this.origin = [...o]; }
+  toLocal(w: Vec3): Vec3 { return [w[0] - this.origin[0], w[1] - this.origin[1], w[2] - this.origin[2]]; }
+}
+
 export interface Material {
   color: [number, number, number];
   texture?: WebGLTexture | null;
@@ -124,6 +133,11 @@ export class Renderer {
   private frameCamera?: PerspectiveCamera;
   private postSamples = 4;
   private particleRenderer?: GpuParticleSystem;
+  // Origin rebasing offset: camera positions are stored in world space. The editor calls setOrigin()
+  // when the player moves far from (0,0,0); the renderer subtracts this offset from camera positions
+  // before uploading to the GPU, keeping positions numerically stable at large distances.
+  origin: Vec3 = [0, 0, 0];
+  setOrigin(o: Vec3) { this.origin = [...o]; }
   // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
   // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
   // the application, which owns the meshes and textures and must upload them again.
@@ -315,7 +329,10 @@ export class Renderer {
     gl.uniform3f(this.uniforms.uLightToward, toward[0], toward[1], toward[2]);
     gl.uniform3f(this.uniforms.uLightColor, ...light.color);
     gl.uniform3f(this.uniforms.uAmbient, ...light.ambient);
-    gl.uniform3f(this.uniforms.uCameraPosition, ...camera.position);
+    // Apply origin rebasing: camera position is in world space, convert to rebased local space
+    // so rendering stays numerically stable far from the origin.
+    const camPos: Vec3 = this.origin ? [camera.position[0] - this.origin[0], camera.position[1] - this.origin[1], camera.position[2] - this.origin[2]] : camera.position;
+    gl.uniform3f(this.uniforms.uCameraPosition, ...camPos);
     gl.uniform1i(this.uniforms.uTexture, 0);
     gl.uniform1i(this.uniforms.uNormalTexture, 1);
     gl.uniform1i(this.uniforms.uMetalRoughTexture, 2);
