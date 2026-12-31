@@ -39,7 +39,7 @@ function refreshEntityList() {
   if (!select) return;
   
   // Get animated entities from the current scene
-  const entities = state?.scene?.entities || [];
+  const entities = (typeof state !== "undefined" && state?.scene?.entities) || [];
   const animatedEntities = entities.filter(e => e.animation || (e.ik && e.ik.enabled));
   
   const currentValue = select.value;
@@ -90,26 +90,26 @@ function updateStateMachinePanel(entityId) {
   const container = $("animIKStateMachine");
   if (!container) return;
   
-  if (!isPlaying() || !play?.session) {
+  if (typeof isPlaying !== "function" || !isPlaying() || !play?.session) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">Enter Play mode to see live animation state</div>';
     return;
   }
   
   const session = play.session;
   const machine = session.animationMachinesReadonly?.()?.get(entityId);
-  const state = session.animationState?.(entityId);
+  const animState = session.animationState?.(entityId);
   
-  if (!machine && !state) {
+  if (!machine && !animState) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No animation state machine on this entity</div>';
     return;
   }
   
   let html = '';
-  if (state) {
+  if (animState) {
     html += `<div style="margin-bottom:8px;padding:4px;background:#181c23;border-radius:4px;">`;
-    html += `<strong>Current State:</strong> ${state.state}<br>`;
-    html += `<strong>Phase:</strong> ${(state.phase * 100).toFixed(1)}%<br>`;
-    html += `<strong>Transition:</strong> ${(state.transitionProgress * 100).toFixed(1)}%`;
+    html += `<strong>Current State:</strong> ${animState.state}<br>`;
+    html += `<strong>Phase:</strong> ${(animState.phase * 100).toFixed(1)}%<br>`;
+    html += `<strong>Transition:</strong> ${(animState.transitionProgress * 100).toFixed(1)}%`;
     html += `</div>`;
   }
   
@@ -118,7 +118,7 @@ function updateStateMachinePanel(entityId) {
     const machineStates = machine.getStates?.() || [];
     html += `<div style="margin-top:8px;"><strong>States:</strong></div>`;
     for (const s of machineStates) {
-      const active = state?.state === s.name;
+      const active = animState?.state === s.name;
       html += `<div style="padding:4px;margin:2px 0;background:${active ? 'var(--accent)' : '#181c23'};border-radius:4px;color:${active ? 'white' : 'inherit'};">${s.name}${s.loop ? ' 🔁' : ''} (speed: ${s.speed || 1})</div>`;
     }
   }
@@ -130,14 +130,14 @@ function updateIKPanel(entityId) {
   const container = $("animIKSolver");
   if (!container) return;
   
-  if (!isPlaying() || !play?.session) {
+  if (typeof isPlaying !== "function" || !isPlaying() || !play?.session) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">Enter Play mode to see live IK solver</div>';
     return;
   }
   
   const session = play.session;
   const solution = session.ikSolution?.(entityId);
-  const spec = (session as any).ikSpecs?.get?.(entityId);
+  const spec = session.ikSpecs?.get?.(entityId);
   
   if (!solution && !spec) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No IK spec on this entity</div>';
@@ -171,7 +171,7 @@ function updateParametersPanel(entityId) {
   const container = $("animIKParameters");
   if (!container) return;
   
-  if (!isPlaying() || !play?.session) {
+  if (typeof isPlaying !== "function" || !isPlaying() || !play?.session) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">Enter Play mode to see parameters</div>';
     return;
   }
@@ -210,13 +210,13 @@ function updateIKTargetsPanel(entityId) {
   const container = $("animIKTargets");
   if (!container) return;
   
-  if (!isPlaying() || !play?.session) {
+  if (typeof isPlaying !== "function" || !isPlaying() || !play?.session) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">Enter Play mode to edit IK targets</div>';
     return;
   }
   
   const session = play.session;
-  const spec = (session as any).ikSpecs?.get?.(entityId);
+  const spec = session.ikSpecs?.get?.(entityId);
   
   if (!spec) {
     container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No IK spec on this entity</div>';
@@ -250,7 +250,7 @@ function updateIKTargetsPanel(entityId) {
   }
   
   // Find the entity's root/mid/end world positions for the solver
-  const entity = state?.scene?.entities?.find(e => e.id === entityId);
+  const entity = (typeof state !== "undefined" && state?.scene?.entities?.find(e => e.id === entityId));
   if (entity) {
     const rootPos = play?.session?.overrides?.get(entityId)?.position || entity.position;
     html += `<div style="font-size:11px;color:var(--muted);margin-top:8px;">`;
@@ -262,7 +262,7 @@ function updateIKTargetsPanel(entityId) {
 }
 
 function applyIKTargets() {
-  if (!animIK.selectedEntity || !isPlaying() || !play?.session) return;
+  if (!animIK.selectedEntity || typeof isPlaying !== "function" || !isPlaying() || !play?.session) return;
   
   const effectorX = parseFloat($("animIKEffectorX")?.value || '0');
   const effectorY = parseFloat($("animIKEffectorY")?.value || '0');
@@ -276,13 +276,13 @@ function applyIKTargets() {
   
   // Update the IK spec on the session
   const session = play.session;
-  const spec = (session as any).ikSpecs?.get?.(animIK.selectedEntity);
+  const spec = session.ikSpecs?.get?.(animIK.selectedEntity);
   if (spec) {
     spec.effectorTarget = effectorTarget;
     spec.poleTarget = poleTarget;
     
     // Trigger a re-solve
-    const entity = state?.scene?.entities?.find(e => e.id === animIK.selectedEntity);
+    const entity = (typeof state !== "undefined" && state?.scene?.entities?.find(e => e.id === animIK.selectedEntity));
     if (entity) {
       const rootPos = session.overrides?.get(entity.id)?.position || entity.position;
       // For a proper IK solve, we'd need the mid/end joint world positions
@@ -314,7 +314,4 @@ function initAnimationIK() {
 }
 
 // Export for module usage
-export function showAnimationIK() { showAnimationIK(); }
-export function hideAnimationIK() { hideAnimationIK(); }
-export function initAnimationIK() { initAnimationIK(); }
-export function refreshEntityList() { refreshEntityList(); }
+export { showAnimationIK, hideAnimationIK, initAnimationIK, refreshEntityList };

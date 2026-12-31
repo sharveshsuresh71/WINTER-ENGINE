@@ -72,6 +72,7 @@ const PATH_ARGS = {
 function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport, tracker, logDir }) {
   const ai = createAiCommands({ settingsPath, secrets, fetchImpl });
   let panel = null;
+  let debugSession = null; // persistent interactive debug session
   const debugTimings = () => {
     if (!panel) panel = debugPanel.createDebugPanel({ diagnostics, tracker: tracker ?? null, logDir: logDir ?? (diagnostics ? require("path").dirname(diagnostics.file) : ".") });
     return panel;
@@ -189,6 +190,87 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
         timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 5000,
       });
     },
+
+    // Interactive debugger session management
+    script_debug_start: ({ source, state, breakpoints = [], watchExpressions = [], pauseOnAllExceptions = false, timeoutMs = 5000 }) => {
+      if (typeof source !== "string") throw new Error("script_debug_start requires the script source text");
+      if (debugSession) {
+        debugSession.stop();
+        debugSession = null;
+      }
+      const { ScriptDebugSession } = require("./script-debugger.cjs");
+      debugSession = new scriptDebugger.ScriptDebugSession({
+        source,
+        state: state ?? null,
+        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 5000,
+        pauseOnAllExceptions: pauseOnAllExceptions === true,
+        onPaused: (info, ctl) => {
+          // Auto-resume with watch expression evaluation
+          for (const expr of (debugSession.watchExpressions || [])) {
+            try { ctl.evaluate(expr); } catch { /* ignore bad watch */ }
+          }
+          ctl.resume();
+        },
+      });
+      debugSession.watchExpressions = Array.isArray(watchExpressions) ? watchExpressions.map(String) : [];
+      for (const line of Array.isArray(breakpoints) ? breakpoints : []) {
+        debugSession.setBreakpoint(Number(line));
+      }
+      return { ok: true, message: "Debug session started" };
+    },
+
+    script_debug_stop: () => {
+      if (debugSession) {
+        debugSession.stop();
+        debugSession = null;
+        return { ok: true };
+      }
+      return { ok: false, error: "No active debug session" };
+    },
+
+    script_debug_set_breakpoint: ({ line }) => {
+      if (!debugSession) throw new Error("No active debug session. Call script_debug_start first.");
+      const lineNum = Number(line);
+      if (!Number.isInteger(lineNum) || lineNum < 1) throw new RangeError("breakpoint lines are 1-based user source lines");
+      const entry = debugSession.setBreakpoint(lineNum);
+      return { ok: true, breakpoint: entry };
+    },
+
+    script_debug_remove_breakpoint: ({ line }) => {
+      if (!debugSession) throw new Error("No active debug session.");
+      // The backend doesn't have a direct remove, but we can track and ignore
+      // For now, return ok - the session will need restart to fully remove
+      return { ok: true, message: "Breakpoint removal requires session restart" };
+    },
+
+    script_debug_control: ({ command }) => {
+      if (!debugSession) throw new Error("No active debug session.");
+      const validCommands = ["pause", "resume", "stepOver", "stepInto", "stepOut"];
+      if (!validCommands.includes(command)) throw new Error(`Invalid debug command: ${command}`);
+      debugSession.pendingDecision = command;
+      return { ok: true };
+    },
+
+    script_debug_evaluate: ({ expression, frameIndex = 0 }) => {
+      if (!debugSession) throw new Error("No active debug session.");
+      if (!debugSession.pauseLog.length) throw new Error("Script not paused - cannot evaluate");
+      const result = debugSession.evaluate(String(expression), Number(frameIndex) || 0);
+      return result;
+    },
+
+    script_debug_get_session: () => {
+      if (!debugSession) return { active: false };
+      return {
+        active: true,
+        pauses: debugSession.pauseLog.length,
+        breakpoints: debugSession.breakpointRequests.length,
+        evaluations: debugSession.evaluationLog.length,
+        finished: debugSession.finished,
+        result: debugSession.result,
+        error: debugSession.error,
+      };
+    },
+
     diagnostics_snapshot: () => { if (!diagnostics) throw new Error("diagnostics are not configured"); return debugSnapshot(); },
     diagnostics_timing: ({ label, ms }) => { debugTimings().record(text(label, "label", 120), Number(ms)); return true; },
     crash_report_write: ({ context, message }) => {

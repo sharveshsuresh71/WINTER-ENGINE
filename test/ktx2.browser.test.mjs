@@ -132,7 +132,7 @@ test("editor-layout init + ETC1S: transcoder loads from ../wasm/basis, texture r
       const truth = ktx2.transcodeKtx2Basisu(etc1s);
 
       // 3. Upload through the full pipeline and render the center texel.
-      const { texture, info } = ktx2.loadKtx2Bytes(gl, etc1s, { preferGpuCompressed: false });
+      const { texture, info } = await ktx2.loadKtx2Bytes(gl, etc1s, { preferGpuCompressed: false });
       window.forceNearest(gl, texture);
       const quad = window.makeQuad(gl);
       window.renderQuad(gl, quad, texture);
@@ -168,7 +168,7 @@ test("uncompressed sRGB fixture uploads as SRGB8_ALPHA8 and renders the exact sR
     const ktx2 = window.ktx2;
     const bytes = new Uint8Array(await (await fetch("/test/fixtures/ktx2/2d_rgba8.ktx2")).arrayBuffer());
     const parsed = ktx2.parseKtx2(bytes);
-    const { texture, info } = ktx2.loadKtx2Bytes(gl, bytes);
+    const { texture, info } = await ktx2.loadKtx2Bytes(gl, bytes);
     window.forceNearest(gl, texture);
     const quad = window.makeQuad(gl);
     window.renderQuad(gl, quad, texture);
@@ -211,7 +211,7 @@ test("UASTC fixture transcodes in the browser and the BC1 fixture respects GPU e
     const bc1 = new Uint8Array(await (await fetch("/test/fixtures/ktx2/2d_bc1.ktx2")).arrayBuffer());
     if (hasS3tc) {
       try {
-        const { texture, info } = ktx2.loadKtx2Bytes(gl, bc1);
+        const { texture, info } = await ktx2.loadKtx2Bytes(gl, bc1);
         const quad = window.makeQuad(gl);
         window.renderQuad(gl, quad, texture);
         const px = new Uint8Array(4);
@@ -222,7 +222,7 @@ test("UASTC fixture transcodes in the browser and the BC1 fixture respects GPU e
       }
     } else {
       try {
-        ktx2.loadKtx2Bytes(gl, bc1);
+        await ktx2.loadKtx2Bytes(gl, bc1);
         bc1Outcome = { uploaded: true, error: null };
       } catch (e) {
         bc1Outcome = { uploaded: false, error: String(e && e.message || e) };
@@ -309,7 +309,7 @@ test("missing transcoder and BasisLZ-as-direct both fail by name", async t => {
     ktx2.resetBasisTranscoder();
     let missingErr = null;
     try {
-      ktx2.loadKtx2Bytes(gl, etc1s);
+      await ktx2.loadKtx2Bytes(gl, etc1s);
     } catch (e) {
       missingErr = String(e && e.message || e);
     }

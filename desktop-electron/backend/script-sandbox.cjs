@@ -60,8 +60,13 @@ const FORBIDDEN = [
 function checkSource(source) {
   if (typeof source !== "string" || source.length === 0) throw new Error("the script is empty");
   if (source.length > MAX_SOURCE_CHARS) throw new Error(`the script is longer than ${MAX_SOURCE_CHARS} characters`);
+  // Check forbidden patterns FIRST (before update function check)
   for (const pattern of FORBIDDEN) {
     if (pattern.test(source)) throw new Error(`the script uses ${pattern.source.replace(/\\b|\\/g, "")}, which scripts may not use`);
+  }
+  // Check for required update function - must be defined at top level
+  if (!/\bupdate\s*\(/.test(source) && !/function\s+update\s*\(/.test(source)) {
+    throw new Error("the script must define update(state, log) and return the new state");
   }
 }
 

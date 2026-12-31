@@ -708,7 +708,10 @@ export function buildHlod(instances: MeshInstance[], options: HlodBuildOptions):
     }
     const bounds: Aabb = { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
 
-    // Build levels.
+    // Build all levels for this cluster.
+    const allLevels: HlodLevel[] = [];
+    const allThresholds: number[] = [];
+
     for (let level = 0; level < options.maxLevels; level++) {
       if (level === 0) {
         // Level 0: original meshes.
@@ -719,13 +722,9 @@ export function buildHlod(instances: MeshInstance[], options: HlodBuildOptions):
           triangleCount: inst.mesh.indices.length / 3,
           sourceMeshIds: [inst.id],
         }));
-        hierarchies.push({
-          id: `hlod-${clusterInstances[0].id}-${level}`,
-          bounds,
-          levels: [{ level: 0, meshes: levelMeshes, maxScreenError: 0 }],
-          thresholds: [0],
-        });
-        break;
+        allLevels.push({ level: 0, meshes: levelMeshes, maxScreenError: 0 });
+        allThresholds.push(0);
+        continue;
       }
 
       // Level > 0: merge cluster instances into fewer HLOD meshes.
@@ -742,7 +741,6 @@ export function buildHlod(instances: MeshInstance[], options: HlodBuildOptions):
         // Simplify if needed.
         const simplifyOpts = options.simplifyPerLevel[level - 1] ?? {
           targetTriangles: options.maxTrianglesPerMesh,
-          aggressiveness: 0.5,
           preserveBoundaries: true,
         };
         const simplified = simplifyMesh(merged, simplifyOpts);
@@ -771,19 +769,24 @@ export function buildHlod(instances: MeshInstance[], options: HlodBuildOptions):
 
       if (levelMeshes.length === 0) break;
 
+      allLevels.push({ level, meshes: levelMeshes, maxScreenError: level * 0.1 });
+      
       // Compute thresholds for this level.
-      const thresholds: number[] = [];
       for (let l = 0; l <= level; l++) {
-        thresholds.push(l * options.clusterSize);
+        if (!allThresholds.includes(l * options.clusterSize)) {
+          allThresholds.push(l * options.clusterSize);
+        }
       }
+    }
 
+    // Create one hierarchy per cluster with all levels.
+    if (allLevels.length > 0) {
       hierarchies.push({
-        id: `hlod-${clusterInstances[0].id}-${level}`,
+        id: `hlod-${clusterInstances[0].id}`,
         bounds,
-        levels: [{ level, meshes: levelMeshes, maxScreenError: level * 0.1 }],
-        thresholds,
+        levels: allLevels,
+        thresholds: allThresholds,
       });
-      break; // Build one hierarchy per cluster at the highest level
     }
   }
 

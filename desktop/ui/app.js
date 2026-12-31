@@ -389,10 +389,10 @@ function frame() {
       const gpu = state.gpu.get(e.mesh);
       if (!gpu) { loadAsset(e.mesh); continue; }
       const m = worlds.get(e.id);
-      // During Play, an Ozz-animated character draws its skinned primitives with the live palette.
-      const anim = isPlaying() ? play.anims.get(e.id) : undefined;
+      // During Play, use PlaySession's bone palettes for skinned rendering.
+      const bonePalette = isPlaying() ? play.session.getBonePalette(e.id) : undefined;
       for (const p of gpu.primitives) {
-        const boneMatrices = anim && p.skin !== undefined ? anim.palette : undefined;
+        const boneMatrices = bonePalette && p.skin !== undefined ? bonePalette : undefined;
         const drawn = renderer.drawMesh(p.mesh, m, {
           color: p.color, texture: p.texture, normalTexture: p.normalTexture,
           metallicRoughnessTexture: p.metallicRoughnessTexture, emissiveTexture: p.emissiveTexture,
@@ -402,29 +402,32 @@ function frame() {
       }
     }
     // ---- Particle effects: simulate per-entity emitters, render via GPU point sprites ----
-    let hasActiveParticles = false;
-    for (const e of state.scene.entities) {
-      if (!e.particleEffect) continue;
-      const m = worlds.get(e.id);
-      const pos = m ? [m[12], m[13], m[14]] : [0, 0, 0];
-      let emitter = particleEmitters.get(e.id);
-      if (!emitter) {
-        const preset = PARTICLE_PRESETS[e.particleEffect.name];
-        if (!preset) continue;
-        emitter = new ParticleEmitter(preset);
-        particleEmitters.set(e.id, emitter);
+    // In Play mode, particles are handled by PlaySession; this code only runs in editor mode.
+    if (!isPlaying()) {
+      let hasActiveParticles = false;
+      for (const e of state.scene.entities) {
+        if (!e.particleEffect) continue;
+        const m = worlds.get(e.id);
+        const pos = m ? [m[12], m[13], m[14]] : [0, 0, 0];
+        let emitter = particleEmitters.get(e.id);
+        if (!emitter) {
+          const preset = PARTICLE_PRESETS[e.particleEffect.name];
+          if (!preset) continue;
+          emitter = new ParticleEmitter(preset);
+          particleEmitters.set(e.id, emitter);
+        }
+        emitter.update(dt, pos);
+        if (emitter.particles.length > 0) hasActiveParticles = true;
       }
-      emitter.update(dt, pos);
-      if (emitter.particles.length > 0) hasActiveParticles = true;
+      for (const [id] of particleEmitters) {
+        if (!state.scene.entities.some((e) => e.id === id)) particleEmitters.delete(id);
+      }
+      for (const emitter of particleEmitters.values()) {
+        if (emitter.particles.length === 0) continue;
+        renderer.drawParticles(emitter.particles);
+      }
+      if (hasActiveParticles) needsRender = true;
     }
-    for (const [id] of particleEmitters) {
-      if (!state.scene.entities.some((e) => e.id === id)) particleEmitters.delete(id);
-    }
-    for (const emitter of particleEmitters.values()) {
-      if (emitter.particles.length === 0) continue;
-      renderer.drawParticles(emitter.particles);
-    }
-    if (hasActiveParticles) needsRender = true;
   }
   state.stats = renderer.endFrame();
   state.skinnedDraws = skinnedThisFrame;
@@ -731,6 +734,11 @@ function playTick(now) {
   editorInput.endTick();
   for (const a of play.anims.values()) a.update(dt);
   stepEnemies(dt);
+
+  // Update and render particle effects
+  if (play.session && typeof play.session.renderParticles === "function") {
+    play.session.renderParticles(renderer);
+  }
 
   // Gameplay audio cues: footsteps while walking on the ground, and a landing
   // cue (impact scaled to the fall) when the character touches down.

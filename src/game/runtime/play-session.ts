@@ -3,6 +3,8 @@ import { AnimationStateMachine, type StateDef, type TransitionDef, type Paramete
 import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime, NavMesh as RecastNavMesh } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
+import { ParticleEmitter, type ParticleEmitterOptions } from './particles.js';
+import { buildSkinPalette, type Skeleton } from './animation.js';
 import { profiler } from '../../engine/profiler.js';
 
 /**
@@ -84,6 +86,8 @@ export interface PlayEntity {
     navmeshEntityId?: number; // navmesh entity to navigate on (defaults to first navmesh)
     patrolPoints?: Array<{ x: number; z: number }>; // patrol waypoints (x,z)
   };
+  /** Particle effect: named effect from the particle presets. PlaySession simulates and renders it. */
+  particleEffect?: { name: string };
   position: Vec3;   // world space, at rest
   rotation: Quat;
   scale: Vec3;
@@ -199,6 +203,16 @@ export class PlaySession {
   private heading = 0;   // character yaw, radians; 0 faces +z
   private _failed = false;
   private errorSnapshot: PhysicsError[] = [];
+  private particleEmitters = new Map<string, ParticleEmitter>();
+  private bonePalettes = new Map<string, Float32Array>(); // entity id -> flat bone palette (skin joints * 16 floats)
+
+  // Particle effect presets (matching editor presets)
+  private static readonly PARTICLE_PRESETS: Record<string, ParticleEmitterOptions> = {
+    smoke: { rate: 15, lifetime: [1.5, 3.0], speed: [0.3, 1.0], gravity: [0, 0.5, 0], maxParticles: 512 },
+    fire: { rate: 30, lifetime: [0.3, 0.7], speed: [0.8, 2.0], gravity: [0, -3, 0], maxParticles: 512 },
+    spark: { rate: 8, lifetime: [0.2, 0.5], speed: [1.5, 4.0], gravity: [0, -9.81, 0], maxParticles: 256 },
+    magic: { rate: 20, lifetime: [0.8, 1.5], speed: [0.2, 0.8], gravity: [0, -0.5, 0], maxParticles: 512 },
+  };
 
   private constructor(world: World3D) {
     this.worldRef = world;
@@ -351,7 +365,14 @@ export class PlaySession {
         this.ikSpecs.set(e.id, def.ik);
       }
     }
-  }
+    if (e.particleEffect) {
+      const preset = PlaySession.PARTICLE_PRESETS[e.particleEffect.name];
+      if (preset) {
+        const emitter = new ParticleEmitter(preset);
+        this.particleEmitters.set(e.id, emitter);
+      }
+    }
+    }
 
   /** Joins this entity's body to its target's body. Both must have bodies; missing ones are reported, not skipped. */
   addConstraintFor(world: World3D, e: PlayEntity): void {
@@ -482,13 +503,25 @@ export class PlaySession {
         if (input.jump) machine.setTrigger("jump");
         machine.setParameter("speed", speed);
         machine.setParameter("grounded", this._grounded);
-        machine.update(step);
+        const pose = machine.update(step);
         const snap = machine.snapshot();
         this.animationPoses.set(id, {
           state: snap.state,
           phase: snap.phase,
           transitionProgress: snap.transitionProgress,
         });
+        // Generate bone palette for rendering: convert the pose to skin-joint matrices
+        const entity = this.entities.get(id);
+        if (entity?.animation?.skeleton) {
+          const skeleton = entity.animation.skeleton as Skeleton;
+          const palette = buildSkinPalette(skeleton, pose);
+          // Flatten the Float32Array[] to a single flat Float32Array for the renderer
+          const flatPalette = new Float32Array(palette.length * 16);
+          for (let i = 0; i < palette.length; i++) {
+            flatPalette.set(palette[i], i * 16);
+          }
+          this.bonePalettes.set(id, flatPalette);
+        }
       }
     }
     // Update crowd navigation agents. Agents patrol between patrol points using navmesh pathfinding.
@@ -514,6 +547,16 @@ export class PlaySession {
           ? [0, 0, 0, 1]
           : [0, Math.sin(Math.atan2(dx, dz) / 2), 0, Math.cos(Math.atan2(dx, dz) / 2)];
         this._overrides.set(id, { position: [...newPos], rotation: rot, scale: this.scales.get(id) ?? [1, 1, 1] });
+      }
+    }
+    // Update and emit particle effects for entities with particleEffect
+    if (this.particleEmitters.size > 0) {
+      // Initialize particle renderer lazily (needs WebGL2 context from renderer)
+      // The renderer will be passed by the caller (editor) when drawing
+      for (const [id, emitter] of this.particleEmitters) {
+        const override = this._overrides.get(id);
+        const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
+        emitter.update(step, pos);
       }
     }
     profiler.end("play_session_step");
@@ -581,6 +624,23 @@ export class PlaySession {
   /** Last evaluated animation state for an animated entity: state name, clip phase (0..1), and crossfade progress. */
   animationState(entityId: string): { state: string; phase: number; transitionProgress: number } | undefined {
     return this.animationPoses.get(entityId);
+  }
+
+  /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
+  renderParticles(renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }): number {
+    if (this.particleEmitters.size === 0) return 0;
+    let calls = 0;
+    for (const [_id, emitter] of this.particleEmitters) {
+      if (emitter.particles.length > 0) {
+        calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
+      }
+    }
+    return calls;
+  }
+
+  /** Returns the flat bone palette (skin joints * 16 floats) for an entity, or undefined if none. */
+  getBonePalette(entityId: string): Float32Array | undefined {
+    return this.bonePalettes.get(entityId);
   }
 
   /** All animation state machines currently active in this session. */
