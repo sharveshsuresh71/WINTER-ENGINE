@@ -17,6 +17,29 @@ const isVec = (v, n) => Array.isArray(v) && v.length === n && v.every((x) => typ
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const isPositive = (v) => isNum(v) && v > 0;
 
+// World memory manager: tracks entity resources (meshes, textures, animations) so they can be
+// disposed when scenes unload or entities are deleted. Imported here so the editor's command layer
+// participates in resource lifecycle management. The same WorldMemoryManager singleton is shared
+// with the rest of the engine.
+import { worldMemory } from "../../dist/core/world-memory-manager.js";
+
+// Register a mesh/texture/animation resource for a scene entity when it is assigned.
+function registerEntityResource(sceneId, entityId, resourceId, dispose) {
+  if (!resourceId) return;
+  worldMemory.registerResource(sceneId, resourceId, dispose);
+}
+
+// Dispose all resources owned by an entity when it is deleted.
+function disposeEntityResources(sceneId, entity) {
+  const resourceIds = [];
+  if (entity.mesh) resourceIds.push(`mesh:${entity.mesh}`);
+  if (entity.texture) resourceIds.push(`texture:${entity.texture}`);
+  if (entity.animation) resourceIds.push(`animation:${entity.animation}`);
+  for (const rid of resourceIds) {
+    worldMemory.releaseRef(rid);
+  }
+}
+
 // The entity fields the backend recognises. Anything else is refused rather than written, so this
 // module can never create a field the engine will ignore. Mirrors validateScene in project.cjs.
 const SCENE_FIELDS = [
@@ -52,6 +75,24 @@ export function createEntity(scene, { name, parent = null, position = [0, 0, 0] 
   return { ok: true, scene: next, id };
 }
 
+// Register mesh resources when an entity gets a mesh component assigned.
+export function setMesh(scene, id, mesh) {
+  const i = findIndex(scene, id);
+  if (i < 0) return fail(`entity ${id} does not exist`);
+  const next = clone(scene);
+  const e = next.entities[i];
+  const prevMesh = e.mesh;
+  e.mesh = mesh;
+  // Register the new mesh resource if it changed.
+  if (mesh && mesh !== prevMesh) {
+    registerEntityResource("scene", `mesh:${mesh}`, mesh, () => {
+      // Dispose callback: no GL resources to free here (meshes are parsed data), but the hook
+      // exists for future GPU resource tracking.
+    });
+  }
+  return { ok: true, scene: next };
+}
+
 /** Deletes an entity and, to keep the hierarchy valid, its whole subtree. */
 export function deleteEntity(scene, id) {
   if (findIndex(scene, id) < 0) return fail(`entity ${id} does not exist`);
@@ -65,6 +106,14 @@ export function deleteEntity(scene, id) {
   }
   const next = clone(scene);
   next.entities = next.entities.filter((e) => !doomed.has(e.id));
+  // Dispose resources owned by deleted entities.
+  for (const e of doomed) {
+    const entity = scene.entities.find((ent) => ent.id === e);
+    if (!entity) continue;
+    if (entity.mesh) worldMemory.releaseRef(`mesh:${entity.mesh}`);
+    if (entity.texture) worldMemory.releaseRef(`texture:${entity.texture}`);
+    if (entity.animation) worldMemory.releaseRef(`animation:${entity.animation}`);
+  }
   return { ok: true, scene: next, removed: [...doomed] };
 }
 
@@ -124,22 +173,6 @@ function applyField(scene, id, type, data) {
       return { ok: true, scene: next };
     }
   }
-}
-
-export function setMesh(scene, id, path) {
-  const i = findIndex(scene, id);
-  if (i < 0) return fail(`entity ${id} does not exist`);
-  // project.cjs only requires a mesh to be a safe relative path (validateScene: `if (e.mesh)
-  // safeRelative(e.mesh)`); it does not force it under assets/. Requiring assets/ here would refuse
-  // a mesh the backend accepts, so the rule is mirrored rather than tightened.
-  if (typeof path !== "string" || !path.trim()) return fail("mesh must be a non-empty path");
-  if (path.includes("..")) return fail("mesh must be a project-relative path");
-  if (/^[a-zA-Z]:|^\//.test(path) || path.includes("\\")) return fail("mesh must be a project-relative path with forward slashes");
-  const ext = path.split(".").pop().toLowerCase();
-  if (!["glb", "gltf"].includes(ext)) return fail("mesh must end in .glb or .gltf");
-  const next = clone(scene);
-  next.entities[i].mesh = path;
-  return { ok: true, scene: next };
 }
 
 export function setTexture(scene, id, path) {

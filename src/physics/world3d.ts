@@ -424,6 +424,9 @@ export interface World3D {
   failed(): boolean;
   /** Clears the collected error list. The world stays stopped: a failed WASM step is never retried. */
   clearErrors(): void;
+  /** Rebase all physics bodies by the given world-space delta. Used when the origin is rebased so
+   *  physics coordinates stay numerically stable far from (0,0,0). */
+  rebaseOrigin(delta: Vec3): void;
 }
 
 const DEFAULT_FIXED_TIMESTEP = 1 / 60;
@@ -1291,6 +1294,24 @@ export async function createWorld3D({
     if (disposed) throw new Error("physics world is destroyed; create a new world");
   }
 
+  // Rebase all physics bodies by the given delta. Used when the world origin is rebased so that
+  // physics coordinates stay numerically stable far from (0,0,0). Bodies are moved in world space;
+  // dynamic bodies keep their velocities, static/kinematic bodies are teleported.
+  function rebaseOrigin(delta: Vec3): void {
+    assertAlive();
+    const dx = delta[0], dy = delta[1], dz = delta[2];
+    for (const body of bodies.values()) {
+      const p = bi.GetPosition(body.GetID());
+      body.SetPosition(new jolt.RVec3(p.GetX() + dx, p.GetY() + dy, p.GetZ() + dz), jolt.EActivation_Activate);
+    }
+    for (const rec of controllers.values()) {
+      if (rec.disposed) continue;
+      const cv = rec.cv;
+      const cur = readVec(cv.GetPosition());
+      cv.SetPosition(new jolt.RVec3(cur[0] + dx, cur[1] + dy, cur[2] + dz));
+    }
+  }
+
   return {
     fixedTimestep: FIXED,
     addBody, removeBody, getPose, debugBodies, setPose, setLinearVelocity,
@@ -1307,5 +1328,6 @@ export async function createWorld3D({
     errors: () => errorLog.list(),
     failed: () => stepFailed !== null,
     clearErrors: () => errorLog.clear(),
+    rebaseOrigin,
   };
 }
