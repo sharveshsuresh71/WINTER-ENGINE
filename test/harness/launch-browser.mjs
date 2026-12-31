@@ -50,11 +50,20 @@ export async function launchChrome(puppeteer) {
   const args = [
     ...bundledArgs,
     ...(root ? ["--no-sandbox"] : []),
+    // CI stability: run each browser with its own profile and without the zygote (zygote sharing
+    // can cause flaky crashes under concurrency). Disable the GPU sandbox because SwiftShader is
+    // used in headless CI where a real GPU sandbox is not available.
+    "--disable-gpu-sandbox",
+    "--no-zygote",
     `--user-data-dir=${userDataDir}`,
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
     "--ignore-gpu-blocklist",
     "--disable-dev-shm-usage",
+    // Keep timers and animation running even when the headless window is not focused, so
+    // requestAnimationFrame-driven games and the editor render loop do not stall.
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
   ];
   try {
     return await lib.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });

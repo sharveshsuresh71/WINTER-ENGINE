@@ -37,7 +37,7 @@ async function withLab(t, fn) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  await page.goto(`http://127.0.0.1:${port}/test/harness/pixels.html`, { waitUntil: "load", timeout: 30000 });
+  await page.goto(`http://127.0.0.1:${port}/test/harness/pixels.html`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await page.waitForFunction("window.labReady === true", { timeout: 120000 });
   const result = await page.evaluate(fn);
   assert.deepEqual(errors, [], `page errors: ${errors.join("; ")}`);
