@@ -1,6 +1,7 @@
 node_modules/
 dist/
 test-output/
+evidence/
 desktop/ui/engine/
 
 # Rust build output

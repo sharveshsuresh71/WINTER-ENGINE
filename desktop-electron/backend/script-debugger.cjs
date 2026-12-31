@@ -183,6 +183,7 @@ class ScriptDebugSession {
         this.pendingDecision = null;
         this.paused = false;
         this.currentPauseInfo = null;
+        this.decisionResolver = null; // Clear resolver to avoid stale reference
         this.executeDecision(action);
         resolve();
       }
@@ -212,7 +213,8 @@ class ScriptDebugSession {
    * Executes a debug decision by sending the appropriate V8 inspector command.
    */
   executeDecision(action) {
-    if (action === "stepOver") this.#post("Debugger.stepOver");
+    if (action === "pause") this.#post("Debugger.pause");
+    else if (action === "stepOver") this.#post("Debugger.stepOver");
     else if (action === "stepInto") this.#post("Debugger.stepInto");
     else if (action === "stepOut") this.#post("Debugger.stepOut");
     else this.#post("Debugger.resume");
