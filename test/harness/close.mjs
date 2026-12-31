@@ -20,13 +20,25 @@ export function closeServer(server, timeoutMs = 5000) {
 
 // Closes a browser, rejecting after `timeoutMs` if Chrome does not shut down in time.
 // The underlying close() keeps running; we stop waiting so the test suite is not blocked.
-export async function closeBrowser(browser, timeoutMs = 10000) {
+// Critically, we also wait for the Chrome process to truly exit: a leaked Chrome process keeps
+// consuming CPU and GPU and makes the *next* parallel test's page navigation time out, which is
+// how a single hung browser cascades into cancelled tests across the suite.
+export async function closeBrowser(browser, timeoutMs = 15000) {
+  const process = browser.process();
   await Promise.race([
     browser.close(),
     new Promise((_, reject) => {
       setTimeout(() => reject(new Error(`browser.close() did not complete within ${timeoutMs}ms`)), timeoutMs);
     }),
   ]);
+  if (process && process.exitCode === null && !process.killed) {
+    await Promise.race([
+      new Promise(resolve => process.once("exit", resolve)),
+      new Promise((_, reject) => {
+        setTimeout(() => reject(new Error(`chrome process did not exit within ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  }
 }
 
 // Starts an HTTP server and launches Chrome, registering robust cleanup with t.after. If Chrome

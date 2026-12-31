@@ -75,7 +75,7 @@ test("desktop Play mode runs the engine session: physics, walking, jumping, clea
   const diag = trackPage(page);
   const errors = diag.errors;
   await page.evaluateOnNewDocument(TAURI_MOCK);
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
 
   await page.click("#btnOpen");
@@ -91,10 +91,19 @@ test("desktop Play mode runs the engine session: physics, walking, jumping, clea
     const p = window.winterEditor.playState().bodies.crate;
     return p && p[1] < 1.0;
   }, { timeout: 120000, polling: 100 });
-  await new Promise((r) => setTimeout(r, 2000));
-  const settled = await page.evaluate(() => window.winterEditor.playState());
-  assert.ok(Math.abs(settled.bodies.crate[1] - 0.5) < 0.15, `crate rests on the floor, y=${settled.bodies.crate[1]}`);
-  assert.equal(settled.grounded, true, "character is grounded");
+  // Wait until the crate has settled on the floor (its vertical position stops changing), rather
+  // than sleeping a fixed amount and hoping it came to rest.
+  let settledY = null;
+  for (let i = 0; i < 40; i++) {
+    const a = await page.evaluate(() => window.winterEditor.playState().bodies.crate[1]);
+    await new Promise((r) => setTimeout(r, 50));
+    const b = await page.evaluate(() => window.winterEditor.playState().bodies.crate[1]);
+    if (Math.abs(a - b) < 0.01) { settledY = b; break; }
+    settledY = b;
+  }
+  assert.ok(settledY !== null, "crate came to rest on the floor");
+  assert.ok(Math.abs(settledY - 0.5) < 0.15, `crate rests on the floor, y=${settledY.toFixed(2)}`);
+  assert.equal(await page.evaluate(() => window.winterEditor.playState().grounded), true, "character is grounded");
 
   // Walk: hold W for about a second and expect the character to move.
   const before = (await page.evaluate(() => window.winterEditor.playState())).character;

@@ -57,13 +57,17 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
 
   const joint = (name) => page.evaluate((n) => window.ual.joint(n), name);
   const shot = async (name) => {
-    await sleep(200);
     const png = await page.screenshot({ type: "png" });
     await mkdir(join(root, "test-output"), { recursive: true });
     await writeFile(join(root, "test-output", `ual-${name}.png`), png);
     return { png, hash: createHash("sha256").update(png).digest("hex") };
   };
   const waitState = (s) => page.waitForFunction((st) => window.ual.state() === st, { timeout: 30000 }, s);
+
+  // Wait a few frames after a state change so screenshots/pose checks capture a real pose rather
+  // than the exact frame the label switched on. Bounded to ~100ms (~6 frames at 60fps), not an
+  // arbitrary long sleep.
+  const nextFrame = async () => await new Promise((r) => setTimeout(r, 100));
 
   // Record every locomotion state in the page itself, so no transition is missed
   // while the test is busy taking screenshots.
@@ -80,7 +84,7 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
   // Idle: arms hang. The hand must be well below the shoulder (the T-pose has them level).
   await page.evaluate(() => window.ual.hold({ dir: [0, 0], speed: 0 }));
   await waitState("idle");
-  await sleep(800);
+  await nextFrame();
   const idle = await shot("idle");
   const handIdle = await joint("DEF-hand.L"), shoulderIdle = await joint("DEF-upper_arm.L");
   assert.ok(handIdle[2] < shoulderIdle[2] - 0.2, `idle: hand z ${handIdle[2].toFixed(2)} should be well below shoulder z ${shoulderIdle[2].toFixed(2)}`);
@@ -89,7 +93,7 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
   const feetIdle = Math.abs((await joint("DEF-foot.L"))[2] - (await joint("DEF-foot.R"))[2]);
   assert.ok(feetIdle < 0.05, `idle: feet level, difference ${feetIdle.toFixed(3)} m`);
 
-  // Walk: the feet step apart at some point in a second of walking.
+  // Walk: the feet step apart while walking.
   await page.evaluate(() => window.ual.hold({ dir: [1, 0], speed: 2 }));
   await waitState("walk");
   let maxStep = 0;
@@ -104,7 +108,7 @@ test("UAL character in Chromium: frames differ, and the poses are correct", { ti
   // Run and jump: frames render and differ from walk and idle.
   await page.evaluate(() => window.ual.hold({ dir: [1, 0], speed: 5.5 }));
   await waitState("run");
-  await sleep(500);
+  await nextFrame();
   const run = await shot("run");
 
   await page.evaluate(() => window.ual.hold({ dir: [0, 0], speed: 0 }));

@@ -91,7 +91,7 @@ async function openEditor(t, sceneJson) {
   const diag = trackPage(page);
   const errors = diag.errors;
   await page.evaluateOnNewDocument(tauriMock(sceneJson));
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
+  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
   page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push("console: " + m.text()); });
   await page.click("#btnOpen");
