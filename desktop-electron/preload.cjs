@@ -36,20 +36,24 @@ contextBridge.exposeInMainWorld("winter", {
   debug: {
     // Debugger events from the main process
     onPaused: (callback) => {
-      ipcRenderer.on("winter:debug:paused", (_event, info) => callback(info));
-      return () => ipcRenderer.removeListener("winter:debug:paused", callback);
+      const wrapper = (_event, info) => callback(info);
+      ipcRenderer.on("winter:debug:paused", wrapper);
+      return () => ipcRenderer.removeListener("winter:debug:paused", wrapper);
     },
     onResumed: (callback) => {
-      ipcRenderer.on("winter:debug:resumed", (_event) => callback());
-      return () => ipcRenderer.removeListener("winter:debug:resumed", callback);
+      const wrapper = (_event) => callback();
+      ipcRenderer.on("winter:debug:resumed", wrapper);
+      return () => ipcRenderer.removeListener("winter:debug:resumed", wrapper);
     },
     onBreakpointHit: (callback) => {
-      ipcRenderer.on("winter:debug:breakpoint-hit", (_event, info) => callback(info));
-      return () => ipcRenderer.removeListener("winter:debug:breakpoint-hit", callback);
+      const wrapper = (_event, info) => callback(info);
+      ipcRenderer.on("winter:debug:breakpoint-hit", wrapper);
+      return () => ipcRenderer.removeListener("winter:debug:breakpoint-hit", wrapper);
     },
     onOutput: (callback) => {
-      ipcRenderer.on("winter:debug:output", (_event, info) => callback(info));
-      return () => ipcRenderer.removeListener("winter:debug:output", callback);
+      const wrapper = (_event, info) => callback(info);
+      ipcRenderer.on("winter:debug:output", wrapper);
+      return () => ipcRenderer.removeListener("winter:debug:output", wrapper);
     },
   },
 });

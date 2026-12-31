@@ -204,7 +204,7 @@ class ScriptDebugSession {
       this.paused = false;
       this.currentPauseInfo = null;
       this.executeDecision(action);
-      resolve();
+      resolver();
     }
   }
 
