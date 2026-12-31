@@ -692,6 +692,42 @@ export class PlaySession {
     if (!agent) return false;
     return agent.setDestination([destination[0], destination[1], destination[2]]);
   }
+
+  // ---- Netfox snapshot application methods ----
+
+  /** Applies an authoritative entity pose from a server snapshot (for rollback/interpolation). */
+  applyEntityPose(entityId: string, pose: PlayPose): void {
+    if (this._overrides.has(entityId)) {
+      this._overrides.set(entityId, pose);
+    }
+  }
+
+  /** Sets the grounded state for the character entity (for rollback/interpolation). */
+  setGrounded(grounded: boolean): void {
+    this._grounded = grounded;
+  }
+
+  /** Gets the grounded state of the character entity. */
+  getGrounded(): boolean {
+    return this._grounded;
+  }
+
+  /** Sets the destination of a crowd agent from a server snapshot (for rollback/interpolation). */
+  setCrowdAgentDestination(entityId: string, destination: Vec3 | null): boolean {
+    const agent = this.crowdAgents.get(entityId);
+    if (!agent) return false;
+    if (destination) {
+      return agent.setDestination([destination[0], destination[1], destination[2]]);
+    } else {
+      agent.stop();
+      return true;
+    }
+  }
+
+  /** Gets the current animation state machine for an entity (for snapshot application). */
+  getAnimationMachine(entityId: string): AnimationStateMachine | undefined {
+    return this.animationMachines.get(entityId);
+  }
 }
 
 type Motion = 'dynamic' | 'kinematic' | 'static';

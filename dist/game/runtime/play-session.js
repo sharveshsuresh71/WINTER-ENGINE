@@ -574,6 +574,38 @@ export class PlaySession {
             return false;
         return agent.setDestination([destination[0], destination[1], destination[2]]);
     }
+    // ---- Netfox snapshot application methods ----
+    /** Applies an authoritative entity pose from a server snapshot (for rollback/interpolation). */
+    applyEntityPose(entityId, pose) {
+        if (this._overrides.has(entityId)) {
+            this._overrides.set(entityId, pose);
+        }
+    }
+    /** Sets the grounded state for the character entity (for rollback/interpolation). */
+    setGrounded(grounded) {
+        this._grounded = grounded;
+    }
+    /** Gets the grounded state of the character entity. */
+    getGrounded() {
+        return this._grounded;
+    }
+    /** Sets the destination of a crowd agent from a server snapshot (for rollback/interpolation). */
+    setCrowdAgentDestination(entityId, destination) {
+        const agent = this.crowdAgents.get(entityId);
+        if (!agent)
+            return false;
+        if (destination) {
+            return agent.setDestination([destination[0], destination[1], destination[2]]);
+        }
+        else {
+            agent.stop();
+            return true;
+        }
+    }
+    /** Gets the current animation state machine for an entity (for snapshot application). */
+    getAnimationMachine(entityId) {
+        return this.animationMachines.get(entityId);
+    }
 }
 // Particle effect presets (matching editor presets)
 PlaySession.PARTICLE_PRESETS = {

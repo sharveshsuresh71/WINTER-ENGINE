@@ -33,4 +33,23 @@ contextBridge.exposeInMainWorld("winter", {
       }
     },
   },
+  debug: {
+    // Debugger events from the main process
+    onPaused: (callback) => {
+      ipcRenderer.on("winter:debug:paused", (_event, info) => callback(info));
+      return () => ipcRenderer.removeListener("winter:debug:paused", callback);
+    },
+    onResumed: (callback) => {
+      ipcRenderer.on("winter:debug:resumed", (_event) => callback());
+      return () => ipcRenderer.removeListener("winter:debug:resumed", callback);
+    },
+    onBreakpointHit: (callback) => {
+      ipcRenderer.on("winter:debug:breakpoint-hit", (_event, info) => callback(info));
+      return () => ipcRenderer.removeListener("winter:debug:breakpoint-hit", callback);
+    },
+    onOutput: (callback) => {
+      ipcRenderer.on("winter:debug:output", (_event, info) => callback(info));
+      return () => ipcRenderer.removeListener("winter:debug:output", callback);
+    },
+  },
 });

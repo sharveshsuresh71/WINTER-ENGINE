@@ -28,7 +28,7 @@ import {
   degreesToRadians, radiansToDegrees, listConstraints,
 } from "./constraints.js";
 import { initDebugger, showDebugger, hideDebugger } from "./debugger.js";
-import { initAnimationIK, showAnimationIK, hideAnimationIK, refreshEntityList: refreshAnimIKEntityList } from "./animation-ik.js";
+import { initAnimationIK, showAnimationIK, hideAnimationIK, refreshEntityList as refreshAnimIKEntityList } from "./animation-ik.js";
 // The single validated write path for scene edits. Inspector changes go through these commands so a
 // user edit gets exactly the validation an AI edit gets, and is refused when the value would make the
 // scene unsavable. Before this, the inspector mutated state.scene directly and could write an
@@ -389,8 +389,10 @@ function frame() {
       const gpu = state.gpu.get(e.mesh);
       if (!gpu) { loadAsset(e.mesh); continue; }
       const m = worlds.get(e.id);
-      // During Play, use PlaySession's bone palettes for skinned rendering.
-      const bonePalette = isPlaying() ? play.session.getBonePalette(e.id) : undefined;
+      // During Play, use PlayAnimation's bone palette (from startAnimations) as primary,
+      // with PlaySession's as fallback for non-Ozz animations.
+      const anim = isPlaying() ? play.anims.get(e.id) : undefined;
+      const bonePalette = anim?.palette ?? (isPlaying() ? play.session.getBonePalette(e.id) : undefined);
       for (const p of gpu.primitives) {
         const boneMatrices = bonePalette && p.skin !== undefined ? bonePalette : undefined;
         const drawn = renderer.drawMesh(p.mesh, m, {

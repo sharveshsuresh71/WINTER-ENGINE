@@ -415,15 +415,22 @@ export function serializePlaySession(session: PlaySession): PlaySnapshotState {
 }
 
 /** Apply a snapshot to a PlaySession for interpolation/rollback. */
-export function applyPlaySnapshot(_session: PlaySession, _snapshot: PlaySnapshotState): void {
-  // Apply entity poses (the renderer uses these for drawing)
-  // Note: The PlaySession's overrides are updated each step by the simulation.
-  // This function is for applying authoritative server state during rollback or interpolation.
-  // The actual application depends on the client's rendering approach.
+export function applyPlaySnapshot(session: PlaySession, snapshot: PlaySnapshotState): void {
+  // Apply entity poses
+  for (const [entityId, { pose, grounded }] of snapshot.entities) {
+    session.applyEntityPose(entityId, pose);
+    if (grounded !== undefined) {
+      session.setGrounded(grounded);
+    }
+  }
   
-  // Apply animation states - Animation state is read by the renderer via animationState()
+  // Apply crowd states - update agent destinations
+  for (const [entityId, crowdState] of snapshot.crowdStates) {
+    session.setCrowdAgentDestination(entityId, crowdState.destination);
+  }
   
-  // Apply crowd states - Crowd state is read by the renderer via crowdAgentState()
+  // Animation states are read by the renderer via animationState() which reads from the machine's snapshot
+  // The animation state machines are updated by the simulation each step
 }
 
 // ---------------------------------------------------------------------------

@@ -69,10 +69,11 @@ const PATH_ARGS = {
   recovery_discard: ["path"],
 };
 
-function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport, tracker, logDir }) {
+function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState, gameExport, tracker, logDir, mainWindow }) {
   const ai = createAiCommands({ settingsPath, secrets, fetchImpl });
   let panel = null;
   let debugSession = null; // persistent interactive debug session
+  let mainWindowRef = mainWindow;
   const debugTimings = () => {
     if (!panel) panel = debugPanel.createDebugPanel({ diagnostics, tracker: tracker ?? null, logDir: logDir ?? (diagnostics ? require("path").dirname(diagnostics.file) : ".") });
     return panel;
@@ -204,12 +205,13 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
         state: state ?? null,
         timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 5000,
         pauseOnAllExceptions: pauseOnAllExceptions === true,
-        onPaused: (info, ctl) => {
-          // Auto-resume with watch expression evaluation
-          for (const expr of (debugSession.watchExpressions || [])) {
-            try { ctl.evaluate(expr); } catch { /* ignore bad watch */ }
+        onPaused: (info) => {
+          // Emit paused event to renderer
+          if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+            mainWindowRef.webContents.send("winter:debug:paused", info);
           }
-          ctl.resume();
+          // Debug session pauses here - client must issue script_debug_control to continue
+          // Watch expressions can be evaluated via script_debug_evaluate when paused
         },
       });
       debugSession.watchExpressions = Array.isArray(watchExpressions) ? watchExpressions.map(String) : [];
@@ -223,6 +225,9 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       if (debugSession) {
         debugSession.stop();
         debugSession = null;
+        if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+          mainWindowRef.webContents.send("winter:debug:resumed", { reason: "stopped" });
+        }
         return { ok: true };
       }
       return { ok: false, error: "No active debug session" };
@@ -233,21 +238,31 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       const lineNum = Number(line);
       if (!Number.isInteger(lineNum) || lineNum < 1) throw new RangeError("breakpoint lines are 1-based user source lines");
       const entry = debugSession.setBreakpoint(lineNum);
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        mainWindowRef.webContents.send("winter:debug:breakpoint-hit", { line: lineNum, action: "set" });
+      }
       return { ok: true, breakpoint: entry };
     },
 
     script_debug_remove_breakpoint: ({ line }) => {
       if (!debugSession) throw new Error("No active debug session.");
-      // The backend doesn't have a direct remove, but we can track and ignore
-      // For now, return ok - the session will need restart to fully remove
-      return { ok: true, message: "Breakpoint removal requires session restart" };
+      const lineNum = Number(line);
+      if (!Number.isInteger(lineNum) || lineNum < 1) throw new RangeError("breakpoint lines are 1-based user source lines");
+      const result = debugSession.removeBreakpoint(lineNum);
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        mainWindowRef.webContents.send("winter:debug:breakpoint-hit", { line: lineNum, action: "remove" });
+      }
+      return result;
     },
 
     script_debug_control: ({ command }) => {
       if (!debugSession) throw new Error("No active debug session.");
       const validCommands = ["pause", "resume", "stepOver", "stepInto", "stepOut"];
       if (!validCommands.includes(command)) throw new Error(`Invalid debug command: ${command}`);
-      debugSession.pendingDecision = command;
+      debugSession.setDecision(command);
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        mainWindowRef.webContents.send("winter:debug:output", { command, action: "control" });
+      }
       return { ok: true };
     },
 
@@ -255,6 +270,9 @@ function createInvoker({ settingsPath, secrets, fetchImpl, diagnostics, appState
       if (!debugSession) throw new Error("No active debug session.");
       if (!debugSession.pauseLog.length) throw new Error("Script not paused - cannot evaluate");
       const result = debugSession.evaluate(String(expression), Number(frameIndex) || 0);
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        mainWindowRef.webContents.send("winter:debug:output", { expression, result });
+      }
       return result;
     },
 

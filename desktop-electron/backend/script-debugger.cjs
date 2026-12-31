@@ -102,6 +102,31 @@ class ScriptDebugSession {
     return entry;
   }
 
+  /**
+   * Removes a breakpoint at a USER source line (1-based).
+   */
+  removeBreakpoint(userLine) {
+    if (!Number.isInteger(userLine) || userLine < 1) throw new RangeError("breakpoint lines are 1-based user source lines");
+    const programLine = this.sourceLineOffset + userLine - 1;
+    const entry = this.breakpointRequests.find(e => e.userLine === userLine);
+    if (!entry) return { ok: false, error: "Breakpoint not found" };
+    const res = this.#post("Debugger.removeBreakpointByUrl", { url: DEBUG_SCRIPT_URL, lineNumber: programLine, columnNumber: 0 });
+    this.breakpointRequests = this.breakpointRequests.filter(e => e.userLine !== userLine);
+    return { ok: true, removed: entry.userLine, response: res };
+  }
+
+  /**
+   * Clears all breakpoints.
+   */
+  clearAllBreakpoints() {
+    for (const entry of this.breakpointRequests) {
+      const programLine = this.sourceLineOffset + entry.userLine - 1;
+      this.#post("Debugger.removeBreakpointByUrl", { url: DEBUG_SCRIPT_URL, lineNumber: programLine, columnNumber: 0 });
+    }
+    this.breakpointRequests = [];
+    return { ok: true, message: "All breakpoints cleared" };
+  }
+
   #handlePaused(params) {
     const frames = (params.callFrames || []).map((f) => this.#mapFrame(f));
     // V8 (Node 26 and earlier) reports URL breakpoints resolved before the script parsed with
@@ -117,23 +142,76 @@ class ScriptDebugSession {
       exception: params.data ? { text: params.data.text ?? null, description: params.data.description ?? null } : null,
     };
     this.pauseLog.push(info);
-    const ctl = {
-      pausedInfo: info,
-      evaluate: (expression, frameIndex = 0) => this.evaluate(expression, frameIndex),
-      stepOver: () => { this.pendingDecision = "stepOver"; },
-      stepInto: () => { this.pendingDecision = "stepInto"; },
-      stepOut: () => { this.pendingDecision = "stepOut"; },
-      resume: () => { this.pendingDecision = "resume"; },
-    };
+    this.paused = true;
+    this.currentPauseInfo = info;
+
+    // Call the onPaused callback if provided (for one-shot debug runs with watch expressions)
     if (this.onPaused) {
       try {
-        this.onPaused(info, ctl);
+        const ctl = {
+          pausedInfo: info,
+          evaluate: (expression, frameIndex = 0) => this.evaluate(expression, frameIndex),
+          stepOver: () => { this.pendingDecision = "stepOver"; },
+          stepInto: () => { this.pendingDecision = "stepInto"; },
+          stepOut: () => { this.pendingDecision = "stepOut"; },
+          resume: () => { this.pendingDecision = "resume"; },
+        };
+        const result = this.onPaused(info, ctl);
+        if (result && typeof result.then === 'function') {
+          // If the callback returns a Promise, wait for it to resolve
+          return result.then(() => this.waitForDecision());
+        }
       } catch {
         // A throwing handler must not strand the isolate paused; fall through to the auto-resume.
       }
     }
-    const action = this.pendingDecision ?? "resume";
-    this.pendingDecision = null;
+
+    // Wait for a decision instead of auto-resuming
+    this.waitForDecision();
+  }
+
+  /**
+   * Waits for a debug decision (pause, stepOver, stepInto, stepOut, resume).
+   * This is called when the script pauses and waits for the client to issue a command.
+   */
+  waitForDecision() {
+    return new Promise((resolve) => {
+      this.decisionResolver = resolve;
+      // Process any pending decision if already set
+      if (this.pendingDecision) {
+        const action = this.pendingDecision;
+        this.pendingDecision = null;
+        this.paused = false;
+        this.currentPauseInfo = null;
+        this.executeDecision(action);
+        resolve();
+      }
+    });
+  }
+
+  /**
+   * Sets a pending decision and resolves the waiting promise.
+   */
+  setDecision(action) {
+    const validActions = ["pause", "resume", "stepOver", "stepInto", "stepOut"];
+    if (!validActions.includes(action)) {
+      throw new Error(`Invalid debug action: ${action}`);
+    }
+    this.pendingDecision = action;
+    if (this.decisionResolver) {
+      const resolver = this.decisionResolver;
+      this.decisionResolver = null;
+      this.paused = false;
+      this.currentPauseInfo = null;
+      this.executeDecision(action);
+      resolve();
+    }
+  }
+
+  /**
+   * Executes a debug decision by sending the appropriate V8 inspector command.
+   */
+  executeDecision(action) {
     if (action === "stepOver") this.#post("Debugger.stepOver");
     else if (action === "stepInto") this.#post("Debugger.stepInto");
     else if (action === "stepOut") this.#post("Debugger.stepOut");
@@ -185,10 +263,11 @@ class ScriptDebugSession {
     return entry;
   }
 
-  /** Runs the script under the debugger. Returns { result, error, pauses }. */
+  /** Runs the script under the debugger interactively. Returns the result when the script finishes. */
   run() {
     if (this.finished) throw new Error("this debug session already ran");
     this.finished = true;
+
     try {
       this.result = vm.runInContext(this.program, this.context, { timeout: this.timeoutMs, filename: DEBUG_SCRIPT_URL });
       this.error = null;
@@ -198,7 +277,19 @@ class ScriptDebugSession {
     } finally {
       this.#disconnect();
     }
-    return { result: this.result, error: this.error, pauses: this.pauseLog.length };
+    return { result: this.result, error: this.error ?? null, pauses: this.pauseLog.length };
+  }
+
+  /**
+   * Waits for the script to finish executing (either completes or throws).
+   * Can be used to wait for the script to finish after issuing debug commands.
+   */
+  waitForFinish() {
+    while (!this.finished) {
+      // Synchronous wait - the script runs synchronously in run()
+      // This is a no-op since run() is synchronous
+    }
+    return { result: this.result, error: this.error ?? null, pauses: this.pauseLog.length };
   }
 
   /** Stops the session and releases the inspector handle (safe to call before, during or after run). */
@@ -218,7 +309,7 @@ class ScriptDebugSession {
     return {
       finished: this.finished,
       result: this.result,
-      error: this.error,
+      error: this.error ?? null,
       pauseOnAllExceptions: this.pauseOnAllExceptions,
       breakpoints: this.breakpointRequests,
       pauses: this.pauseLog,

@@ -89,9 +89,13 @@ async function clearAllBreakpoints() {
 }
 
 // Watch expressions
-function addWatch(expression) {
+function addWatch() {
+  const input = $("dbgWatch");
+  const expr = input.value.trim();
+  if (!expr) return;
   const id = Date.now();
-  dbg.watches.push({ id, expression, value: null });
+  dbg.watches.push({ id, expression: expr, value: null });
+  input.value = "";
   renderWatches();
 }
 
@@ -228,27 +232,6 @@ function toggleBreakpoint(file, line, enabled) {
     if (enabled) setBreakpoint(bp.file, bp.line, bp.condition);
     else removeBreakpoint(bp.file, bp.line);
   }
-}
-
-// Watch expressions
-function addWatch() {
-  const input = $("dbgWatch");
-  const expr = input.value.trim();
-  if (!expr) return;
-  const id = Date.now();
-  dbg.watches.push({ id, expression: expr, value: null });
-  input.value = "";
-  renderWatches();
-}
-
-function removeWatch(id) {
-  dbg.watches = dbg.watches.filter(w => w.id !== id);
-  renderWatches();
-}
-
-function clearWatches() {
-  dbg.watches = [];
-  renderWatches();
 }
 
 async function evaluateWatch(watch) {

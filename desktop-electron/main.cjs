@@ -388,6 +388,7 @@ app.whenReady().then(() => {
     diagnostics: diag,
     appState,
     gameExport: { engineDir: path.join(uiDir(), "engine"), playerDir: path.join(__dirname, "player") },
+    mainWindow,
   });
 
   // The editor UI, served from the winter:// scheme. Resolution is pure and tested; only the
