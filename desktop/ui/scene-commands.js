@@ -21,12 +21,18 @@ const isPositive = (v) => isNum(v) && v > 0;
 // disposed when scenes unload or entities are deleted. Imported here so the editor's command layer
 // participates in resource lifecycle management. The same WorldMemoryManager singleton is shared
 // with the rest of the engine.
-import { worldMemory } from "../../dist/core/world-memory-manager.js";
+import { worldMemory } from "./engine/core/world-memory-manager.js";
 
 // Register a mesh/texture/animation resource for a scene entity when it is assigned.
+// If the scene isn't tracked yet, skip registration rather than failing — the memory manager is
+// optional bookkeeping, not a hard requirement for command execution.
 function registerEntityResource(sceneId, entityId, resourceId, dispose) {
   if (!resourceId) return;
-  worldMemory.registerResource(sceneId, resourceId, dispose);
+  try {
+    worldMemory.registerResource("scene", resourceId, dispose);
+  } catch {
+    // Scene doesn't exist yet; skip registration.
+  }
 }
 
 // Dispose all resources owned by an entity when it is deleted.

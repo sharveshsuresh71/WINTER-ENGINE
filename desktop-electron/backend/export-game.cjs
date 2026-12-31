@@ -22,6 +22,8 @@ const REQUIRED_ENGINE_FILES = [
   "render/math.js",
   "physics/world3d.js",
   "game/runtime/play-session.js",
+  "core/world-memory-manager.js",
+  "core/origin-rebasing.js",
 ];
 // Jolt is a bare import (`jolt-physics`). The player page maps it with an import map to this file,
 // and every file in the folder is copied, because the WASM build loads a sibling .wasm file.

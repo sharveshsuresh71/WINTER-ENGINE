@@ -192,6 +192,9 @@ test("the backend acceptance run passes every automated step and records the evi
     // Gameplay modules imported by character-animator.js
     "game/gameplay/locomotion-states.js": "export class LocomotionMachine {};\n",
     "game/gameplay/character-controller.js": "export class CharacterController {};\n",
+    // Core modules required by the export (world memory manager and origin rebasing)
+    "core/world-memory-manager.js": "export const worldMemory = { registerResource() {}, releaseRef() {}, createScene() {}, loadScene() {}, unloadScene() {}, registerStandalone() {}, addRef() {}, releaseRef() {}, diagnostics() {}, checkLeaks() {}, disposeAll() {} };\n",
+    "core/origin-rebasing.js": "export class OriginRebaser { constructor() { this.origin = [0, 0, 0]; this._rebaseCount = 0; } getOrigin() { return [...this.origin]; } setOrigin(origin) { this.origin = [...origin]; } rebase(newOrigin) { this.origin = [...newOrigin]; this._rebaseCount++; for (const listener of this.listeners) { listener(this.origin); } } onRebaseEvent(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); } worldToLocal(world) { return [world[0] - this.origin[0], world[1] - this.origin[1], world[2] - this.origin[2]]; } localToWorld(local) { return [local[0] + this.origin[0], local[1] + this.origin[1], local[2] + this.origin[2]]; } rebasePosition(worldPos) { return this.worldToLocal(worldPos); } get rebaseCount() { return this._rebaseCount; } serialize() { return { origin: [...this.origin], rebaseCount: this._rebaseCount }; } deserialize(data) { this.origin = [...data.origin]; if (data.rebaseCount !== undefined) { this._rebaseCount = data.rebaseCount; } } }\nexport const originRebaser = new OriginRebaser();\n",
   };
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(dirname(join(engine, f)), { recursive: true });
