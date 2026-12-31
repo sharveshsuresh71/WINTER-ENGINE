@@ -17,6 +17,29 @@
 //   ktx-parse (layout reference): https://github.com/mrdoob/three.js/blob/dev/examples/jsm/libs/ktx-parse.module.js
 
 import './gl.js';
+import { initZstd, isZstdReady, decompressZstd, resetZstd } from './zstd.js';
+
+const errText = (e: unknown) => (typeof e === 'string' ? e : (e as any)?.message ?? String(e));
+
+// ZSTD decompressor instance (lazy-initialized)
+let zstdDecompressor: { decompress: (data: Uint8Array) => Promise<Uint8Array> } | null = null;
+
+/** Initialize ZSTD decompressor for KTX2 supercompression. */
+export async function initKtx2Zstd(options: { factory?: any; wasmBinary?: Uint8Array; jsPath?: string; wasmPath?: string } = {}): Promise<void> {
+  await initZstd(options);
+  zstdDecompressor = { decompress: decompressZstd };
+}
+
+/** Check if ZSTD decompressor is ready. */
+export function isKtx2ZstdReady(): boolean {
+  return isZstdReady();
+}
+
+/** Reset ZSTD decompressor (tests). */
+export function resetKtx2Zstd(): void {
+  resetZstd();
+  zstdDecompressor = null;
+}
 
 // ---------------------------------------------------------------------------
 // Container types
@@ -596,12 +619,24 @@ export function createTextureFromKtx2(gl: WebGL2RenderingContext, ktx: Ktx2Textu
     throw new Error('KTX2 file is BasisLZ-encoded: use loadKtx2Bytes with an initialized Basis transcoder');
   }
   const h = ktx.header;
+  
+  // Handle supercompression (ZSTD/ZLIB) - only ZSTD with decompressor is supported
   if (h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD || h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZLIB) {
-    throw new Error(
-      `KTX2 file uses ${h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD ? 'ZSTD' : 'ZLIB'} supercompression, ` +
-      'which this loader does not decompress; re-encode the file without supercompression (toktx --ktx2_no_zstd) or ' +
-      'as a BasisLZ file (the transcoder handles those)'
-    );
+    if (zstdDecompressor && h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD) {
+      // For ZSTD decompression, we need async - use the async version
+      throw new Error('ZSTD supercompression requires async loading. Use loadKtx2Bytes instead.');
+    } else if (h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZLIB) {
+      throw new Error(
+        'KTX2 file uses ZLIB supercompression, which is not supported. ' +
+        'Re-encode the file without supercompression (toktx --ktx2_no_zstd) or use ZSTD with a ZSTD decompressor.'
+      );
+    } else {
+      throw new Error(
+        `KTX2 file uses ${h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD ? 'ZSTD' : 'ZLIB'} supercompression, ` +
+        'but no ZSTD decompressor is initialized. Call initKtx2Zstd() with a ZSTD WASM module, ' +
+        'or re-encode the file without supercompression (toktx --ktx2_no_zstd) or as a BasisLZ file.'
+      );
+    }
   }
   if (h.layerCount > 1) {
     throw new Error(`KTX2 texture arrays (layerCount ${h.layerCount}) are not supported by the direct upload path; use a 2D or cubemap file`);
@@ -642,6 +677,94 @@ export function createTextureFromKtx2(gl: WebGL2RenderingContext, ktx: Ktx2Textu
     }
     default: {
       // GPU-compressed direct formats.
+      const support = detectCompressedFormats(gl);
+      const plan = compressedUploadPlan(h.vkFormat, support);
+      if (!plan) {
+        throw new Error(
+          `Unsupported KTX2 vkFormat ${h.vkFormat}: no upload path (uncompressed RGBA8/sRGB or an extension-backed ` +
+          `BC1/BC3/ETC2/ASTC format with its WebGL extension present)`
+        );
+      }
+      for (const image of ktx.images) {
+        const target = isCube ? CUBE_TARGETS[image.face] : gl.TEXTURE_2D;
+        gl.compressedTexImage2D(target, image.level, plan.internalFormat, image.width, image.height, 0, image.imageData);
+      }
+      break;
+    }
+  }
+
+  setSamplerParams(gl, target0, h.levelCount);
+  gl.bindTexture(isCube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, null);
+  return texture;
+}
+
+/** Async version that supports ZSTD supercompression decompression. */
+export async function createTextureFromKtx2Async(gl: WebGL2RenderingContext, ktx: Ktx2Texture, options: CreateTextureOptions = {}): Promise<WebGLTexture> {
+  if (ktx.isBasisu) {
+    throw new Error('KTX2 file is BasisLZ-encoded: use loadKtx2Bytes with an initialized Basis transcoder');
+  }
+  const h = ktx.header;
+  
+  // Handle supercompression (ZSTD/ZLIB) if ZSTD decompressor is available
+  if (h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD || h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZLIB) {
+    if (zstdDecompressor && h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD) {
+      // Decompress each level's image data
+      for (const image of ktx.images) {
+        try {
+          const decompressed = await zstdDecompressor.decompress(image.imageData);
+          image.imageData = decompressed;
+        } catch (e) {
+          throw new Error(`Failed to decompress ZSTD level ${image.level}: ${errText(e)}`);
+        }
+      }
+      // Mark as decompressed so we can proceed with normal upload
+      (h as any).supercompressionScheme = KHR_SUPERCOMPRESSION_NONE;
+    } else if (h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZLIB) {
+      throw new Error(
+        'KTX2 file uses ZLIB supercompression, which is not supported. ' +
+        'Re-encode the file without supercompression (toktx --ktx2_no_zstd) or use ZSTD with a ZSTD decompressor.'
+      );
+    } else {
+      throw new Error(
+        `KTX2 file uses ${h.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD ? 'ZSTD' : 'ZLIB'} supercompression, ` +
+        'but no ZSTD decompressor is initialized. Call initKtx2Zstd() with a ZSTD WASM module, ' +
+        'or re-encode the file without supercompression (toktx --ktx2_no_zstd) or as a BasisLZ file.'
+      );
+    }
+  }
+  if (h.layerCount > 1) {
+    throw new Error(`KTX2 texture arrays (layerCount ${h.layerCount}) are not supported by the direct upload path; use a 2D or cubemap file`);
+  }
+  const isCube = h.faceCount === 6;
+  const texture = gl.createTexture();
+  if (!texture) throw new Error('Failed to create WebGL texture');
+  const target0 = isCube ? CUBE_TARGETS[0] : gl.TEXTURE_2D;
+  gl.bindTexture(isCube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D, texture);
+
+  const uncompressed = (internal: number) => {
+    for (const image of ktx.images) {
+      const target = isCube ? CUBE_TARGETS[image.face] : gl.TEXTURE_2D;
+      gl.texImage2D(target, image.level, internal, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.imageData);
+    }
+  };
+
+  switch (h.vkFormat) {
+    case VK_FORMAT_R8G8B8A8_UNORM:
+      uncompressed(0x8058 /* RGBA8 */);
+      break;
+    case VK_FORMAT_R8G8B8A8_SRGB: {
+      uncompressed(0x8051 /* SRGB8_ALPHA8 */);
+      if (gl.getError() !== gl.NO_ERROR) {
+        uncompressed(0x8058 /* RGBA8 */);
+        const fallbackErr = gl.getError();
+        if (fallbackErr !== gl.NO_ERROR) {
+          throw new Error(`KTX2 sRGB upload failed and the RGBA8 fallback also failed (GL error ${fallbackErr})`);
+        }
+        lastSrgbFallback = true;
+      }
+      break;
+    }
+    default: {
       const support = detectCompressedFormats(gl);
       const plan = compressedUploadPlan(h.vkFormat, support);
       if (!plan) {
@@ -709,7 +832,7 @@ const FORMAT_INTERNAL: Record<number, number> = {
   [TranscoderFormat.ASTC_4x4_RGBA]: 0x93B0, // COMPRESSED_RGBA_ASTC_4x4_KHR
 };
 
-export function loadKtx2Bytes(gl: WebGL2RenderingContext, bytes: Uint8Array, options: CreateTextureOptions = {}): { texture: WebGLTexture; info: unknown } {
+export async function loadKtx2Bytes(gl: WebGL2RenderingContext, bytes: Uint8Array, options: CreateTextureOptions = {}): Promise<{ texture: WebGLTexture; info: unknown }> {
   // Peek at vkFormat to route: VK_FORMAT_UNDEFINED (0) means the Basis container.
   if (bytes.length >= 80) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -717,6 +840,9 @@ export function loadKtx2Bytes(gl: WebGL2RenderingContext, bytes: Uint8Array, opt
     const scheme = view.getUint32(44, true);
     if (vkFormat === VK_FORMAT_UNDEFINED || scheme === SUPERCOMPRESSION_BASIS_LZ) {
       const mod = options.module ?? transcoderSingleton;
+      if (!mod) {
+        throw new Error('Basis Universal transcoder not initialized: call initBasisTranscoder() before loading BasisLZ files');
+      }
       let plan: UploadPlan;
       if (options.transcoderFormat !== undefined) {
         const internal = FORMAT_INTERNAL[options.transcoderFormat];
@@ -743,6 +869,24 @@ export function loadKtx2Bytes(gl: WebGL2RenderingContext, bytes: Uint8Array, opt
     }
   }
   const parsed = parseKtx2(bytes);
+  
+  // Check for ZSTD supercompression and use async version if needed
+  if (parsed.header.supercompressionScheme === KHR_SUPERCOMPRESSION_ZSTD && zstdDecompressor) {
+    lastSrgbFallback = false;
+    const texture = await createTextureFromKtx2Async(gl, parsed, options);
+    return {
+      texture,
+      info: {
+        kind: 'direct',
+        vkFormat: parsed.header.vkFormat,
+        width: parsed.header.pixelWidth,
+        height: parsed.header.pixelHeight,
+        levels: parsed.header.levelCount,
+        srgbFallback: lastSrgbFallback,
+      },
+    };
+  }
+  
   lastSrgbFallback = false;
   const texture = createTextureFromKtx2(gl, parsed, options);
   return {

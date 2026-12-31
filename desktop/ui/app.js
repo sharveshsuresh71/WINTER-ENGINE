@@ -27,6 +27,8 @@ import {
   constraintTargets, defaultConstraint, validateConstraint, pruneConstraints,
   degreesToRadians, radiansToDegrees, listConstraints,
 } from "./constraints.js";
+import { initDebugger, showDebugger, hideDebugger } from "./debugger.js";
+import { initAnimationIK, showAnimationIK, hideAnimationIK, refreshEntityList: refreshAnimIKEntityList } from "./animation-ik.js";
 // The single validated write path for scene edits. Inspector changes go through these commands so a
 // user edit gets exactly the validation an AI edit gets, and is refused when the value would make the
 // scene unsavable. Before this, the inspector mutated state.scene directly and could write an
@@ -1563,6 +1565,8 @@ $("btnAddChild").addEventListener("click", run(() => addEntity(state.selected)))
 $("btnDelete").addEventListener("click", run(deleteSelected));
 $("btnPlay").addEventListener("click", run(startPlay));
 $("btnStop").addEventListener("click", run(async () => stopPlay()));
+$("btnDebugger").addEventListener("click", () => { showDebugger(); hideDebugger(); });
+$("btnAnimationIK").addEventListener("click", () => { showAnimationIK(); hideAnimationIK(); });
 
 const typing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
 
@@ -1583,6 +1587,14 @@ window.addEventListener("keydown", (ev) => {
   } else if (!typing() && (ev.key === "Delete" || ev.key === "Backspace") && state.selected != null) {
     ev.preventDefault();
     run(deleteSelected)();
+  } else if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && k === "d") {
+    ev.preventDefault();
+    showDebugger();
+    hideDebugger();
+  } else if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && k === "a") {
+    ev.preventDefault();
+    showAnimationIK();
+    hideAnimationIK();
   }
 });
 window.addEventListener("keyup", (ev) => { play.keys.delete(ev.key.toLowerCase()); });
@@ -2028,6 +2040,9 @@ if (toolbar) toolbar.appendChild(btnAIToggle);
 
 aiConnIndicator();
 
+// Initialize Animation/IK panel
+initAnimationIK();
+
 // Load saved settings after a brief delay to ensure Tauri is ready.
 setTimeout(aiLoadSavedSettings, 500);
 
@@ -2038,7 +2053,7 @@ requestAnimationFrame(frame);
 // Menu and keyboard actions from the desktop shell. Buttons reuse the same handlers as the toolbar.
 // The subscription goes through the bridge, so it works under Electron (window.winter.menu) and
 // under Tauri alike; outside a shell there is no native menu and nothing is subscribed.
-const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors" };
+const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors", debugger: "btnDebugger", animationIK: "btnAnimationIK" };
 try {
   onMenuAction(async (msg) => {
     try {

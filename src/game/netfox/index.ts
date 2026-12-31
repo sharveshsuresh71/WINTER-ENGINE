@@ -212,3 +212,4 @@ export class TickClock {
 }
 
 export * from './transport.js';
+export * from './play-integration.js';

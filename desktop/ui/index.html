@@ -68,6 +68,9 @@
     <button id="btnUndo" disabled title="Undo last edit (Ctrl+Z)">↩ Undo</button>
     <button id="btnRedo" disabled title="Redo last edit (Ctrl+Y)">↪ Redo</button>
     <button id="btnEditors" title="Open the Babylon node editors">Editors</button>
+    <span class="sep"></span>
+    <button id="btnDebugger" title="Open debugger (Ctrl+Shift+D)" style="background: var(--accent); color: white;">Debugger</button>
+    <button id="btnAnimationIK" title="Open Animation/IK panel (Ctrl+Shift+A)" style="background: var(--good); color: white;">Anim/IK</button>
   </div>
 
   <section id="hierarchy" class="panel">
@@ -128,6 +131,109 @@
       <button id="btnAbortAI" style="font-size: 10px; padding: 2px 8px; background: var(--bad);">Abort</button>
       <button id="aiCtxToggle" style="font-size: 10px; padding: 2px 8px;">Context: On</button>
     </span></h2>
+  </section>
+
+  <section id="debugger" class="panel" style="display: none;">
+    <h2>Debugger <span style="display:flex;gap:6px;align-items:center;">
+      <button id="btnCloseDbg" style="align-self: flex end; background: var(--bad); font-size: 11px; padding: 2px 8px;">×</button>
+      <button id="btnPause" title="Pause (F8)" style="font-size: 10px; padding: 2px 8px;">⏸ Pause</button>
+      <button id="btnResume" title="Resume (F9)" style="font-size: 10px; padding: 2px 8px;">▶ Resume</button>
+      <button id="btnStepOver" title="Step Over (F10)" style="font-size: 10px; padding: 2px 8px;">⤵ Step Over</button>
+      <button id="btnStepInto" title="Step Into (F11)" style="font-size: 10px; padding: 2px 8px;">⤵ Step Into</button>
+      <button id="btnStepOut" title="Step Out (Shift+F11)" style="font-size: 10px; padding: 2px 8px;">⤴ Step Out</button>
+      <button id="btnAddBreakpoint" title="Toggle Breakpoint (F9)" style="font-size: 10px; padding: 2px 8px;">⬤ Breakpoint</button>
+    </span></h2>
+    <div class="form" style="padding: 8px 10px; gap: 4px;">
+      <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:11px;color:var(--muted);">Breakpoint:</label>
+        <input id="dbgBreakpoint" type="text" placeholder="file.js:10" style="flex:1; min-width:120px; padding:2px 6px; font-size:11px;">
+        <button id="btnSetBreakpoint" style="padding:2px 8px; font-size:10px;">Set</button>
+        <button id="btnClearBreakpoints" style="padding:2px 8px; font-size:10px;">Clear All</button>
+      </div>
+      <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-top:4px;">
+        <label style="font-size:11px;color:var(--muted);">Watch:</label>
+        <input id="dbgWatch" type="text" placeholder="expression" style="flex:1; min-width:120px; padding:2px 6px; font-size:11px;">
+        <button id="btnAddWatch" style="padding:2px 8px; font-size:10px;">Add</button>
+        <button id="btnClearWatches" style="padding:2px 8px; font-size:10px;">Clear</button>
+      </div>
+    </div>
+    <div style="flex:1; overflow:auto; border-top:1px solid var(--line); padding:8px;">
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Call Stack</h3>
+          <div id="dbgCallStack" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:150px;"></div>
+        </section>
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Scopes / Variables</h3>
+          <div id="dbgScopes" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:150px;"></div>
+        </section>
+      </div>
+      <div style="margin-top:8px;">
+        <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Breakpoints</h3>
+        <div id="dbgBreakpoints" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:80px;"></div>
+      </div>
+      <div style="margin-top:8px;">
+        <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Watch Expressions</h3>
+        <div id="dbgWatches" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:80px;"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="animationIK" class="panel" style="display: none;">
+    <h2>Animation / IK <span style="display:flex;gap:6px;align-items:center;">
+      <button id="btnCloseAnimIK" style="align-self: flex end; background: var(--bad); font-size: 11px; padding: 2px 8px;">×</button>
+      <button id="btnRefreshAnimIK" style="font-size: 10px; padding: 2px 8px;">Refresh</button>
+    </span></h2>
+    <div class="form" style="padding: 8px 10px; gap: 4px;">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:11px;color:var(--muted);">Entity:</label>
+        <select id="animIKEntity" style="flex:1; min-width:150px; padding:2px 6px; font-size:11px;">
+          <option value="">-- select animated entity --</option>
+        </select>
+      </div>
+    </div>
+    <div style="flex:1; overflow:auto; border-top:1px solid var(--line); padding:8px;">
+      <div style="display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Animation State Machine</h3>
+          <div id="animIKStateMachine" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:200px;">
+            <div style="color:var(--muted);font-size:11px;padding:8px;">Select an entity with animation component</div>
+          </div>
+        </section>
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">IK Solver</h3>
+          <div id="animIKSolver" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:200px;">
+            <div style="color:var(--muted);font-size:11px;padding:8px;">Select an entity with IK component</div>
+          </div>
+        </section>
+      </div>
+      <div style="margin-top:8px; display:grid; grid-template-columns: 1fr 1fr; gap:8px;">
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">Animation Parameters</h3>
+          <div id="animIKParameters" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:120px;">
+            <div style="color:var(--muted);font-size:11px;padding:8px;">No parameters</div>
+          </div>
+        </section>
+        <section>
+          <h3 style="font-size:11px;color:var(--muted);margin:0 0 4px;">IK Targets</h3>
+          <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin-bottom:4px;">
+            <label style="font-size:11px;color:var(--muted);">Effector:</label>
+            <input id="animIKEffectorX" type="number" placeholder="X" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <input id="animIKEffectorY" type="number" placeholder="Y" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <input id="animIKEffectorZ" type="number" placeholder="Z" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <label style="font-size:11px;color:var(--muted);margin-left:8px;">Pole:</label>
+            <input id="animIKPoleX" type="number" placeholder="X" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <input id="animIKPoleY" type="number" placeholder="Y" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <input id="animIKPoleZ" type="number" placeholder="Z" step="0.01" style="width:60px; padding:2px 4px; font-size:11px;">
+            <button id="btnApplyIK" style="padding:2px 8px; font-size:10px; margin-left:4px;">Apply IK</button>
+          </div>
+          <div id="animIKTargets" style="flex:1; overflow:auto; font-size:11px; font-family:monospace; background:#181c23; border:1px solid var(--line); border-radius:4px; padding:4px; min-height:80px;">
+            <div style="color:var(--muted);font-size:11px;padding:8px;">No IK spec on selected entity</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
 
     <!-- Provider configuration -->
     <div class="form" style="padding: 6px 10px;">

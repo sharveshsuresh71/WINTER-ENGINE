@@ -140,18 +140,18 @@ test("createTextureFromKtx2 refuses BasisLZ data and uploads sRGB RGBA8 through 
   assert.equal(uploads[0][5], 40);
 });
 
-test("loadKtx2Bytes routes direct formats to the parser and uploader", () => {
+test("loadKtx2Bytes routes direct formats to the parser and uploader", async () => {
   const { gl, calls } = recordingGL();
-  const result = ktx2.loadKtx2Bytes(gl, rgba8);
+  const result = await ktx2.loadKtx2Bytes(gl, rgba8);
   assert.equal(result.info.kind, "direct");
   assert.equal(result.info.vkFormat, 43);
   assert.ok(calls.some((c) => c[0] === "texImage2D" && c[3] === gl.SRGB8_ALPHA8));
 });
 
-test("loadKtx2Bytes requires the transcoder for BasisLZ files", () => {
+test("loadKtx2Bytes requires the transcoder for BasisLZ files", async () => {
   ktx2.resetBasisTranscoder();
   const { gl } = recordingGL();
-  assert.throws(() => ktx2.loadKtx2Bytes(gl, etc1s), /not initialized|transcoder/i);
+  await assert.rejects(ktx2.loadKtx2Bytes(gl, etc1s), /not initialized|transcoder/i);
 });
 
 // Builds a minimal standard-layout KTX2 (the layout every writer emits, which parseKtx2 reads):
