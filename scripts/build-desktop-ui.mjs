@@ -1,8 +1,14 @@
 // Builds what the Windows desktop editor needs in desktop/ui: the compiled engine (dist/) and the
-// Babylon editor bundles. The engine is built only if dist/ is missing, since dist/ is gitignored.
+// Babylon editor bundles. dist/ is gitignored, so a fresh clone only carries the previously
+// committed subset of it: a single marker file cannot tell "fully built" from "stale and partial".
+// That gap made clean checkouts fail with "engine file render/ktx2.js is missing from
+// desktop/ui/engine" — the check below rebuilds whenever any engine entry the editor/export
+// requires is missing, or any src/*.ts is newer than the last build. The required list is read
+// from the exporter itself so the two can never drift apart.
 // profiler.js is copied from dist/ with its node-only import removed, because browsers cannot load it.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, copyFileSync, statSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +16,28 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
 const ui = join(root, "desktop/ui");
 
-if (!existsSync(join(dist, "engine/profiler.js"))) {
+const require = createRequire(import.meta.url);
+const { REQUIRED_ENGINE_FILES } = require(join(root, "desktop-electron", "backend", "export-game.cjs"));
+const REQUIRED_DIST_ENTRIES = ["engine/profiler.js", ...REQUIRED_ENGINE_FILES];
+
+function distNeedsBuild() {
+  for (const entry of REQUIRED_DIST_ENTRIES) {
+    if (!existsSync(join(dist, entry))) return true;
+  }
+  const buildTime = statSync(join(dist, "engine/profiler.js")).mtimeMs;
+  const stack = [join(root, "src")];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, ent.name);
+      if (ent.isDirectory()) stack.push(p);
+      else if (ent.name.endsWith(".ts") && statSync(p).mtimeMs > buildTime) return true;
+    }
+  }
+  return false;
+}
+
+if (distNeedsBuild()) {
   const build = spawnSync("npm", ["run", "build:winter"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
   if (build.status !== 0) process.exit(build.status ?? 1);
 }

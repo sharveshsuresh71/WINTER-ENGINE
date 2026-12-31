@@ -95,6 +95,13 @@ export function deserializeMessage(text: string): TransportMessage {
 /**
  * WebSocket client for connecting to a netfox relay server.
  */
+export interface NetfoxClientRetryOptions {
+  /** How long to wait for the server's welcome after joining before resending the join (ms). */
+  joinRetryMs?: number;
+  /** Join resends before the socket is dropped and the reconnect path takes over. */
+  maxJoinRetries?: number;
+}
+
 export class NetfoxClient<S, I> {
   private ws: WebSocket | null = null;
   private url: string;
@@ -108,12 +115,21 @@ export class NetfoxClient<S, I> {
   /** Messages sent while disconnected, flushed on the next open (bounded; oldest dropped first). */
   private outbox: TransportMessage[] = [];
   private wsFactory: ((url: string) => WebSocket) | null;
+  /** Join handshake watchdog state: a lost join must not leave the client connected but unknown. */
+  private joinRetries = 0;
+  private joinWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private awaitingWelcome = false;
+  private readonly retryOptions: Required<NetfoxClientRetryOptions>;
 
-  constructor(url: string, room: string, playerId: string, wsFactory?: (url: string) => WebSocket) {
+  constructor(url: string, room: string, playerId: string, wsFactory?: (url: string) => WebSocket, retryOptions?: NetfoxClientRetryOptions) {
     this.url = url;
     this.room = room;
     this.playerId = playerId;
     this.wsFactory = wsFactory ?? null;
+    this.retryOptions = {
+      joinRetryMs: retryOptions?.joinRetryMs ?? 3000,
+      maxJoinRetries: retryOptions?.maxJoinRetries ?? 3,
+    };
   }
 
   on<T>(type: string, handler: (msg: T) => void): () => void {
@@ -155,9 +171,13 @@ export class NetfoxClient<S, I> {
         this.closedByUser = false;
         this.reconnecting = false;
         this.reconnectDelay = 1000;
+        this.joinRetries = 0;
         // Send join message, then anything queued during the dropout.
         this.send({ type: "join", room: this.room, playerId: this.playerId });
         this.flushOutbox();
+        // Production join retry: a lost join message means no welcome ever arrives, so watch for
+        // it and resend — the caller and the tests never have to retry the handshake.
+        this.armJoinWatchdog();
         resolve();
       };
 
@@ -165,6 +185,7 @@ export class NetfoxClient<S, I> {
         try {
           const text = typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data);
           const msg = deserializeMessage(text);
+          if (msg.type === "welcome") this.disarmJoinWatchdog();
           this.emit(msg.type, msg);
         } catch (e) {
           console.error("Failed to parse message:", e);
@@ -173,6 +194,7 @@ export class NetfoxClient<S, I> {
 
       this.ws.onclose = () => {
         this.ws = null;
+        this.disarmJoinWatchdog();
         this.emit("close", undefined);
         // A deliberate disconnect() must stay disconnected; only unexpected drops reconnect.
         if (!this.reconnecting && !this.closedByUser) this.scheduleReconnect();
@@ -213,6 +235,41 @@ export class NetfoxClient<S, I> {
     for (const message of pending) this.send(message);
   }
 
+  /**
+   * Production join retry. The server answers a join with a welcome; if the join message (or the
+   * answer) is lost, no welcome means the room does not know we exist. After joinRetryMs the join
+   * is resent, up to maxJoinRetries times; after that the socket is dropped and the existing
+   * reconnect path takes over — every reconnect re-joins on open, so a client behind a lossy
+   * network gets into the room without any caller-side retry logic.
+   */
+  private armJoinWatchdog(): void {
+    this.disarmJoinWatchdog();
+    this.awaitingWelcome = true;
+    this.joinWatchdog = setTimeout(() => this.onJoinWatchdog(), this.retryOptions.joinRetryMs);
+  }
+
+  private disarmJoinWatchdog(): void {
+    this.awaitingWelcome = false;
+    if (this.joinWatchdog !== null) {
+      clearTimeout(this.joinWatchdog);
+      this.joinWatchdog = null;
+    }
+  }
+
+  private onJoinWatchdog(): void {
+    this.joinWatchdog = null;
+    if (!this.awaitingWelcome || this.closedByUser) return;
+    if (this.joinRetries >= this.retryOptions.maxJoinRetries) {
+      // Give up on this socket; onclose schedules the reconnect, which re-joins on open.
+      const ws = this.ws;
+      if (ws) ws.close();
+      return;
+    }
+    this.joinRetries++;
+    this.send({ type: "join", room: this.room, playerId: this.playerId });
+    this.armJoinWatchdog();
+  }
+
   sendInput(tick: number, input: I): void {
     this.send({ type: "input", tick, input });
   }
@@ -224,6 +281,7 @@ export class NetfoxClient<S, I> {
   disconnect(): void {
     this.closedByUser = true;
     this.reconnecting = false;
+    this.disarmJoinWatchdog();
     this.outbox.length = 0;
     if (this.ws) {
       const ws = this.ws;
