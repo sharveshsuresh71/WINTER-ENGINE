@@ -8,8 +8,10 @@ const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
 
 // Lazy bridge import: only available under Electron/Tauri; browser falls back to client-side debugging.
 let bridgeInvoke = null;
+let bridgeInvokeAttempted = false;
 async function getInvoke() {
-  if (bridgeInvoke !== undefined) return bridgeInvoke;
+  if (bridgeInvokeAttempted) return bridgeInvoke;
+  bridgeInvokeAttempted = true;
   try {
     const mod = await import("./bridge.js");
     bridgeInvoke = mod.invoke;

@@ -1576,9 +1576,24 @@ $("btnAddChild").addEventListener("click", run(() => addEntity(state.selected)))
 $("btnDelete").addEventListener("click", run(deleteSelected));
 $("btnPlay").addEventListener("click", run(startPlay));
 $("btnStop").addEventListener("click", run(async () => stopPlay()));
-$("btnDebugger").addEventListener("click", () => { showDebugger(); hideDebugger(); });
+$("btnDebugger").addEventListener("click", () => { showDebugger(); });
 $("btnAnimationIK").addEventListener("click", () => { showAnimationIK(); hideAnimationIK(); });
 $("btnAIGen").addEventListener("click", () => { showAIGeneration(); hideAIGeneration(); });
+
+// Debugger control buttons
+$("btnPause").addEventListener("click", () => pause());
+$("btnResume").addEventListener("click", () => resume());
+$("btnStepOver").addEventListener("click", () => stepOver());
+$("btnStepInto").addEventListener("click", () => stepInto());
+$("btnStepOut").addEventListener("click", () => stepOut());
+$("btnAddBreakpoint").addEventListener("click", () => {
+  const input = $("dbgBreakpoint");
+  const [file, line] = input.value.trim().split(":");
+  if (file && line) {
+    setBreakpoint(file, parseInt(line, 10));
+    input.value = "";
+  }
+});
 
 // ---- AI Generation panel (core Winter Engine feature: text-to-3D, texture, game-from-story) ----
 function showAIGeneration() {

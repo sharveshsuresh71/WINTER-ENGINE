@@ -962,8 +962,7 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
 
   // Wire the real backend executor into the AI tool router so tools actually execute
   // instead of returning fake success.
-  router.setExecuteTool((toolName, args) => {
-    const root = "";
+  router.setExecuteTool((toolName, args, root = "") => {
     return executeTool(root, toolName, JSON.stringify(args), true);
   });
 

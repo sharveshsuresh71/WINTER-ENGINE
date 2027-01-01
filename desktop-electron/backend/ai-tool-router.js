@@ -163,10 +163,11 @@ function buildPlan(task) {
 // ---------------------------------------------------------------------------
 
 /** Create a new execution session. Returns session id. */
-function createSession() {
+function createSession(projectRoot = "") {
   const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   sessions.set(id, {
     id,
+    projectRoot,
     steps: [],
     results: [],
     state: "created", // created | running | completed | failed | cancelled
@@ -216,14 +217,18 @@ async function executeStep(sessionId, toolName, args, approved = false) {
 
   try {
     const result = await runTool(toolName, args, session);
-    session.results.push({ step: step.step, tool: toolName, result, ok: true, completedAt: Date.now() });
-    step.status = "completed";
+    const ok = result.ok !== false; // treat missing ok as success
+    session.results.push({ step: step.step, tool: toolName, result, ok, completedAt: Date.now() });
+    step.status = ok ? "completed" : "failed";
     step.completedAt = Date.now();
+    if (!ok) step.error = result.error || "tool returned ok=false";
+    // Record audit entry
+    auditEntry(sessionId, toolName, args, result, approved);
     return {
       sessionId,
       step: step.step,
       tool: toolName,
-      status: "completed",
+      status: step.status,
       result,
     };
   } catch (err) {
@@ -231,6 +236,8 @@ async function executeStep(sessionId, toolName, args, approved = false) {
     step.status = "failed";
     step.error = err.message;
     step.completedAt = Date.now();
+    // Record audit entry for failed execution
+    auditEntry(sessionId, toolName, args, { ok: false, error: err.message }, approved);
     return {
       sessionId,
       step: step.step,
@@ -376,7 +383,7 @@ async function runTool(toolName, args, session) {
 
   // Execute via the wired backend executor.
   if (executeToolFn) {
-    return await executeToolFn(toolName, args);
+    return await executeToolFn(toolName, args, session.projectRoot || "");
   }
 
   // Fallback: try to require ai.cjs and use its executeTool directly.
@@ -384,7 +391,7 @@ async function runTool(toolName, args, session) {
   try {
     const ai = require("./ai.cjs");
     if (ai.executeTool) {
-      const root = session ? session.root || "" : "";
+      const root = session ? session.projectRoot || "" : "";
       const result = ai.executeTool(root, toolName, JSON.stringify(args), true);
       return result;
     }
@@ -474,24 +481,6 @@ function approveStep(sessionId, stepNumber) {
   return { ok: true, step: stepNumber };
 }
 
-/** Record an audit entry for a modification. */
-function auditEntry(sessionId, toolName, args, result, approved) {
-  const entry = {
-    timestamp: new Date().toISOString(),
-    sessionId,
-    tool: toolName,
-    args,
-    result: result.ok !== undefined ? (result.ok ? "success" : "failed") : "unknown",
-    approved,
-  };
-  // In production this would write to an audit log file
-  return entry;
-}
-
-// ---------------------------------------------------------------------------
-// Verification
-// ---------------------------------------------------------------------------
-
 /** Verify execution results against expected outcomes by independently checking backend state. */
 async function verifyExecution(sessionId, expectedEntities = []) {
   const session = sessions.get(sessionId);
@@ -526,10 +515,22 @@ async function verifyExecution(sessionId, expectedEntities = []) {
   // Independently verify state by inspecting the backend scene
   try {
     const ai = require("./ai.cjs");
-    if (ai.executeTool && session.root) {
+    if (ai.executeTool && session.projectRoot) {
+      // Try to load the project manifest first to find the default scene
+      const manifestResult = ai.executeTool(session.projectRoot, "inspect_project", JSON.stringify({}), true);
+      let scenePath = "scenes/main.scene.json";
+      try {
+        const manifestData = JSON.parse(manifestResult);
+        const manifest = manifestData.result || manifestData;
+        if (manifest.defaultScene) {
+          scenePath = manifest.defaultScene;
+        }
+      } catch {
+        // Use default scene path if manifest can't be read
+      }
       // Try to load the scene to verify entities exist
       try {
-        const sceneResult = ai.executeTool(session.root, "inspect_scene", JSON.stringify({ scene: "scenes/main.scene.json" }), true);
+        const sceneResult = ai.executeTool(session.projectRoot, "inspect_scene", JSON.stringify({ scene: scenePath }), true);
         const sceneData = JSON.parse(sceneResult);
         const scene = sceneData.result || sceneData.scene || sceneData;
 
