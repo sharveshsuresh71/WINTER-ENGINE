@@ -1,5 +1,7 @@
-aiohttp>=3.9.0
-# Hunyuan3D-2 dependencies (install when AI generation is needed)
-# torch>=2.0.0
-# trimesh>=3.9.0
-# numpy>=1.24.0
+# WINTER ENGINE Lightweight Hunyuan3D Service dependencies.
+# This service runs on Python stdlib + numpy only (no PyTorch required).
+numpy>=1.24.0
+
+# To unlock real Hunyuan3D-2 model generation, also install:
+# pip install torch torchvision torchaudio trimesh
+# and set HUNYUAN3D_ROOT to your extracted Hunyuan3D-2 zip folder.

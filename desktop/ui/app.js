@@ -1615,10 +1615,11 @@ async function aiGenCheckStatus() {
   if (!btn) return;
   btn.textContent = "Service: checking…";
   try {
-    const res = await fetch("http://127.0.0.1:8765/health");
+    const res = await fetch("http://127.0.0.1:8765/dependencies");
     const data = await res.json();
-    btn.textContent = `Service: ${data.ok ? "online" : "offline"} (${data.hunyuan3d ? "Hunyuan3D-2" : "no models"})`;
+    btn.textContent = `Service: ${data.ok ? "online" : "offline"} (${data.mode}, Hunyuan3D: ${data.hunyuan3d_available ? "yes" : "no"})`;
     btn.style.color = data.ok ? "#4f8cd9" : "#e0686b";
+    aiGenLog(`Dependencies: mode=${data.mode}, hunyuan3d=${data.hunyuan3d_available}, root=${data.project_root}`);
   } catch {
     btn.textContent = "Service: offline (start services/ai-generation/worker.py)";
     btn.style.color = "#e0686b";
@@ -1651,7 +1652,7 @@ $("btnGen3D").addEventListener("click", async () => {
 });
 $("btnGenTexture").addEventListener("click", async () => {
   const prompt = $("aiGenPrompt").value.trim();
-  const model = prompt; // use prompt as model path hint, or ask user
+  const model = $("aiGenModel").value.trim(); // real model file path, optional
   const output = $("aiGenOutput").value.trim();
   if (!prompt) { aiGenLog("Enter a prompt first"); return; }
   await aiGenCall("ai_generate_texture", { prompt, model_path: model, output_path: output });
@@ -1722,6 +1723,7 @@ const aiState = {
   isThinking: false,
   abortCtrl: null,
   pendingToolCall: null, // {tool, arguments, permission} awaiting approval
+  routerSessionId: null, // session id for multi-step tool execution
   toolResults: [],     // [{tool, result, error, time}]
   contextEnabled: true,
 };
@@ -1849,35 +1851,54 @@ async function aiSendMessage() {
   input.value = "";
   aiState.isThinking = true;
 
+  // Classify intent and select tools (intelligent routing).
+  let intentResult = null;
+  let selectedTools = null;
+  try {
+    intentResult = await invoke("ai_classify_intent", { message });
+    const parsedIntent = JSON.parse(intentResult);
+    if (parsedIntent.intent !== "unknown") {
+      const sel = await invoke("ai_select_tools", { message, context: {} });
+      selectedTools = JSON.parse(sel);
+    }
+  } catch (err) {
+    // Intent classification is optional — continue without it.
+  }
+
   // Append user message to model history exactly once (no placeholder).
   aiAppendModelMessage("user", message);
   aiAddUIMessage("user", message);
 
-  // Build context from current project/scene state.
-  let context = "You are the WINTER ENGINE assistant. You can inspect and modify the project through tool calls.\n";
+  // Build compact context (low-token) — only relevant project metadata.
+  let context = "You are the WINTER ENGINE assistant.\n";
   if (aiState.contextEnabled && state.manifest) {
     context += `Project: ${state.manifest.name}\n`;
-    context += `Engine: ${state.manifest.engine_version || "WINTER"}\n`;
   }
   if (aiState.contextEnabled && state.scene) {
     context += `Scene: ${state.scene.name} (${state.scene.entities.length} entities)\n`;
-    for (const e of state.scene.entities.slice(0, 30)) {
-      context += `  - ${e.name} (id:${e.id})`;
-      if (e.mesh) context += `, mesh:${e.mesh}`;
-      if (e.body) context += `, body:${e.body.motion}/${e.body.shape}`;
-      if (e.character) context += `, character`;
-      if (e.enemy) context += `, enemy`;
-      if (e.animation) context += `, animation:${e.animation.clip}`;
-      context += "\n";
+    for (const e of state.scene.entities.slice(0, 10)) {
+      const parts = [e.name];
+      if (e.character) parts.push("character");
+      if (e.body) parts.push(`body:${e.body.motion}`);
+      if (e.enemy) parts.push("enemy");
+      if (e.animation) parts.push("animated");
+      context += `  - ${parts.join(", ")}\n`;
     }
-    if (state.scene.entities.length > 30) context += `  ... and ${state.scene.entities.length - 30} more entities\n`;
+    if (state.scene.entities.length > 10) context += `  ... and ${state.scene.entities.length - 10} more\n`;
   }
-  context += "\nYou have access to tools. When you need to inspect or modify the project, call a tool. Otherwise answer directly.\n";
+
+  // Add intent and tool info to context (compact).
+  if (intentResult) {
+    context += `\nDetected intent: ${intentResult.intent}\n`;
+  }
+  if (selectedTools && selectedTools.tools) {
+    context += `Available tools: ${selectedTools.tools.map((t) => t.name).join(", ")}\n`;
+  }
+  context += "\nWhen you need to act, call a tool with {\"tool\": \"name\", \"input\": {...}}. Otherwise answer directly.\n";
 
   // Add system + context as the first message if not already present.
   const modelMessages = [];
   if (aiState.messages.length === 1) {
-    // Only the user message we just added; prepend system context.
     modelMessages.push({ role: "system", content: context });
   }
   modelMessages.push(...aiState.messages);
@@ -1962,13 +1983,19 @@ async function aiHandleToolCall(toolName, input) {
     }
   }
 
-  // Execute the tool.
+  // Create or reuse an execution session for multi-step tool routing.
+  if (!aiState.routerSessionId) {
+    const sessJson = await invoke("ai_create_session", {});
+    const sess = JSON.parse(sessJson);
+    aiState.routerSessionId = sess.sessionId;
+  }
+
+  // Execute the tool through the intelligent router (session-based, audited).
   try {
-    const projectRoot = state.root || "";
-    const resultJson = await invoke("ai_execute_tool", {
-      project_root: projectRoot,
-      tool_name: toolName,
-      arguments: JSON.stringify(input),
+    const resultJson = await invoke("ai_execute_step", {
+      sessionId: aiState.routerSessionId,
+      tool: toolName,
+      args: input,
       approved: true,
     });
     const result = JSON.parse(resultJson);
@@ -1976,24 +2003,22 @@ async function aiHandleToolCall(toolName, input) {
     aiState.toolResults.push({ tool: toolName, result, error: result.error, time: Date.now() });
     aiAddExecutionHistoryRow(toolName, input, result);
 
-    // A successful write changes files on disk, so reload the project the same way the Tools panel
-    // does after it edits. Without this the AI's changes are correct on disk but invisible in the
-    // viewport and inspector until the project is reopened by hand.
-    if (result.ok && toolDef.permission !== "read-only") {
+    // A successful write changes files on disk, so reload the project.
+    if (result.status === "completed" && toolDef.permission !== "read-only") {
       window.dispatchEvent(new Event("winter:reload"));
     }
 
     const payload = result.result !== undefined ? result.result : result;
     const payloadStr = JSON.stringify(payload) || "";
-    const resultSummary = result.ok
+    const resultSummary = result.status === "completed"
       ? `Tool "${toolName}" succeeded: ${payloadStr.slice(0, 200)}`
-      : `Tool "${toolName}" failed: ${result.error || "unknown error"}`;
+      : `Tool "${toolName}" ${result.status}: ${result.error || result.message || ""}`;
 
     // Send the tool result back to the AI as a user message (correct ordering).
     aiAppendModelMessage("user", `Tool result: ${resultSummary}`);
     aiAddUIMessage("system", resultSummary);
 
-    // Let the AI continue with the result.
+    // Let the AI continue with the result (multi-step execution loop).
     aiState.pendingToolCall = null;
     await aiSendMessage();
   } catch (err) {
@@ -2032,6 +2057,7 @@ function aiNewChat() {
   aiState.uiMessages = [];
   aiState.toolResults = [];
   aiState.pendingToolCall = null;
+  aiState.routerSessionId = null;
   $("aiMessages").innerHTML = "";
   $("aiExecutionHistory").innerHTML = "";
   log("AI conversation cleared");
@@ -2085,19 +2111,28 @@ async function aiLoadSavedSettings() {
   }
 }
 
-$("aiProvider").addEventListener("change", () => {
+$("aiProvider").addEventListener("change", async () => {
   aiState.provider = $("aiProvider").value;
-  // Adjust base URL placeholder based on provider.
-  const baseUrlInput = $("aiBaseUrl");
-  const provider = $("aiProvider").value;
-  if (provider === "openai") {
-    baseUrlInput.placeholder = "https://api.openai.com/v1 (optional)";
-  } else if (provider === "anthropic") {
-    baseUrlInput.placeholder = "https://api.anthropic.com/v1 (optional)";
-  } else if (provider === "google-gemini") {
-    baseUrlInput.placeholder = "https://generativelanguage.googleapis.com/v1beta (optional)";
-  } else {
-    baseUrlInput.placeholder = "http://localhost:11434/v1";
+  // Fetch provider presets from backend to set default base URL.
+  try {
+    const presetsJson = await invoke("ai_list_providers_cmd", {});
+    const presets = JSON.parse(presetsJson);
+    const match = presets.find((p) => p.key === aiState.provider);
+    if (match) {
+      const baseUrlInput = $("aiBaseUrl");
+      baseUrlInput.placeholder = match.defaultBaseUrl;
+    }
+  } catch {
+    const baseUrlInput = $("aiBaseUrl");
+    if (aiState.provider === "openai") {
+      baseUrlInput.placeholder = "https://api.openai.com/v1 (optional)";
+    } else if (aiState.provider === "anthropic") {
+      baseUrlInput.placeholder = "https://api.anthropic.com/v1 (optional)";
+    } else if (aiState.provider === "nvidia") {
+      baseUrlInput.placeholder = "https://integrate.api.nvidia.com/v1 (optional)";
+    } else {
+      baseUrlInput.placeholder = "http://localhost:11434/v1";
+    }
   }
 });
 

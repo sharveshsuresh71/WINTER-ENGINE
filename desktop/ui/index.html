@@ -241,9 +241,9 @@
       <label>Provider</label>
       <select id="aiProvider" style="width: 100%;">
         <option value="openai-compatible">OpenAI-Compatible (Ollama, LM Studio, local)</option>
-        <option value="openai">OpenAI</option>
+        <option value="openai">OpenAI (ChatGPT)</option>
         <option value="anthropic">Anthropic Claude</option>
-        <option value="google-gemini">Google Gemini</option>
+        <option value="nvidia">NVIDIA NIM</option>
       </select>
       <label>Model</label><input id="aiModel" type="text" placeholder="e.g. llama3.2" style="width: 100%;">
       <label>Base URL</label><input id="aiBaseUrl" type="text" placeholder="http://localhost:11434/v1" style="width: 100%;">
@@ -287,6 +287,10 @@
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <label style="font-size:11px;color:var(--muted); min-width:90px;">Output:</label>
         <input id="aiGenOutput" type="text" style="flex:1; min-width:200px; padding:2px 6px; font-size:11px;" value="assets/generated/" placeholder="assets/generated/">
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:11px;color:var(--muted); min-width:90px;">Model (texture):</label>
+        <input id="aiGenModel" type="text" style="flex:1; min-width:200px; padding:2px 6px; font-size:11px;" placeholder="assets/generated/crate.glb (optional)">
       </div>
       <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
         <button id="btnGen3D" style="flex:1; padding:4px 8px; font-size:11px; background:var(--accent);color:#fff;border:none;border-radius:4px;">Generate 3D Model</button>

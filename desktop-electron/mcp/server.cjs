@@ -10,6 +10,7 @@ const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
 const project = require("../backend/project.cjs");
+const registry = require("../backend/canonical-tool-registry");
 
 const PROTOCOL_VERSION = "2024-11-05";
 const SERVER_INFO = { name: "winter-engine", version: "0.1.0" };
@@ -113,6 +114,28 @@ const TOOLS = [
     description: "Load one saved editor document as JSON text.",
     inputSchema: obj({ path: str, kind: str, name: str }, ["path", "kind", "name"]),
     run: ({ path: p, kind, name }) => project.loadDoc(assertAllowed(p), kind, name),
+  },
+  {
+    name: "winter_canonical_tools",
+    description: "List all canonical AI tools (name, category, permission, compact description) shared across Electron AI, editor, CLI and MCP.",
+    inputSchema: obj({ category: str }, []),
+    run: ({ category }) => {
+      const tools = category
+        ? registry.TOOLS_BY_CATEGORY[category] || []
+        : registry.TOOLS;
+      return {
+        categories: registry.CATEGORIES,
+        categoryIndex: registry.CATEGORY_INDEX,
+        tools: tools.map((t) => ({
+          name: t.name,
+          category: t.category,
+          description: t.description,
+          compact: registry.COMPACT[t.name] || t.description,
+          permission: t.permission,
+          input_schema: t.input_schema,
+        })),
+      };
+    },
   },
 ];
 

@@ -5,11 +5,44 @@ const fs = require("fs");
 const path = require("path");
 const project = require("./project.cjs");
 const fetch = typeof globalThis.fetch === "function" ? globalThis.fetch : require("undici").fetch;
+const router = require("./ai-tool-router");
 
 const MAX_MESSAGES = 200;
 const MAX_CONTENT = 200_000;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const ROLES = ["system", "user", "assistant"];
+
+// Known provider presets: base URL, chat path, auth header name, and any extra default headers.
+const PROVIDER_PRESETS = {
+  "openai-compatible": {
+    label: "OpenAI-Compatible (Ollama, LM Studio, local)",
+    chatPath: "/chat/completions",
+    authHeader: "authorization",
+    authScheme: "Bearer",
+    defaultBaseUrl: "http://localhost:11434/v1",
+  },
+  openai: {
+    label: "OpenAI (ChatGPT)",
+    chatPath: "/v1/chat/completions",
+    authHeader: "authorization",
+    authScheme: "Bearer",
+    defaultBaseUrl: "https://api.openai.com",
+  },
+  anthropic: {
+    label: "Anthropic Claude",
+    chatPath: "/v1/messages",
+    authHeader: "x-api-key",
+    authScheme: "",
+    defaultBaseUrl: "https://api.anthropic.com",
+  },
+  nvidia: {
+    label: "NVIDIA NIM",
+    chatPath: "/v1/chat/completions",
+    authHeader: "authorization",
+    authScheme: "Bearer",
+    defaultBaseUrl: "https://integrate.api.nvidia.com/v1",
+  },
+};
 
 class AiError extends Error {
   constructor(message, status) {
@@ -34,21 +67,64 @@ function redact(text, key) {
   return key ? String(text).split(key).join("[redacted]") : String(text);
 }
 
-// Port of chat(): one non-streaming request to an OpenAI-compatible /chat/completions endpoint.
+// Convert messages to Anthropic format (system is separate, user/assistant only).
+function toAnthropic(messages) {
+  const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n");
+  const msgs = messages.filter((m) => m.role !== "system").map((m) => ({
+    role: m.role === "assistant" ? "assistant" : "user",
+    content: m.content,
+  }));
+  return { system, messages: msgs };
+}
+
+// Chat: one non-streaming request to a provider's chat endpoint.
+// Supports OpenAI-compatible, OpenAI, Anthropic Claude, and NVIDIA NIM formats.
 async function chat(cfg, messages, { signal, fetchImpl } = {}) {
   validateConfig(cfg);
   const key = cfg.apiKey || undefined;
   const timeoutMs = cfg.timeoutMs ?? 60_000;
+  const providerPreset = PROVIDER_PRESETS[cfg.provider] || PROVIDER_PRESETS["openai-compatible"];
+  const base = cfg.baseUrl.replace(/\/$/, "");
+  // Avoid doubling /v1 when baseUrl already includes it (e.g. https://api.example.com/v1).
+  const normalizedBase = providerPreset.chatPath.startsWith("/v1")
+    ? base.replace(/\/v1$/, "")
+    : base;
+  const url = `${normalizedBase}${providerPreset.chatPath}`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error("timeout")), timeoutMs);
   const onAbort = () => ctrl.abort(new Error("cancelled"));
   signal?.addEventListener("abort", onAbort, { once: true });
   const doFetch = fetchImpl ?? fetch;
+  const headers = { "content-type": "application/json" };
+  if (key) {
+    headers[providerPreset.authHeader] = providerPreset.authScheme
+      ? `${providerPreset.authScheme} ${key}`
+      : key;
+  }
+  // Anthropic requires an anthropic-version header.
+  if (providerPreset.authHeader === "x-api-key") {
+    headers["anthropic-version"] = "2023-06-01";
+  }
+  let body;
+  if (providerPreset.authHeader === "x-api-key") {
+    body = JSON.stringify({
+      model: cfg.model,
+      max_tokens: 1024,
+      system: messages.filter((m) => m.role === "system").map((m) => m.content).join("\n") || "You are a helpful assistant.",
+      messages: messages.filter((m) => m.role !== "system").map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
+      })),
+      stream: false,
+    });
+  } else {
+    body = JSON.stringify({ model: cfg.model, messages, stream: false });
+  }
   try {
-    const res = await doFetch(`${cfg.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+    const res = await doFetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: JSON.stringify({ model: cfg.model, messages, stream: false }),
+      headers,
+      body,
       signal: ctrl.signal,
     });
     const raw = await res.text();
@@ -61,8 +137,14 @@ async function chat(cfg, messages, { signal, fetchImpl } = {}) {
     } catch {
       throw new AiError("provider returned non-JSON body");
     }
-    const text = data?.choices?.[0]?.message?.content;
-    if (typeof text !== "string") throw new AiError("provider response has no choices[0].message.content");
+    let text;
+    if (providerPreset.authHeader === "x-api-key") {
+      // Anthropic: content is an array of blocks.
+      text = data?.content?.[0]?.text || "";
+    } else {
+      text = data?.choices?.[0]?.message?.content || "";
+    }
+    if (typeof text !== "string" || text.trim() === "") throw new AiError("provider response has no text content");
     return { text };
   } catch (err) {
     if (err instanceof AiError) throw err;
@@ -130,6 +212,7 @@ function configFrom(settings, keys) {
     baseUrl: settings.base_url,
     model: settings.model_id,
     apiKey: apiKey || undefined,
+    provider: settings.provider || "openai-compatible",
   };
 }
 
@@ -328,47 +411,6 @@ const TOOLS = [
     description: "Update fields in winter.project.json (or summer.json). Needs the user's approval.",
     permission: "approval-required",
     input_schema: { type: "object", properties: { patch: { type: "object" } }, required: ["patch"] },
-  },
-  // ---- AI generation tools (core Winter Engine features, not plugins) ----
-  {
-    name: "generate_3d_model",
-    description: "Generate a 3D model from a text prompt using AI (Hunyuan3D-2). Needs the user's approval.",
-    permission: "approval-required",
-    input_schema: {
-      type: "object",
-      properties: {
-        prompt: { type: "string", description: "Text description of the 3D model to generate" },
-        output_path: { type: "string", description: "Output path within the project assets folder" },
-      },
-      required: ["prompt"],
-    },
-  },
-  {
-    name: "generate_texture",
-    description: "Generate a texture for a 3D model using AI. Needs the user's approval.",
-    permission: "approval-required",
-    input_schema: {
-      type: "object",
-      properties: {
-        prompt: { type: "string", description: "Text description of the texture" },
-        model_path: { type: "string", description: "Path to the 3D model to texture" },
-        output_path: { type: "string", description: "Output path for the texture" },
-      },
-      required: ["prompt", "model_path"],
-    },
-  },
-  {
-    name: "create_game_from_story",
-    description: "Create a WINTER game project from a story/novel description using AI. Needs the user's approval.",
-    permission: "approval-required",
-    input_schema: {
-      type: "object",
-      properties: {
-        story: { type: "string", description: "Story or novel description to turn into a game" },
-        output_dir: { type: "string", description: "Output directory for the generated game project" },
-      },
-      required: ["story"],
-    },
   },
 ];
 
@@ -790,6 +832,9 @@ function executeTool(root, name, argsJson, approved) {
     if (name === "get_diagnostics") return getDiagnosticsTool(root);
     if (name === "overwrite_asset") return overwriteAssetTool(root, input, approved === true);
     if (name === "modify_project_config") return modifyProjectConfigTool(root, input, approved === true);
+    if (name === "generate_3d_model") return generateShapeTool(input, approved === true);
+    if (name === "generate_texture") return generateTextureTool(input, approved === true);
+    if (name === "create_game_from_story") return generateGameTool(input, approved === true);
     if (PLANNED_TOOLS.includes(name)) return { ok: false, error: `${name} is not available yet` };
     return { ok: false, error: `unknown tool ${name}` };
   } catch (err) {
@@ -874,6 +919,42 @@ async function executeToolAsync(root, name, argsJson, approved) {
   }
 }
 
+// AI generation tool implementations — call the Python generation service.
+async function generateShapeTool(input, approved) {
+  if (!approved) return { ok: false, error: "generate_3d_model requires approval" };
+  const { prompt, output_path, image_path } = input;
+  if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
+  const res = await fetchAIService("/generate/shape", {
+    prompt,
+    output_dir: output_path || "assets/generated",
+    image_path: image_path || "",
+  });
+  if (!res.ok) throw new AiError(res.error || "shape generation failed");
+  return { ok: true, asset: res.asset, prompt, mode: res.mode };
+}
+
+async function generateTextureTool(input, approved) {
+  if (!approved) return { ok: false, error: "generate_texture requires approval" };
+  const { prompt, model_path, output_path } = input;
+  if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
+  const res = await fetchAIService("/generate/texture", {
+    prompt,
+    model_path: model_path || "",
+    output_dir: output_path || "assets/generated",
+  });
+  if (!res.ok) throw new AiError(res.error || "texture generation failed");
+  return { ok: true, asset: res.asset, prompt, model: model_path, mode: res.mode };
+}
+
+async function generateGameTool(input, approved) {
+  if (!approved) return { ok: false, error: "create_game_from_story requires approval" };
+  const { story, output_dir } = input;
+  if (!story || typeof story !== "string") throw new AiError("story is required");
+  const res = await fetchAIService("/generate/game", { story, output_dir: output_dir || "projects/generated" });
+  if (!res.ok) throw new AiError(res.error || "game generation failed");
+  return { ok: true, project: res.project, game: res.game, story };
+}
+
 // Builds the AI command handlers. settingsPath and secrets are supplied by the host.
 function createAiCommands({ settingsPath, secrets, fetchImpl }) {
   const keys = makeKeyApi(secrets);
@@ -903,6 +984,7 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       return text;
     },
     ai_list_tools_cmd: () => JSON.stringify(TOOLS),
+    ai_list_providers_cmd: () => JSON.stringify(Object.entries(PROVIDER_PRESETS).map(([key, p]) => ({ key, label: p.label, defaultBaseUrl: p.defaultBaseUrl, authHeader: p.authHeader }))),
     ai_execute_tool: (a) => {
       if (a.tool_name === "run_build" || a.tool_name === "run_tests") {
         return executeToolAsync(a.project_root, a.tool_name, a.arguments, a.approved).then((r) => JSON.stringify(r));
@@ -910,19 +992,26 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       return JSON.stringify(executeTool(a.project_root, a.tool_name, a.arguments, a.approved));
     },
     ai_generate_shape: async (a) => {
-      const { prompt, output_path } = a;
+      const { prompt, output_path, image_path } = a;
       if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
-      const res = await fetchAIService("/generate/shape", { prompt, output_dir: output_path || "assets/generated" });
+      const res = await fetchAIService("/generate/shape", {
+        prompt,
+        output_dir: output_path || "assets/generated",
+        image_path: image_path || "",
+      });
       if (!res.ok) throw new AiError(res.error || "shape generation failed");
-      return JSON.stringify({ ok: true, asset: res.asset, prompt });
+      return JSON.stringify({ ok: true, asset: res.asset, prompt, mode: res.mode });
     },
     ai_generate_texture: async (a) => {
       const { prompt, model_path, output_path } = a;
       if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
-      if (!model_path || typeof model_path !== "string") throw new AiError("model_path is required");
-      const res = await fetchAIService("/generate/texture", { prompt, model_path, output_dir: output_path || "assets/generated" });
+      const res = await fetchAIService("/generate/texture", {
+        prompt,
+        model_path: model_path || "",
+        output_dir: output_path || "assets/generated",
+      });
       if (!res.ok) throw new AiError(res.error || "texture generation failed");
-      return JSON.stringify({ ok: true, asset: res.asset, prompt, model: model_path });
+      return JSON.stringify({ ok: true, asset: res.asset, prompt, model: model_path, mode: res.mode });
     },
     ai_generate_game: async (a) => {
       const { story, output_dir } = a;
@@ -930,6 +1019,69 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       const res = await fetchAIService("/generate/game", { story, output_dir: output_dir || "projects/generated" });
       if (!res.ok) throw new AiError(res.error || "game generation failed");
       return JSON.stringify({ ok: true, project: res.project, game: res.game, story });
+    },
+    // ---- Intelligent Tool Router commands ----
+    ai_list_tools_cmd: () => JSON.stringify(router.getAllToolsCompact()),
+    ai_list_providers_cmd: () => JSON.stringify(Object.entries(require("./canonical-tool-registry").INTENT_MAP).map(([k, v]) => ({ key: k, keywords: v.keywords, tools: v.tools }))),
+    ai_select_tools: (a) => {
+      const { message, context } = a || {};
+      const selection = router.selectTools(message || "", context || {});
+      return JSON.stringify(selection);
+    },
+    ai_search_tools: (a) => {
+      const { query } = a || {};
+      if (!query || typeof query !== "string") throw new AiError("query is required");
+      const results = router.searchTools(query);
+      return JSON.stringify(results.map((t) => ({ name: t.name, category: t.category, compact: router.COMPACT[t.name] || t.description, permission: t.permission })));
+    },
+    ai_get_tool_schema: (a) => {
+      const { name } = a || {};
+      if (!name || typeof name !== "string") throw new AiError("name is required");
+      const schema = router.getToolSchema(name);
+      if (!schema) throw new AiError(`Unknown tool: ${name}`);
+      return JSON.stringify(schema);
+    },
+    ai_build_plan: (a) => {
+      const { task } = a || {};
+      if (!task || typeof task !== "string") throw new AiError("task is required");
+      const plan = router.buildPlan(task);
+      return JSON.stringify(plan);
+    },
+    ai_create_session: () => {
+      const id = router.createSession();
+      return JSON.stringify({ sessionId: id, maxSteps: router.MAX_STEPS });
+    },
+    ai_execute_step: async (a) => {
+      const { sessionId, tool, args, approved } = a || {};
+      if (!sessionId || typeof sessionId !== "string") throw new AiError("sessionId is required");
+      if (!tool || typeof tool !== "string") throw new AiError("tool is required");
+      const result = await router.executeStep(sessionId, tool, args || {}, approved === true);
+      // Record audit entry
+      router.auditEntry(sessionId, tool, args || {}, result, approved === true);
+      return JSON.stringify(result);
+    },
+    ai_get_session: (a) => {
+      const { sessionId } = a || {};
+      if (!sessionId) throw new AiError("sessionId is required");
+      return JSON.stringify(router.getSessionState(sessionId));
+    },
+    ai_approve_step: (a) => {
+      const { sessionId, step } = a || {};
+      if (!sessionId) throw new AiError("sessionId is required");
+      if (!step || typeof step !== "number") throw new AiError("step is required");
+      return JSON.stringify(router.approveStep(sessionId, step));
+    },
+    ai_verify_execution: async (a) => {
+      const { sessionId, expectedEntities } = a || {};
+      if (!sessionId) throw new AiError("sessionId is required");
+      const report = await router.verifyExecution(sessionId, expectedEntities || []);
+      return JSON.stringify(report);
+    },
+    ai_classify_intent: (a) => {
+      const { message } = a || {};
+      if (!message || typeof message !== "string") throw new AiError("message is required");
+      const intent = router.classifyIntent(message);
+      return JSON.stringify({ intent: intent ? intent.intent : "unknown", keywords: intent ? intent.keywords : [] });
     },
   };
 }
@@ -951,4 +1103,4 @@ async function fetchAIService(path, body) {
   }
 }
 
-module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS, fetchAIService };
+module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS, fetchAIService, router };
