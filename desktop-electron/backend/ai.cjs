@@ -1006,6 +1006,7 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
         prompt,
         output_dir: output_path || "assets/generated",
         image_path: image_path || "",
+        project_root: a.project_root || "",
       });
       if (!res.ok) throw new AiError(res.error || "shape generation failed");
       return JSON.stringify({ ok: true, asset: res.asset, prompt, mode: res.mode });
@@ -1017,6 +1018,7 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
         prompt,
         model_path: model_path || "",
         output_dir: output_path || "assets/generated",
+        project_root: a.project_root || "",
       });
       if (!res.ok) throw new AiError(res.error || "texture generation failed");
       return JSON.stringify({ ok: true, asset: res.asset, prompt, model: model_path, mode: res.mode });

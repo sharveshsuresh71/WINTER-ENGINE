@@ -60,19 +60,19 @@ HAS_HUNYUAN3D = HUNYUAN3D_CLS is not None
 
 PROJECT_ROOT = os.path.realpath(os.environ.get("WINTER_PROJECT_ROOT", str(Path.cwd())))
 
-def _safe_output_path(output_dir: str) -> str:
+def _safe_output_path(output_dir: str, project_root: str = None) -> str:
     """Resolve output_dir and confine it to PROJECT_ROOT."""
     requested = os.path.realpath(output_dir)
-    root = os.path.realpath(PROJECT_ROOT)
+    root = os.path.realpath(project_root or PROJECT_ROOT)
     rel = os.path.relpath(requested, root)
     if rel.startswith("..") or os.path.isabs(rel):
         raise ValueError(f"output_dir escapes project root: {output_dir}")
     return requested
 
 
-def _safe_asset_path(asset_path: str) -> str:
+def _safe_asset_path(asset_path: str, project_root: str = None) -> str:
     """Validate that an asset path reference stays within PROJECT_ROOT."""
-    root = os.path.realpath(PROJECT_ROOT)
+    root = os.path.realpath(project_root or PROJECT_ROOT)
     if os.path.isabs(asset_path):
         requested = os.path.realpath(asset_path)
     else:
@@ -583,12 +583,13 @@ class Handler(BaseHTTPRequestHandler):
         prompt = data.get("prompt", "").strip()
         output_dir = data.get("output_dir", "assets/generated")
         image_path = data.get("image_path", "").strip()
+        project_root = data.get("project_root", "")
         if not prompt:
             self._send_json({"ok": False, "error": "prompt is required"}, status=400)
             return
 
         try:
-            safe_dir = _safe_output_path(output_dir)
+            safe_dir = _safe_output_path(output_dir, project_root)
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -600,7 +601,7 @@ class Handler(BaseHTTPRequestHandler):
             if HAS_HUNYUAN3D and image_path:
                 # Real Hunyuan3D-2 image-to-3D
                 try:
-                    safe_image = _safe_asset_path(image_path)
+                    safe_image = _safe_asset_path(image_path, project_root)
                 except ValueError as exc:
                     self._send_json({"ok": False, "error": str(exc)}, status=400)
                     return
@@ -647,12 +648,13 @@ class Handler(BaseHTTPRequestHandler):
         prompt = data.get("prompt", "").strip()
         model_path = data.get("model_path", "").strip()
         output_dir = data.get("output_dir", "assets/generated")
+        project_root = data.get("project_root", "")
         if not prompt:
             self._send_json({"ok": False, "error": "prompt is required"}, status=400)
             return
 
         try:
-            safe_dir = _safe_output_path(output_dir)
+            safe_dir = _safe_output_path(output_dir, project_root)
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -660,7 +662,7 @@ class Handler(BaseHTTPRequestHandler):
         safe_model = None
         if model_path:
             try:
-                safe_model = _safe_asset_path(model_path)
+                safe_model = _safe_asset_path(model_path, project_root)
             except ValueError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, status=400)
                 return
