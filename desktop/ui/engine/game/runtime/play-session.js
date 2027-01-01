@@ -3,6 +3,7 @@ import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { ParticleEmitter } from './particles.js';
+import { GpuParticleSystem } from '../../render/gpu-particles.js';
 import { buildSkinPalette } from './animation.js';
 import { profiler } from '../../engine/profiler.js';
 /**
@@ -67,6 +68,7 @@ export class PlaySession {
         this._failed = false;
         this.errorSnapshot = [];
         this.particleEmitters = new Map();
+        this.gpuParticleSystem = null;
         this.bonePalettes = new Map(); // entity id -> flat bone palette (skin joints * 16 floats)
         this.playAnims = new Map(); // entity id -> PlayAnimation (real Ozz animation)
         this.worldRef = world;
@@ -235,6 +237,17 @@ export class PlaySession {
             if (preset) {
                 const emitter = new ParticleEmitter(preset);
                 this.particleEmitters.set(e.id, emitter);
+                // Also create GPU particle system if not yet initialized
+                if (!this.gpuParticleSystem) {
+                    this.gpuParticleSystem = new GpuParticleSystem(null, {
+                        maxParticles: preset.maxParticles ?? 4096,
+                        rate: preset.rate ?? 30,
+                        speed: preset.speed ?? [0.5, 2],
+                        lifetime: preset.lifetime ?? [0.5, 2.0],
+                        size: preset.size ?? [0.2, 0.5],
+                        gravity: [0, -9.81, 0],
+                    });
+                }
             }
         }
     }
@@ -454,6 +467,10 @@ export class PlaySession {
                 const override = this._overrides.get(id);
                 const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
                 emitter.update(step, pos);
+            }
+            // Update GPU particle system if active
+            if (this.gpuParticleSystem) {
+                this.gpuParticleSystem.update(step);
             }
         }
         profiler.end("play_session_step");
@@ -715,6 +732,12 @@ export class PlaySession {
     }
     /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
     renderParticles(renderer) {
+        // Render GPU particles if available
+        if (this.gpuParticleSystem) {
+            this.gpuParticleSystem.draw(renderer.gl, renderer.camera?.projectionMatrix ?? undefined, {
+                pointScale: 36,
+            });
+        }
         if (this.particleEmitters.size === 0)
             return 0;
         let calls = 0;
