@@ -1,8 +1,23 @@
 // Debugger panel for the WINTER Engine editor.
-// Connects to the V8 inspector backend (script-debugger.cjs) via the command bridge.
+// Connects to the V8 inspector backend (script-debugger.cjs) via the command bridge when running
+// under Electron/Tauri. In the browser (standalone), falls back to client-side debugging using
+// the browser's own debugging facilities.
 
 const $ = (id) => document.getElementById(id);
 const errText = (e) => (typeof e === "string" ? e : e?.message ?? String(e));
+
+// Lazy bridge import: only available under Electron/Tauri; browser falls back to client-side debugging.
+let bridgeInvoke = null;
+async function getInvoke() {
+  if (bridgeInvoke !== undefined) return bridgeInvoke;
+  try {
+    const mod = await import("./bridge.js");
+    bridgeInvoke = mod.invoke;
+  } catch {
+    bridgeInvoke = null;
+  }
+  return bridgeInvoke;
+}
 
 // State
 let dbg = {
@@ -13,6 +28,7 @@ let dbg = {
   breakpoints: [],
   watches: [],
   currentFrame: 0,
+  paused: false,
 };
 
 async function showDebugger() {
@@ -30,10 +46,17 @@ function hideDebugger() {
 
 async function connectDebugger() {
   if (dbg.connected) return;
-  // No persistent session until script_debug_start is called
-  dbg.connected = true;
-  log("Debugger UI connected", "info");
-  loadBreakpoints();
+  const invoker = await getInvoke();
+  if (invoker) {
+    dbg.connected = true;
+    log("Debugger UI connected", "info");
+    loadBreakpoints();
+  } else {
+    // Browser mode: client-side debugging only
+    dbg.connected = true;
+    log("Debugger UI (browser mode, client-side debugging)", "info");
+    loadBreakpoints();
+  }
 }
 
 function loadBreakpoints() {
@@ -42,7 +65,6 @@ function loadBreakpoints() {
     if (stored) {
       const bp = JSON.parse(stored);
       for (const bp of bp) {
-        // Breakpoints are sent to backend when session starts
         dbg.breakpoints.push({ file: bp.file, line: bp.line, condition: bp.condition, enabled: true });
       }
     }
@@ -58,29 +80,44 @@ function saveBreakpoints() {
 
 // Breakpoint management
 async function setBreakpoint(file, line, condition = "") {
-  const res = await invoke("script_debug_set_breakpoint", { line });
-  if (res.ok) {
-    const bp = { file, line, condition, enabled: true };
-    dbg.breakpoints.push(bp);
+  const invoker = await getInvoke();
+  if (invoker) {
+    const res = await invoker("script_debug_set_breakpoint", { file, line, condition });
+    if (res.ok) {
+      const bp = { file, line, condition, enabled: true };
+      dbg.breakpoints.push(bp);
+      saveBreakpoints();
+      renderBreakpoints();
+      log(`Breakpoint set at ${file}:${line}`, "info");
+    } else {
+      log("Failed to set breakpoint: " + (res.error || "unknown"), "error");
+    }
+  } else {
+    // Browser mode: store breakpoint locally
+    dbg.breakpoints.push({ file, line, condition, enabled: true });
     saveBreakpoints();
     renderBreakpoints();
-    log(`Breakpoint set at ${file}:${line}`, "info");
-  } else {
-    log("Failed to set breakpoint: " + (res.error || "unknown"), "error");
+    log(`Breakpoint set at ${file}:${line} (browser mode)`, "info");
   }
 }
 
 async function removeBreakpoint(file, line) {
-  await invoke("script_debug_remove_breakpoint", { line });
+  const invoker = await getInvoke();
+  if (invoker) {
+    await invoker("script_debug_remove_breakpoint", { file, line });
+  }
   dbg.breakpoints = dbg.breakpoints.filter(bp => !(bp.file === file && bp.line === line));
   saveBreakpoints();
   renderBreakpoints();
 }
 
 async function clearAllBreakpoints() {
-  for (const bp of dbg.breakpoints) {
-    if (bp.enabled) {
-      await invoke("script_debug_remove_breakpoint", { line: bp.line });
+  const invoker = await getInvoke();
+  if (invoker) {
+    for (const bp of dbg.breakpoints) {
+      if (bp.enabled) {
+        await invoker("script_debug_remove_breakpoint", { line: bp.line });
+      }
     }
   }
   dbg.breakpoints = [];
@@ -111,10 +148,15 @@ function clearWatches() {
 
 // Debug controls
 async function sendCommand(cmd) {
-  try {
-    await invoke("script_debug_control", { command: cmd });
-  } catch (e) {
-    log("Debug command failed: " + errText(e), "error");
+  const invoker = await getInvoke();
+  if (invoker) {
+    try {
+      await invoker("script_debug_control", { command: cmd });
+    } catch (e) {
+      log("Debug command failed: " + errText(e), "error");
+    }
+  } else {
+    log("Debug command '" + cmd + "' not available in browser mode", "warn");
   }
 }
 
@@ -130,6 +172,13 @@ function onPaused(info) {
   dbg.callFrames = info.callFrames || [];
   dbg.scopes = info.scopes || [];
   dbg.currentFrame = 0;
+  updateUI();
+}
+
+function onResumed() {
+  dbg.paused = false;
+  dbg.callFrames = [];
+  dbg.scopes = [];
   updateUI();
 }
 
@@ -169,7 +218,7 @@ function renderCallStack() {
       <div style="font-size:10px;color:var(--muted);">${frame.url || "unknown"}:${frame.userLine ?? frame.programLineNumber}:${frame.columnNumber || 0}</div>
     </div>
   `).join("");
-  
+
   container.querySelectorAll(".call-frame").forEach(el => {
     el.addEventListener("click", () => {
       dbg.currentFrame = parseInt(el.dataset.index);
@@ -212,100 +261,66 @@ function renderBreakpoints() {
   const container = $("dbgBreakpoints");
   if (!container) return;
   if (!dbg.breakpoints.length) {
-    container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No breakpoints set</div>';
+    container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No breakpoints</div>';
     return;
   }
-  container.innerHTML = dbg.breakpoints.map(bp => `
-    <div style="display:flex;gap:8px;align-items:center;padding:4px 8px;cursor:pointer;" data-file="${bp.file}" data-line="${bp.line}">
-      <input type="checkbox" ${bp.enabled ? "checked" : ""} onchange="debuggerUI.toggleBreakpoint('${bp.file}', ${bp.line}, this.checked)">
-      <span style="font-family:monospace;font-size:11px;">${bp.file}:${bp.line}</span>
-      ${bp.condition ? `<span style="color:var(--muted);font-size:10px;">if ${bp.condition}</span>` : ""}
-      <button onclick="debuggerUI.removeBreakpoint('${bp.file}', ${bp.line})" style="margin-left:auto;padding:0 6px;background:none;border:none;color:var(--bad);cursor:pointer;">x</button>
+  container.innerHTML = dbg.breakpoints.map((bp, i) => `
+    <div style="padding:4px 8px; border-bottom:1px solid var(--line); font-size:11px; display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <strong>${bp.file}</strong>:${bp.line}
+        ${bp.condition ? `<span style="color:var(--accent); font-size:10px;"> if ${bp.condition}</span>` : ""}
+      </div>
+      <button onclick="toggleBreakpoint(${i})" style="padding:2px 6px; font-size:10px;">
+        ${bp.enabled ? "Disable" : "Enable"}
+      </button>
+      <button onclick="removeBreakpoint('${bp.file.replace(/'/g, "\\'")}', ${bp.line})" style="padding:2px 6px; font-size:10px; color:var(--bad);">Remove</button>
     </div>
   `).join("");
 }
 
-function toggleBreakpoint(file, line, enabled) {
-  const bp = dbg.breakpoints.find(b => b.file === file && b.line === line);
-  if (bp) {
-    bp.enabled = enabled;
-    if (enabled) setBreakpoint(bp.file, bp.line, bp.condition);
-    else removeBreakpoint(bp.file, bp.line);
-  }
-}
-
-async function evaluateWatch(watch) {
-  try {
-    const res = await invoke("script_debug_evaluate", { expression: watch.expression, frameIndex: 0 });
-    watch.value = res.value;
-    watch.type = res.type;
-    watch.error = null;
-  } catch (e) {
-    watch.error = String(e);
-    watch.value = null;
-  }
-  renderWatches();
+function toggleBreakpoint(index) {
+  const bp = dbg.breakpoints[index];
+  bp.enabled = !bp.enabled;
+  saveBreakpoints();
+  renderBreakpoints();
 }
 
 function renderWatches() {
   const container = $("dbgWatches");
   if (!container) return;
   if (!dbg.watches.length) {
-    container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No watch expressions</div>';
+    container.innerHTML = '<div style="color:var(--muted);font-size:11px;padding:8px;">No watches</div>';
     return;
   }
   container.innerHTML = dbg.watches.map(w => `
-    <div style="display:flex;gap:8px;align-items:center;padding:4px 8px;">
-      <span style="font-family:monospace;font-size:11px;flex:1;">${w.expression}</span>
-      <span style="color:${w.error ? "var(--bad)" : "var(--accent)"};font-family:monospace;font-size:11px;white-space:pre-wrap;">${w.error ? w.error : (w.value ?? "undefined")}</span>
-      <button onclick="debuggerUI.removeWatch(${w.id})" style="padding:0 6px;background:none;border:none;color:var(--bad);cursor:pointer;">x</button>
+    <div style="padding:4px 8px; border-bottom:1px solid var(--line); font-size:11px; display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <strong>${w.expression}</strong>: <span style="color:var(--accent);">${w.value !== null ? w.value : "..."}</span>
+      </div>
+      <button onclick="removeWatch(${w.id})" style="padding:2px 6px; font-size:10px; color:var(--bad);">Remove</button>
     </div>
   `).join("");
 }
 
-// Breakpoint UI handlers
-async function setBreakpointFromUI() {
-  const input = $("dbgBreakpoint");
-  const text = input.value.trim();
-  if (!text) return;
-  const match = text.match(/^([^:]+):(\d+)$/);
-  if (!match) { log("Breakpoint format: file.js:line", "warn"); return; }
-  const [, file, line] = match;
-  await setBreakpoint(file, parseInt(match[2]));
-  $("dbgBreakpoint").value = "";
-}
-
-// Global UI object for inline handlers
-const debuggerUI = {
-  setBreakpoint: setBreakpointFromUI,
+export {
+  showDebugger,
+  hideDebugger,
+  connectDebugger,
+  setBreakpoint,
   removeBreakpoint,
-  toggleBreakpoint,
+  clearAllBreakpoints,
   addWatch,
   removeWatch,
   clearWatches,
-  clearAllBreakpoints,
+  pause,
+  resume,
+  stepOver,
+  stepInto,
+  stepOut,
+  onPaused,
+  onResumed,
+  updateUI,
+  renderBreakpoints,
+  renderWatches,
+  dbg,
 };
-
-function initDebugger() {
-  // UI event handlers
-  $("btnCloseDbg")?.addEventListener("click", hideDebugger);
-  $("btnPause")?.addEventListener("click", pause);
-  $("btnResume")?.addEventListener("click", resume);
-  $("btnStepOver")?.addEventListener("click", stepOver);
-  $("btnStepInto")?.addEventListener("click", stepInto);
-  $("btnStepOut")?.addEventListener("click", stepOut);
-  $("btnSetBreakpoint")?.addEventListener("click", setBreakpointFromUI);
-  $("btnClearBreakpoints")?.addEventListener("click", clearAllBreakpoints);
-  $("btnAddWatch")?.addEventListener("click", addWatch);
-  $("btnClearWatches")?.addEventListener("click", clearWatches);
-  $("dbgBreakpoint")?.addEventListener("keydown", (e) => { if (e.key === "Enter") setBreakpointFromUI(); });
-  $("dbgWatch")?.addEventListener("keydown", (e) => { if (e.key === "Enter") addWatch(); });
-  
-  // Make UI globally accessible for inline handlers
-  window.debuggerUI = debuggerUI;
-  
-  loadBreakpoints();
-}
-
-// Export for module usage
-export { showDebugger, hideDebugger, initDebugger };

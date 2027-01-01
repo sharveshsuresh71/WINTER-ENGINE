@@ -27,7 +27,7 @@ import {
   constraintTargets, defaultConstraint, validateConstraint, pruneConstraints,
   degreesToRadians, radiansToDegrees, listConstraints,
 } from "./constraints.js";
-import { initDebugger, showDebugger, hideDebugger } from "./debugger.js";
+import { connectDebugger, showDebugger, hideDebugger } from "./debugger.js";
 import { initAnimationIK, showAnimationIK, hideAnimationIK, refreshEntityList as refreshAnimIKEntityList } from "./animation-ik.js";
 // The single validated write path for scene edits. Inspector changes go through these commands so a
 // user edit gets exactly the validation an AI edit gets, and is refused when the value would make the
