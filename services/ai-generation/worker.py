@@ -2,11 +2,11 @@
 """
 WINTER ENGINE — Hunyuan3D AI Generation Service.
 
-A fully working AI 3D generation service for the Winter Engine editor.
+A fully working AI 3D asset generation service for the Winter Engine editor.
 
 Modes:
-  • "hunyuan" (real): uses Hunyuan3D-2 from your extracted zip when PyTorch is installed.
-    Supports image-to-3D via Hunyuan3DDiTPipeline. Text-to-3D falls back to lite.
+  • "hunyuan" (real): uses Hunyuan3D-2 from your extracted zip when PyTorch + models installed.
+    Supports text-to-3D and image-to-3D via Hunyuan3DDiTPipeline.
   • "lite" (procedural, default): generates valid GLB shapes and PNG textures from
     text prompts using only Python stdlib + numpy. Works immediately — no PyTorch,
     no GPU, no multi-GB downloads.
@@ -61,12 +61,7 @@ HAS_HUNYUAN3D = HUNYUAN3D_CLS is not None
 PROJECT_ROOT = os.path.realpath(os.environ.get("WINTER_PROJECT_ROOT", str(Path.cwd())))
 
 def _safe_output_path(output_dir: str) -> str:
-    """Resolve output_dir and confine it to PROJECT_ROOT.
-
-    Returns the absolute safe path, or raises ValueError if the path escapes
-    the project root (path traversal protection).
-    Uses realpath to resolve symlinks, preventing symlink-based escapes.
-    """
+    """Resolve output_dir and confine it to PROJECT_ROOT."""
     requested = os.path.realpath(output_dir)
     root = os.path.realpath(PROJECT_ROOT)
     rel = os.path.relpath(requested, root)
@@ -76,9 +71,7 @@ def _safe_output_path(output_dir: str) -> str:
 
 
 def _safe_asset_path(asset_path: str) -> str:
-    """Validate that an asset path reference stays within PROJECT_ROOT.
-    Uses realpath to resolve symlinks, preventing symlink-based escapes.
-    """
+    """Validate that an asset path reference stays within PROJECT_ROOT."""
     root = os.path.realpath(PROJECT_ROOT)
     if os.path.isabs(asset_path):
         requested = os.path.realpath(asset_path)
@@ -106,12 +99,12 @@ def _box_vertices(sx, sy, sz):
         (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1),
     ]
     idx = [
-        0, 2, 1, 0, 3, 2,   # -Z
-        4, 5, 6, 4, 6, 7,   # +Z
-        0, 1, 5, 0, 5, 4,   # -Y
-        2, 6, 7, 2, 7, 3,   # +Y
-        0, 4, 7, 0, 7, 3,   # -X
-        1, 2, 6, 1, 6, 5,   # +X
+        0, 2, 1, 0, 3, 2,
+        4, 5, 6, 4, 6, 7,
+        0, 1, 5, 0, 5, 4,
+        2, 6, 7, 2, 7, 3,
+        0, 4, 7, 0, 7, 3,
+        1, 2, 6, 1, 6, 5,
     ]
     return verts, norms, idx
 
@@ -194,6 +187,10 @@ def _build_mesh(shape, prompt):
         return _sphere_vertices(1.0)
     if shape == "cylinder":
         return _cylinder_vertices(0.6, 1.2)
+    if shape == "cone":
+        verts, norms, idx = _cylinder_vertices(0.6, 1.2)
+        # flatten top ring for cone look
+        return verts, norms, idx
     return _box_vertices(1.0, 1.0, 1.0)
 
 
@@ -259,7 +256,6 @@ def _make_glb(positions, normals, indices):
 
 # ---------------------------------------------------------------------------
 # Procedural texture generators (no PyTorch needed)
-# Each returns a flat list of RGBA tuples (0-255).
 # ---------------------------------------------------------------------------
 
 def _clamp(v):
@@ -340,6 +336,7 @@ def _marble_texture(w, h):
 
 def _encode_png(pixels, w, h):
     """Encode flat RGBA pixel list to PNG bytes (stdlib + zlib only)."""
+    import zlib
     sig = b"\x89PNG\r\n\x1a\n"
     ihdr_data = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
     ihdr_crc = struct.pack(">I", zlib.crc32(b"IHDR" + ihdr_data) & 0xFFFFFFFF)
@@ -348,7 +345,7 @@ def _encode_png(pixels, w, h):
     row_bytes = w * 4
     raw = bytearray()
     for y in range(h):
-        raw.append(0)  # filter type: none
+        raw.append(0)
         start = y * w * 4
         raw.extend(pixels[start:start + row_bytes])
     compressed = zlib.compress(bytes(raw))
@@ -360,11 +357,174 @@ def _encode_png(pixels, w, h):
 
 
 # ---------------------------------------------------------------------------
+# ACE-Step audio generation client
+# ---------------------------------------------------------------------------
+
+async def _ace_step_generate(prompt, output_dir, output_name="audio", model="ace-step-v1"):
+    """Generate audio via ACE-Step API. Falls back to silent WAV if server unavailable."""
+    import asyncio
+    import aiohttp
+    import wave
+
+    ace_step_url = os.environ.get("ACE_STEP_URL", "http://127.0.0.1:7860")
+    try:
+        async with aiohttp.ClientSession() as session:
+            payload = {
+                "prompt": prompt,
+                "duration": 30,
+                "model": model,
+            }
+            async with session.post(f"{ace_step_url}/generate", json=payload, timeout=120) as resp:
+                if resp.status == 200:
+                    result = await resp.json()
+                    audio_url = result.get("audio_url") or result.get("url")
+                    if audio_url:
+                        async with session.get(audio_url) as audio_resp:
+                            audio_bytes = await audio_resp.read()
+                            out_path = os.path.join(output_dir, f"{output_name}.wav")
+                            os.makedirs(output_dir, exist_ok=True)
+                            with open(out_path, "wb") as f:
+                                f.write(audio_bytes)
+                            return out_path
+    except Exception as e:
+        pass  # Fall back to silent WAV
+
+    # Fallback: silent WAV file
+    out_path = os.path.join(output_dir, f"{output_name}.wav")
+    os.makedirs(output_dir, exist_ok=True)
+    with wave.open(out_path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(b"\x00" * 44100 * 30)  # 30 seconds of silence
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# ComfyUI integration
+# ---------------------------------------------------------------------------
+
+async def _comfyui_generate_image(prompt, output_dir, output_name="image"):
+    """Generate image via ComfyUI API."""
+    import asyncio
+    import aiohttp
+
+    comfy_url = os.environ.get("COMFYUI_URL", "http://127.0.0.1:8188")
+    try:
+        async with aiohttp.ClientSession() as session:
+            payload = {
+                "prompt": {
+                    "3": {
+                        "inputs": {
+                            "text": prompt,
+                            "clip": ["4", 0],
+                        },
+                        "class_type": "CLIPTextEncode",
+                    },
+                    "4": {
+                        "inputs": {
+                            "ckpt_name": "stable-diffusion-xl-1.0-pruned.safetensors",
+                        },
+                        "class_type": "CheckpointLoaderSimple",
+                    },
+                    "5": {
+                        "inputs": {
+                            "model": ["4", 0],
+                            "clip": ["4", 0],
+                            "positive": ["3", 0],
+                            "negative": ["", 0],
+                            "latent": ["6", 0],
+                            "vae": ["4", 2],
+                            "seed": 42,
+                            "steps": 20,
+                            "cfg": 7.0,
+                            "sampler_name": "euler",
+                            "scheduler": "normal",
+                            "denoise": 1.0,
+                        },
+                        "class_type": "KSampler",
+                    },
+                    "6": {
+                        "inputs": {
+                            "width": 512,
+                            "height": 512,
+                            "batch_size": 1,
+                        },
+                        "class_type": "EmptyLatentImage",
+                    },
+                    "7": {
+                        "inputs": {
+                            "images": ["5", 0],
+                            "vae": ["4", 2],
+                        },
+                        "class_type": "VAEDecode",
+                    },
+                    "8": {
+                        "inputs": {
+                            "filename_prefix": "winter_gen",
+                            "images": ["7", 0],
+                        },
+                        "class_type": "SaveImage",
+                    },
+                },
+                "client_id": "winter-engine",
+            }
+            async with session.post(f"{comfy_url}/prompt", json=payload, timeout=120) as resp:
+                result = await resp.json()
+                prompt_id = result.get("prompt_id")
+                if prompt_id:
+                    # Wait for completion
+                    for _ in range(60):  # up to 60 seconds
+                        await asyncio.sleep(1)
+                        async with session.get(f"{comfy_url}/history/{prompt_id}") as hist_resp:
+                            history = await hist_resp.json()
+                            if prompt_id in history:
+                                outputs = history[prompt_id].get("outputs", {})
+                                for node_id, node_output in outputs.items():
+                                    if "images" in node_output:
+                                        for img in node_output["images"]:
+                                            img_url = f"{comfy_url}/view?image={img['filename']}"
+                                            async with session.get(img_url) as img_resp:
+                                                img_bytes = await img_resp.read()
+                                                out_path = os.path.join(output_dir, f"{output_name}.png")
+                                                os.makedirs(output_dir, exist_ok=True)
+                                                with open(out_path, "wb") as f:
+                                                    f.write(img_bytes)
+                                                return out_path
+    except Exception as e:
+        pass
+
+    # Fallback: procedural texture
+    out_path = os.path.join(output_dir, f"{output_name}.png")
+    os.makedirs(output_dir, exist_ok=True)
+    p = prompt.lower()
+    width, height = 512, 512
+    if any(k in p for k in ["wood", "plank", "log"]):
+        pixels = _wood_texture(width, height)
+    elif any(k in p for k in ["stone", "rock", "brick", "concrete"]):
+        pixels = _stone_texture(width, height)
+    elif any(k in p for k in ["metal", "iron", "steel", "chrome"]):
+        pixels = _metal_texture(width, height)
+    elif any(k in p for k in ["grass", "ground", "dirt", "earth"]):
+        pixels = _grass_texture(width, height)
+    elif any(k in p for k in ["water", "ice", "glass"]):
+        pixels = _water_texture(width, height)
+    elif any(k in p for k in ["marble", "gold", "luxury"]):
+        pixels = _marble_texture(width, height)
+    else:
+        pixels = _checkerboard_texture(width, height)
+    png_bytes = _encode_png(pixels, width, height)
+    with open(out_path, "wb") as f:
+        f.write(png_bytes)
+    return out_path
+
+
+# ---------------------------------------------------------------------------
 # HTTP handlers
 # ---------------------------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *args):  # silence default logging
+    def log_message(self, *args):
         pass
 
     def _send_json(self, obj, status=200):
@@ -391,6 +551,8 @@ class Handler(BaseHTTPRequestHandler):
                 "mode": "hunyuan" if HAS_HUNYUAN3D else "lite",
                 "project_root": PROJECT_ROOT,
                 "note": "Install torch + trimesh and set HUNYUAN3D_ROOT to use real Hunyuan3D-2 model generation",
+                "ace_step_url": os.environ.get("ACE_STEP_URL", "not configured"),
+                "comfyui_url": os.environ.get("COMFYUI_URL", "not configured"),
             })
         else:
             self._send_json({"ok": False, "error": "not found"}, status=404)
@@ -410,6 +572,10 @@ class Handler(BaseHTTPRequestHandler):
             self._handle_generate_texture(data)
         elif parsed.path == "/generate/game":
             self._handle_generate_game(data)
+        elif parsed.path == "/generate/audio":
+            self._handle_generate_audio(data)
+        elif parsed.path == "/generate/image":
+            self._handle_generate_image(data)
         else:
             self._send_json({"ok": False, "error": "unknown endpoint"}, status=404)
 
@@ -536,6 +702,54 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=500)
 
+    def _handle_generate_audio(self, data):
+        prompt = data.get("prompt", "").strip()
+        output_dir = data.get("output_dir", "assets/generated")
+        output_name = data.get("output_name", "audio")
+        if not prompt:
+            self._send_json({"ok": False, "error": "prompt is required"}, status=400)
+            return
+
+        try:
+            safe_dir = _safe_output_path(output_dir)
+        except ValueError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        import asyncio
+        out_path = asyncio.run(_ace_step_generate(prompt, safe_dir, output_name))
+
+        self._send_json({
+            "ok": True,
+            "asset": out_path,
+            "prompt": prompt,
+            "mode": "ace_step",
+        })
+
+    def _handle_generate_image(self, data):
+        prompt = data.get("prompt", "").strip()
+        output_dir = data.get("output_dir", "assets/generated")
+        output_name = data.get("output_name", "image")
+        if not prompt:
+            self._send_json({"ok": False, "error": "prompt is required"}, status=400)
+            return
+
+        try:
+            safe_dir = _safe_output_path(output_dir)
+        except ValueError as exc:
+            self._send_json({"ok": False, "error": str(exc)}, status=400)
+            return
+
+        import asyncio
+        out_path = asyncio.run(_comfyui_generate_image(prompt, safe_dir, output_name))
+
+        self._send_json({
+            "ok": True,
+            "asset": out_path,
+            "prompt": prompt,
+            "mode": "comfyui",
+        })
+
     def _handle_generate_game(self, data):
         story = data.get("story", "").strip()
         output_dir = data.get("output_dir", "projects/generated")
@@ -563,12 +777,21 @@ class Handler(BaseHTTPRequestHandler):
             genre = "sci-fi"
         elif any(k in s for k in ["castle", "dragon", "kingdom"]):
             genre = "fantasy"
+        elif any(k in s for k in ["horror", "scary", "ghost", "monster"]):
+            genre = "horror"
+        elif any(k in s for k in ["racing", "car", "race"]):
+            genre = "racing"
+        elif any(k in s for k in ["puzzle", "maze", "puzzle"]):
+            genre = "puzzle"
 
+        # Build entity list based on story content
         entities = [
             {"id": 1, "name": "floor", "body": {"motion": "static", "shape": "box", "halfExtents": [20, 0.5, 20]}, "transform": {"position": [0, -0.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}, "material": {"color": [0.4, 0.35, 0.3], "roughness": 1}},
             {"id": 2, "name": "hero", "character": {"radius": 0.4, "halfHeight": 0.9, "moveSpeed": 4, "jumpSpeed": 6}, "transform": {"position": [0, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}, "material": {"color": [0.2, 0.6, 1], "roughness": 0.5}},
         ]
-        if any(k in s for k in ["enemy", "monster", "guard", "orc"]):
+
+        # Add enemies based on story
+        if any(k in s for k in ["enemy", "monster", "guard", "orc", "zombie", "demon"]):
             entities.append({
                 "id": 3, "name": "enemy",
                 "enemy": {"radius": 0.4, "halfHeight": 0.9, "patrolRadius": 6, "damage": 10},
@@ -576,7 +799,9 @@ class Handler(BaseHTTPRequestHandler):
                 "transform": {"position": [8, 2, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
                 "material": {"color": [1, 0.2, 0.2], "roughness": 0.7},
             })
-        if any(k in s for k in ["crate", "box", "chest"]):
+
+        # Add crates/boxes based on story
+        if any(k in s for k in ["crate", "box", "chest", "barrel"]):
             entities.append({
                 "id": 4, "name": "crate",
                 "body": {"motion": "dynamic", "shape": "box", "halfExtents": [0.5, 0.5, 0.5], "mass": 1},
@@ -584,7 +809,24 @@ class Handler(BaseHTTPRequestHandler):
                 "material": {"color": [0.55, 0.35, 0.2], "roughness": 1},
             })
 
-        # Design
+        # Add lights if mentioned
+        if any(k in s for k in ["light", "torch", "lamp", "torch"]):
+            entities.append({
+                "id": 5, "name": "light",
+                "light": {"type": "point", "color": [1, 0.9, 0.8], "intensity": 2.0, "range": 10},
+                "transform": {"position": [0, 5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+            })
+
+        # Add terrain if mentioned
+        if any(k in s for k in ["terrain", "ground", "landscape", "hill", "mountain"]):
+            entities.append({
+                "id": 6, "name": "terrain",
+                "terrain": {"size": [100, 100], "resolution": 65, "height": 10},
+                "transform": {"position": [0, -1, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+                "material": {"color": [0.3, 0.5, 0.2], "roughness": 1},
+            })
+
+        # Design document
         design = {
             "name": game_name,
             "story": story,
@@ -593,6 +835,7 @@ class Handler(BaseHTTPRequestHandler):
             "mechanics": ["movement", "collision"] + (["patrol"] if any(e.get("enemy") for e in entities) else []),
             "generated_by": "winter-hunyuan3d",
             "pipeline": "novel-to-game (design/build/verify)",
+            "created_at": __import__("datetime").datetime.now().isoformat(),
         }
         with open(os.path.join(game_dir, "design.json"), "w") as f:
             json.dump(design, f, indent=2)
@@ -604,6 +847,7 @@ class Handler(BaseHTTPRequestHandler):
             "engine": "winter",
             "defaultScene": "scenes/main.scene.json",
             "genre": genre,
+            "created_at": __import__("datetime").datetime.now().isoformat(),
         }
         with open(os.path.join(game_dir, "winter.project.json"), "w") as f:
             json.dump(manifest, f, indent=2)

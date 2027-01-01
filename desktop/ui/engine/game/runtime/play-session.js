@@ -3,13 +3,8 @@ import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { ParticleEmitter } from './particles.js';
-import { GpuParticleSystem } from '../../render/gpu-particles.js';
 import { buildSkinPalette } from './animation.js';
 import { profiler } from '../../engine/profiler.js';
-import { WorldMemoryManager } from '../../core/world-memory-manager.js';
-import { OriginRebaser } from '../../core/origin-rebasing.js';
-import * as HLOD from '../world/hlod.js';
-import { TerrainChunkStreamer as ChunkStream } from '../world/chunk-stream.js';
 /**
  * Decodes standard base64 without importing `node:buffer`. The editor loads this module directly in
  * the browser (desktop/ui/app.js imports PlaySession), where `node:*` built-ins cannot be resolved
@@ -72,20 +67,9 @@ export class PlaySession {
         this._failed = false;
         this.errorSnapshot = [];
         this.particleEmitters = new Map();
-        this.gpuParticleSystem = null;
-        this.particleEffects = new Map();
         this.bonePalettes = new Map(); // entity id -> flat bone palette (skin joints * 16 floats)
         this.playAnims = new Map(); // entity id -> PlayAnimation (real Ozz animation)
         this.worldRef = world;
-        // World memory manager: unified resource ownership and lifecycle
-        this.memoryManager = new WorldMemoryManager();
-        // Origin rebasing for large-world support
-        this.originRebaser = new OriginRebaser();
-        this.originOffset = [0, 0, 0];
-        // HLOD runtime simplification (pure functions, no instance needed)
-        this.hlod = HLOD;
-        // World streaming / chunk loading
-        this.chunkStream = new ChunkStream();
     }
     /** Builds the world and every entity's physics components. On failure the world is destroyed. */
     static async start(entities, options, anims = new Map()) {
@@ -128,10 +112,6 @@ export class PlaySession {
         const s = e.scale;
         this.scales.set(e.id, [...s]);
         this.entities.set(e.id, e);
-        // Register entity with world memory manager
-        this.memoryManager.registerResource(`entity-${e.id}`, () => {
-            this.entities.delete(e.id);
-        }, e.id);
         if (e.body) {
             const b = e.body;
             this.motions.set(e.id, b.motion);
@@ -255,8 +235,6 @@ export class PlaySession {
             if (preset) {
                 const emitter = new ParticleEmitter(preset);
                 this.particleEmitters.set(e.id, emitter);
-                // Also store preset info for GPU particle system emission
-                this.particleEffects.set(e.id, { preset, entityId: e.id });
             }
         }
     }
@@ -469,66 +447,14 @@ export class PlaySession {
             }
         }
         // Update and emit particle effects for entities with particleEffect
-        if (this.particleEffects.size > 0) {
-            // Initialize GPU particle system lazily (needs WebGL2 context from renderer)
-            if (renderer && !this.gpuParticleSystem) {
-                const firstPreset = [...this.particleEffects.values()][0].preset;
-                this.gpuParticleSystem = new GpuParticleSystem(renderer.gl, {
-                    maxParticles: firstPreset.maxParticles ?? 4096,
-                    emissionRate: firstPreset.rate ?? 30,
-                    emissionSpeed: firstPreset.speed ?? [0.3, 1.0],
-                    emissionLife: firstPreset.lifetime ?? [1.5, 3.0],
-                    emissionSize: firstPreset.size ?? [0.3, 1.0],
-                    gravity: firstPreset.gravity ?? [0, -9.81, 0],
-                });
-            }
-            const dt = step;
-            for (const [id, info] of this.particleEffects) {
+        if (this.particleEmitters.size > 0) {
+            // Initialize particle renderer lazily (needs WebGL2 context from renderer)
+            // The renderer will be passed by the caller (editor) when drawing
+            for (const [id, emitter] of this.particleEmitters) {
                 const override = this._overrides.get(id);
                 const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
-                if (this.gpuParticleSystem) {
-                    const emitCount = Math.max(1, Math.floor((info.preset.rate ?? 30) * dt));
-                    this.gpuParticleSystem.emit({
-                        origin: pos,
-                        count: emitCount,
-                        speed: info.preset.speed ?? [0.3, 1.0],
-                        life: info.preset.lifetime ?? [1.5, 3.0],
-                        size: info.preset.size ?? [0.3, 1.0],
-                    });
-                } else {
-                    // CPU fallback emitter
-                    const emitter = this.particleEmitters.get(id);
-                    if (emitter) emitter.update(dt, pos);
-                }
+                emitter.update(step, pos);
             }
-            if (this.gpuParticleSystem) this.gpuParticleSystem.update(dt);
-        }
-        // Apply origin rebasing to all entities to prevent floating-point precision loss at large distances
-        if (this.originRebaser && this.entities.size > 0) {
-            const rebased = this.originRebaser.rebaseIfNeeded(this.entities.get(this.characterId ?? [...this.entities.keys()][0])?.position ?? [0, 0, 0]);
-            if (rebased) {
-                for (const [id, e] of this.entities) {
-                    if (e.transform) {
-                        e.transform.position = [
-                            e.transform.position[0] + this.originOffset[0],
-                            e.transform.position[1] + this.originOffset[1],
-                            e.transform.position[2] + this.originOffset[2],
-                        ];
-                    }
-                }
-                // Update all body poses to match rebased positions
-                for (const [id, handle] of this.bodies) {
-                    const pose = this.worldRef.getPose(handle);
-                    pose.position[0] += this.originOffset[0];
-                    pose.position[1] += this.originOffset[1];
-                    pose.position[2] += this.originOffset[2];
-                }
-            }
-        }
-        // Update world streaming / chunk loading based on viewer position
-        if (this.chunkStream && this.entities.size > 0) {
-            const viewerPos = this.entities.get(this.characterId ?? [...this.entities.keys()][0])?.transform?.position ?? [0, 0, 0];
-            this.chunkStream.update(viewerPos);
         }
         profiler.end("play_session_step");
     }
@@ -789,17 +715,8 @@ export class PlaySession {
     }
     /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
     renderParticles(renderer) {
-        if (this.particleEmitters.size === 0 && !this.gpuParticleSystem)
+        if (this.particleEmitters.size === 0)
             return 0;
-        if (this.gpuParticleSystem) {
-            const viewProjection = renderer.camera?.viewProjection || renderer._viewProjection;
-            if (viewProjection) {
-                this.gpuParticleSystem.draw(renderer.gl, viewProjection, {
-                    pointScale: 36,
-                });
-            }
-            return 1;
-        }
         let calls = 0;
         for (const [_id, emitter] of this.particleEmitters) {
             if (emitter.particles.length > 0) {
