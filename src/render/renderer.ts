@@ -125,10 +125,6 @@ void main() {
   vec3 emission = uEmissive;
   if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
   vec3 color = ambient + direct + iblSpecular + emission;
-  vec3 ambient = uUseEnv ? iblDiffuse : base * uAmbient * (1.0 - metallic);
-  vec3 emission = uEmissive;
-  if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
-  vec3 color = ambient + direct + iblSpecular + emission;
   if(uHdrOutput){ outColor=vec4(color,1.0); return; }
   color=color/(color+vec3(1.0)); color=pow(color,vec3(1.0/2.2));
   outColor=vec4(color,1.0);
@@ -404,6 +400,21 @@ export class Renderer {
    */
   setEnvironment(environment: EnvironmentMap | undefined | null): void {
     this.assertAlive();
+    // Unbind old environment's textures from texture units 5-8 to avoid INVALID_OPERATION
+    // when the old environment is disposed while its textures are still bound.
+    const oldEnv = this.environment;
+    if (oldEnv && oldEnv !== environment) {
+      const gl = this.gl;
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     this.environment = environment ?? undefined;
   }
 

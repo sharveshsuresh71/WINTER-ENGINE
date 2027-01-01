@@ -278,13 +278,20 @@ vec3 importanceSampleGGX(vec2 Xi, vec3 N, float roughness) {
   float phi = 6.28318530718 * Xi.x;
   float cosTheta = sqrt((1.0 - Xi.y) / (1.0 + (a*a - 1.0) * Xi.y));
   float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
-  vec3 H = sinTheta * vec3(cos(phi), sin(phi), 0.0) + cosTheta * N;
-  return normalize(H);
+  vec3 H_local = sinTheta * vec3(cos(phi), sin(phi), 0.0) + cosTheta * vec3(0.0, 0.0, 1.0);
+  
+  // Build tangent space basis from N
+  vec3 up = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 tangent = normalize(cross(up, N));
+  vec3 bitangent = cross(N, tangent);
+  vec3 H = normalize(tangent * H_local.x + bitangent * H_local.y + N * H_local.z);
+  return H;
 }
 void main() {
   vec3 N = rayDir(vUv, uView, uProj);
   vec3 V = N;   // reflection lookup for an environment map: view direction equals the normal
   vec3 filteredColor = vec3(0.0);
+  float totalWeight = 0.0;
   const int SAMPLES = 1024;
   // Importance-sampled GGX: the NDF cancels against the sampling pdf, so the weighted
   // average is simply sum L(w_i) * NdotL_i over the samples.
@@ -296,9 +303,10 @@ void main() {
     float NdotL = max(dot(N, L), 0.0);
     if (NdotL > 0.0) {
       filteredColor += texture(uMap, L).rgb * NdotL;
+      totalWeight += NdotL;
     }
   }
-  filteredColor /= float(SAMPLES);
+  filteredColor = totalWeight > 0.0 ? filteredColor / totalWeight : vec3(0.0);
   outColor = vec4(filteredColor, 1.0);
 }`;
 
@@ -411,7 +419,24 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     const texInternal = gl.RGBA16F;
     const texType = gl.HALF_FLOAT;
 
-    // 1. Upload equirectangular HDR as a 2D texture.
+    // Resource tracking for exception-safe cleanup
+    const resources = {
+        textures: [] as WebGLTexture[],
+        programs: [] as WebGLProgram[],
+        framebuffers: [] as WebGLFramebuffer[],
+        vao: null as WebGLVertexArrayObject | null,
+    };
+    const trackTexture = (t: WebGLTexture) => { if (t) resources.textures.push(t); return t; };
+    const trackProgram = (p: WebGLProgram) => { if (p) resources.programs.push(p); return p; };
+    const trackVAO = (v: WebGLVertexArrayObject) => { if (v) resources.vao = v; return v; };
+    const cleanup = () => {
+        resources.framebuffers.forEach(f => gl.deleteFramebuffer(f));
+        resources.textures.forEach(t => gl.deleteTexture(t));
+        resources.programs.forEach(p => gl.deleteProgram(p));
+        if (resources.vao) gl.deleteVertexArray(resources.vao);
+    };
+
+    try {
     // texImage2D with internalformat RGBA16F requires a Uint16Array of half-floats in RGBA
     // order (4 channels per pixel). The parser produces interleaved Float32 RGB, so convert
     // explicitly: passing Float32Array with HALF_FLOAT is a GL type mismatch (GL_INVALID_OPERATION).
@@ -435,10 +460,10 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    const vao = createFullscreenVAO(gl);
+    const vao = trackVAO(createFullscreenVAO(gl));
 
     function makeCubeFbo(w: number, h: number, mipmapped: boolean): { tex: WebGLTexture } {
-        const tex = gl.createTexture();
+        const tex = trackTexture(gl.createTexture());
         if (!tex) throw new Error("gl.createTexture failed");
         gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex);
         const levels = mipmapped ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1;
@@ -457,7 +482,7 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     }
 
     function makeTex2D(w: number, h: number): WebGLTexture {
-        const tex = gl.createTexture();
+        const tex = trackTexture(gl.createTexture());
         if (!tex) throw new Error("gl.createTexture failed");
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, texInternal, w, h, 0, gl.RGBA, texType, null);
@@ -520,10 +545,10 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     const cubeProj = perspective(Math.PI / 2, 1, 0.1, 10.0);
 
     // Compile shaders.
-    const eqProg = createProgram(gl, FULLSCREEN_VS, EQ_TO_CUBE_FS);
-    const irrProg = createProgram(gl, FULLSCREEN_VS, IRRADIANCE_FS);
-    const preProg = createProgram(gl, FULLSCREEN_VS, PREFILTER_FS);
-    const brdfProg = createProgram(gl, FULLSCREEN_VS, BRDF_LUT_FS);
+    const eqProg = trackProgram(createProgram(gl, FULLSCREEN_VS, EQ_TO_CUBE_FS));
+    const irrProg = trackProgram(createProgram(gl, FULLSCREEN_VS, IRRADIANCE_FS));
+    const preProg = trackProgram(createProgram(gl, FULLSCREEN_VS, PREFILTER_FS));
+    const brdfProg = trackProgram(createProgram(gl, FULLSCREEN_VS, BRDF_LUT_FS));
 
     const eqLoc = {
         uMap: gl.getUniformLocation(eqProg, "uMap"),
@@ -613,15 +638,10 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     const brdfTex = makeTex2D(brdfSize, brdfSize);
     renderTo2D(brdfProg, {}, brdfTex, brdfSize, brdfSize, () => { });
 
-    // Cleanup.
-    gl.deleteTexture(equiTex);
-    gl.deleteProgram(eqProg);
-    gl.deleteProgram(irrProg);
-    gl.deleteProgram(preProg);
-    gl.deleteProgram(brdfProg);
-    gl.deleteVertexArray(vao);
-
     return new EnvironmentMap(gl, radianceTex, irradianceTex, prefilteredTex, brdfTex);
+} finally {
+    cleanup();
+}
 }
 
 /** Create a trivial environment map from a single colour when no HDR is available. */

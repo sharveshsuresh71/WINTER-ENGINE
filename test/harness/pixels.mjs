@@ -165,9 +165,10 @@ async function setEnv(kind) {
 function envKind() { return currentEnvKind; }
 
 function disposeEnv() {
+  // Unbind from renderer FIRST, then dispose, to avoid leaving deleted textures bound
+  renderer.setEnvironment(undefined);
   if (currentEnv) { currentEnv.dispose(); currentEnv = null; }
   currentEnvKind = null;
-  renderer.setEnvironment(undefined);
 }
 
 // --- Cubemap readback diagnostic -------------------------------------------------------------
