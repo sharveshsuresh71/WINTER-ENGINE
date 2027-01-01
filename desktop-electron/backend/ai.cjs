@@ -1055,9 +1055,9 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       const plan = router.buildPlan(task);
       return JSON.stringify(plan);
     },
-    ai_create_session: () => {
-      const id = router.createSession();
-      return JSON.stringify({ sessionId: id, maxSteps: router.MAX_STEPS });
+    ai_create_session: (a) => {
+      const { sessionId } = router.createSession(a?.projectRoot || "");
+      return JSON.stringify({ sessionId, maxSteps: router.MAX_STEPS });
     },
     ai_execute_step: async (a) => {
       const { sessionId, tool, args, approved } = a || {};

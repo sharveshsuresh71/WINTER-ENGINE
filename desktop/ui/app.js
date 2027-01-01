@@ -2000,7 +2000,7 @@ async function aiHandleToolCall(toolName, input) {
 
   // Create or reuse an execution session for multi-step tool routing.
   if (!aiState.routerSessionId) {
-    const sessJson = await invoke("ai_create_session", {});
+    const sessJson = await invoke("ai_create_session", { projectRoot: state.root || "" });
     const sess = JSON.parse(sessJson);
     aiState.routerSessionId = sess.sessionId;
   }
