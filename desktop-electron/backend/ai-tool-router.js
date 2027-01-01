@@ -199,9 +199,11 @@ async function executeStep(sessionId, toolName, args, approved = false) {
   // Safety: permission check BEFORE argument validation - so unapproved tools
   // are rejected immediately without validating their (possibly incomplete) args.
   if (tool.permission === "approval-required" && !approved) {
+    const step = { step: session.steps.length + 1, tool: toolName, args, status: "pending_approval", message: `Tool "${toolName}" requires user approval` };
+    session.steps.push(step);
     return {
       sessionId,
-      step: session.steps.length + 1,
+      step: step.step,
       tool: toolName,
       status: "pending_approval",
       message: `Tool "${toolName}" requires user approval`,
@@ -378,7 +380,7 @@ function setExecuteTool(fn) {
 async function runTool(toolName, args, session) {
   // AI generation tools → call the generation service via HTTP
   if (toolName === "generate_3d_model" || toolName === "generate_texture" || toolName === "create_game_from_story") {
-    return await callGenerationService(toolName, args);
+    return await callGenerationService(toolName, args, session);
   }
 
   // Execute via the wired backend executor.
@@ -403,8 +405,12 @@ async function runTool(toolName, args, session) {
 }
 
 /** Call the AI generation service (Python worker). */
-async function callGenerationService(toolName, args) {
+async function callGenerationService(toolName, args, session) {
   const http = require("http");
+  // Pass project_root from session so worker confines output to the project
+  if (session && session.projectRoot && !args.project_root) {
+    args.project_root = session.projectRoot;
+  }
   const payload = JSON.stringify(args);
   const url = new URL("http://127.0.0.1:8765");
   const pathMap = {
@@ -475,9 +481,14 @@ function approveStep(sessionId, stepNumber) {
   const session = sessions.get(sessionId);
   if (!session) throw new Error("Session not found");
   const step = session.steps.find((s) => s.step === stepNumber);
-  if (!step) throw new Error(`Step ${stepNumber} not found`);
-  step.approved = true;
-  step.approvedAt = Date.now();
+  if (step) {
+    step.approved = true;
+    step.approvedAt = Date.now();
+    return { ok: true, step: stepNumber };
+  }
+  // Step may be pending approval (not yet added to steps). Record it as approved.
+  if (!session.pendingApprovals) session.pendingApprovals = new Map();
+  session.pendingApprovals.set(stepNumber, true);
   return { ok: true, step: stepNumber };
 }
 

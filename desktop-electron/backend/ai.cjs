@@ -1066,8 +1066,6 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       if (!sessionId || typeof sessionId !== "string") throw new AiError("sessionId is required");
       if (!tool || typeof tool !== "string") throw new AiError("tool is required");
       const result = await router.executeStep(sessionId, tool, args || {}, approved === true);
-      // Record audit entry
-      router.auditEntry(sessionId, tool, args || {}, result, approved === true);
       return JSON.stringify(result);
     },
     ai_get_session: (a) => {

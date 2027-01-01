@@ -708,12 +708,13 @@ class Handler(BaseHTTPRequestHandler):
         prompt = data.get("prompt", "").strip()
         output_dir = data.get("output_dir", "assets/generated")
         output_name = data.get("output_name", "audio")
+        project_root = data.get("project_root", "")
         if not prompt:
             self._send_json({"ok": False, "error": "prompt is required"}, status=400)
             return
 
         try:
-            safe_dir = _safe_output_path(output_dir)
+            safe_dir = _safe_output_path(output_dir, project_root)
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -732,12 +733,13 @@ class Handler(BaseHTTPRequestHandler):
         prompt = data.get("prompt", "").strip()
         output_dir = data.get("output_dir", "assets/generated")
         output_name = data.get("output_name", "image")
+        project_root = data.get("project_root", "")
         if not prompt:
             self._send_json({"ok": False, "error": "prompt is required"}, status=400)
             return
 
         try:
-            safe_dir = _safe_output_path(output_dir)
+            safe_dir = _safe_output_path(output_dir, project_root)
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
@@ -755,12 +757,13 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_generate_game(self, data):
         story = data.get("story", "").strip()
         output_dir = data.get("output_dir", "projects/generated")
+        project_root = data.get("project_root", "")
         if not story:
             self._send_json({"ok": False, "error": "story is required"}, status=400)
             return
 
         try:
-            safe_dir = _safe_output_path(output_dir)
+            safe_dir = _safe_output_path(output_dir, project_root)
         except ValueError as exc:
             self._send_json({"ok": False, "error": str(exc)}, status=400)
             return
