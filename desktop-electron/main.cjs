@@ -9,6 +9,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const { Readable } = require("stream");
+const { spawn } = require("child_process");
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, protocol, session } = require("electron");
 const { createDiagnostics } = require("./backend/diagnostics.cjs");
 const { createAppState } = require("./backend/app-state.cjs");
@@ -16,6 +17,89 @@ const preview = require("./backend/preview.cjs");
 const { createInvoker } = require("./backend/commands.cjs");
 const { sanitizeInvokeArgs, sanitizeDialogOptions } = require("./backend/sanitize.cjs");
 const { createUiResolver } = require("./backend/static-server.cjs");
+
+// ---------------------------------------------------------------------------
+// AI Generation Worker lifecycle management
+// Spawns and supervises the Python AI generation service (services/ai-generation/worker.py).
+// ---------------------------------------------------------------------------
+let aiGenWorker = null;
+let aiGenWorkerRestarts = 0;
+const AI_GEN_MAX_RESTARTS = 5;
+const AI_GEN_PORT = 8765;
+const AI_GEN_WORKER_PATH = path.join(__dirname, "..", "services", "ai-generation", "worker.py");
+
+function isAiGenWorkerHealthy() {
+  return aiGenWorker && !aiGenWorker.killed && aiGenWorker.exitCode === null;
+}
+
+function startAiGenWorker() {
+  if (aiGenWorker && !aiGenWorker.killed) return aiGenWorker;
+
+  let pythonCmd = process.env.PYTHON || "python3";
+  try {
+    require("child_process").execSync("python3 --version", { stdio: "pipe" });
+  } catch (e) {
+    pythonCmd = "python";
+  }
+
+  const workerArgs = [AI_GEN_WORKER_PATH, "--port", String(AI_GEN_PORT)];
+  const env = { ...process.env, HUNYUAN3D_ROOT: process.env.HUNYUAN3D_ROOT || "" };
+
+  aiGenWorker = spawn(pythonCmd, workerArgs, { env, stdio: ["pipe", "pipe", "pipe"] });
+
+  aiGenWorker.stdout.on("data", (data) => {
+    const msg = data.toString().trim();
+    if (msg) console.log(`[ai-gen-worker] ${msg}`);
+  });
+  aiGenWorker.stderr.on("data", (data) => {
+    const msg = data.toString().trim();
+    if (msg) console.error(`[ai-gen-worker] ${msg}`);
+  });
+
+  aiGenWorker.on("exit", (code, signal) => {
+    console.log(`[ai-gen-worker] exited with code ${code}, signal ${signal}`);
+    aiGenWorker = null;
+    if (aiGenWorkerRestarts < AI_GEN_MAX_RESTARTS && !app.isQuitting) {
+      aiGenWorkerRestarts++;
+      console.log(`[ai-gen-worker] restarting (attempt ${aiGenWorkerRestarts}/${AI_GEN_MAX_RESTARTS})...`);
+      setTimeout(startAiGenWorker, 3000);
+    } else {
+      console.log("[ai-gen-worker] max restarts reached, not restarting");
+    }
+  });
+
+  aiGenWorker.on("error", (err) => {
+    console.error(`[ai-gen-worker] spawn error: ${err.message}`);
+  });
+
+  return aiGenWorker;
+}
+
+function stopAiGenWorker() {
+  app.isQuitting = true;
+  if (aiGenWorker && !aiGenWorker.killed) {
+    try { aiGenWorker.kill("SIGTERM"); } catch (e) { /* ignore */ }
+    aiGenWorker = null;
+  }
+}
+
+function checkAiGenHealth() {
+  return isAiGenWorkerHealthy();
+}
+
+// Register app-level lifecycle
+app.on("before-quit", () => {
+  app.isQuitting = true;
+  stopAiGenWorker();
+});
+
+app.on("will-quit", () => {
+  stopAiGenWorker();
+});
+
+// Start the AI generation worker when the app is ready (after window creation)
+let aiGenWorkerStarted = false;
+const originalAppReady = app.on.bind(app);
 
 // One stable application name, so development runs and the packaged app share one data folder
 // (%APPDATA%/WINTER ENGINE on Windows) instead of splitting settings between two names.
@@ -445,8 +529,41 @@ app.whenReady().then(() => {
     if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/.test(String(url))) throw new Error("only local URLs may be opened");
     return shell.openExternal(url);
   });
+  ipcMain.handle("winter:ai-gen-health", async () => {
+    const healthy = isAiGenWorkerHealthy();
+    let httpHealthy = false;
+    let healthDetails = null;
+    if (healthy) {
+      try {
+        const http = require("http");
+        const res = await new Promise((resolve, reject) => {
+          const req = http.get(`http://127.0.0.1:${AI_GEN_PORT}/health`, (res) => {
+            let data = "";
+            res.on("data", (c) => data += c);
+            res.on("end", () => resolve(data));
+          });
+          req.on("error", reject);
+          req.setTimeout(3000, () => { req.destroy(); reject(new Error("timeout")); });
+        });
+        healthDetails = JSON.parse(res);
+        httpHealthy = healthDetails.ok === true;
+      } catch (e) {
+        // Health check failed - worker may be starting up
+      }
+    }
+    return { processHealthy: healthy, httpHealthy, port: AI_GEN_PORT, details: healthDetails };
+  });
   buildMenu();
   createWindow();
+
+  // Start the AI generation worker after the editor window is created.
+  // The worker is supervised: it restarts on crash up to AI_GEN_MAX_RESTARTS times.
+  if (!aiGenWorkerStarted) {
+    aiGenWorkerStarted = true;
+    startAiGenWorker();
+    diag.info("AI generation worker started");
+  }
+
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

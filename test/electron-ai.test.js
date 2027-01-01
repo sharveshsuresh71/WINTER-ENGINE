@@ -225,12 +225,13 @@ test("real AI engine tools inspect scenes, create entities, add terrain, and che
   assert.ok(cfgRes.result.updatedKeys.includes("description"));
 });
 
-test("actual ai.TOOLS registry has 24 tools with enforced permissions", () => {
-  assert.equal(ai.TOOLS.length, 24);
+test("actual ai.TOOLS registry has 29 tools with enforced permissions", () => {
+  assert.equal(ai.TOOLS.length, 29);
   const readOnly = new Set([
     "read_project_file", "list_tools", "inspect_project", "list_scenes",
     "find_entities", "inspect_entity", "inspect_assets", "validate_scene",
     "inspect_scene", "check_missing_assets", "get_diagnostics",
+    "inspect_assets_alias", "get_diagnostics_alias",
   ]);
   for (const tool of ai.TOOLS) {
     const expected = readOnly.has(tool.name) ? "read-only" : "approval-required";

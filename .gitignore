@@ -8,3 +8,7 @@ desktop/ui/engine/
 
 # Rust build output
 desktop/src-tauri/target/
+
+# AI generation audit log
+ai-audit.log
+desktop-electron/ai-audit.log

@@ -6,6 +6,7 @@ const path = require("path");
 const project = require("./project.cjs");
 const fetch = typeof globalThis.fetch === "function" ? globalThis.fetch : require("undici").fetch;
 const router = require("./ai-tool-router");
+const registry = require("./canonical-tool-registry");
 
 const MAX_MESSAGES = 200;
 const MAX_CONTENT = 200_000;
@@ -958,6 +959,14 @@ async function generateGameTool(input, approved) {
 // Builds the AI command handlers. settingsPath and secrets are supplied by the host.
 function createAiCommands({ settingsPath, secrets, fetchImpl }) {
   const keys = makeKeyApi(secrets);
+
+  // Wire the real backend executor into the AI tool router so tools actually execute
+  // instead of returning fake success.
+  router.setExecuteTool((toolName, args) => {
+    const root = "";
+    return executeTool(root, toolName, JSON.stringify(args), true);
+  });
+
   return {
     ai_load_settings: () => JSON.stringify(loadSettings(settingsPath)),
     ai_save_settings: (a) => saveSettings(settingsPath, a),
@@ -1103,4 +1112,4 @@ async function fetchAIService(path, body) {
   }
 }
 
-module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS, fetchAIService, router };
+module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS: registry.TOOLS, fetchAIService, router };

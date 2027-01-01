@@ -58,16 +58,17 @@ HAS_HUNYUAN3D = HUNYUAN3D_CLS is not None
 # Security: project-root confinement
 # ---------------------------------------------------------------------------
 
-PROJECT_ROOT = os.environ.get("WINTER_PROJECT_ROOT", str(Path.cwd()))
+PROJECT_ROOT = os.path.realpath(os.environ.get("WINTER_PROJECT_ROOT", str(Path.cwd())))
 
 def _safe_output_path(output_dir: str) -> str:
     """Resolve output_dir and confine it to PROJECT_ROOT.
 
     Returns the absolute safe path, or raises ValueError if the path escapes
     the project root (path traversal protection).
+    Uses realpath to resolve symlinks, preventing symlink-based escapes.
     """
-    requested = os.path.abspath(output_dir)
-    root = os.path.abspath(PROJECT_ROOT)
+    requested = os.path.realpath(output_dir)
+    root = os.path.realpath(PROJECT_ROOT)
     rel = os.path.relpath(requested, root)
     if rel.startswith("..") or os.path.isabs(rel):
         raise ValueError(f"output_dir escapes project root: {output_dir}")
@@ -75,12 +76,14 @@ def _safe_output_path(output_dir: str) -> str:
 
 
 def _safe_asset_path(asset_path: str) -> str:
-    """Validate that an asset path reference stays within PROJECT_ROOT."""
-    root = os.path.abspath(PROJECT_ROOT)
+    """Validate that an asset path reference stays within PROJECT_ROOT.
+    Uses realpath to resolve symlinks, preventing symlink-based escapes.
+    """
+    root = os.path.realpath(PROJECT_ROOT)
     if os.path.isabs(asset_path):
-        requested = os.path.abspath(asset_path)
+        requested = os.path.realpath(asset_path)
     else:
-        requested = os.path.abspath(os.path.join(root, asset_path))
+        requested = os.path.realpath(os.path.join(root, asset_path))
     rel = os.path.relpath(requested, root)
     if rel.startswith("..") or os.path.isabs(rel):
         raise ValueError(f"asset path escapes project root: {asset_path}")

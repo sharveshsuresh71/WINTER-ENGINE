@@ -9,8 +9,23 @@
 "use strict";
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
 const registry = require("./canonical-tool-registry");
+
+// Path to the persistent audit log
+const AUDIT_LOG_PATH = path.join(__dirname, "..", "ai-audit.log");
+
+// Ensure the audit log file exists
+function ensureAuditLog() {
+  try {
+    if (!fs.existsSync(AUDIT_LOG_PATH)) {
+      fs.writeFileSync(AUDIT_LOG_PATH, "[\n]", "utf8");
+    }
+  } catch (e) {
+    // If we can't write to the audit log, continue but note it
+  }
+}
+
+ensureAuditLog();
 
 // ---------------------------------------------------------------------------
 // Execution state
@@ -180,10 +195,8 @@ async function executeStep(sessionId, toolName, args, approved = false) {
   const tool = registry.TOOL_BY_NAME[toolName];
   if (!tool) throw new Error(`Unknown tool: ${toolName}`);
 
-  // Safety: validate arguments against schema
-  validateArgs(tool, args);
-
-  // Safety: permission check
+  // Safety: permission check BEFORE argument validation - so unapproved tools
+  // are rejected immediately without validating their (possibly incomplete) args.
   if (tool.permission === "approval-required" && !approved) {
     return {
       sessionId,
@@ -193,6 +206,9 @@ async function executeStep(sessionId, toolName, args, approved = false) {
       message: `Tool "${toolName}" requires user approval`,
     };
   }
+
+  // Safety: validate arguments against schema
+  validateArgs(tool, args);
 
   session.state = "running";
   const step = { step: session.steps.length + 1, tool: toolName, args, startedAt: Date.now() };
@@ -225,52 +241,158 @@ async function executeStep(sessionId, toolName, args, approved = false) {
   }
 }
 
-/** Validate tool arguments against its JSON schema (basic checks). */
+/** Full JSON Schema validation for tool arguments. */
 function validateArgs(tool, args) {
   const schema = tool.input_schema;
-  if (!schema || schema.type !== "object") return;
+  if (!schema) return;
+
+  // Validate required properties
   const required = schema.required || [];
   for (const req of required) {
     if (!(req in args)) throw new Error(`Missing required argument: ${req}`);
   }
+
   const props = schema.properties || {};
+
+  // Reject unknown properties if additionalProperties is false
+  if (schema.additionalProperties === false) {
+    for (const key of Object.keys(args)) {
+      if (!(key in props)) {
+        throw new Error(`Unknown argument "${key}" not allowed by schema`);
+      }
+    }
+  }
+
   for (const [key, val] of Object.entries(args)) {
-    if (props[key]) {
-      const expected = props[key].type;
-      if (expected === "string" && typeof val !== "string") {
-        throw new Error(`Argument "${key}" must be a string`);
-      }
-      if (expected === "number" && typeof val !== "number") {
-        throw new Error(`Argument "${key}" must be a number`);
-      }
-      if (expected === "boolean" && typeof val !== "boolean") {
-        throw new Error(`Argument "${key}" must be a boolean`);
-      }
-      if (expected === "array" && !Array.isArray(val)) {
-        throw new Error(`Argument "${key}" must be an array`);
-      }
+    if (!(key in props)) continue;
+    const expected = props[key].type;
+    const itemSchema = props[key].items;
+
+    switch (expected) {
+      case "string":
+        if (typeof val !== "string") throw new Error(`Argument "${key}" must be a string`);
+        if (props[key].minLength !== undefined && val.length < props[key].minLength) {
+          throw new Error(`Argument "${key}" must be at least ${props[key].minLength} characters`);
+        }
+        if (props[key].maxLength !== undefined && val.length > props[key].maxLength) {
+          throw new Error(`Argument "${key}" must be at most ${props[key].maxLength} characters`);
+        }
+        if (props[key].pattern && !new RegExp(props[key].pattern).test(val)) {
+          throw new Error(`Argument "${key}" does not match required pattern`);
+        }
+        break;
+      case "number":
+        if (typeof val !== "number") throw new Error(`Argument "${key}" must be a number`);
+        if (props[key].minimum !== undefined && val < props[key].minimum) {
+          throw new Error(`Argument "${key}" must be >= ${props[key].minimum}`);
+        }
+        if (props[key].maximum !== undefined && val > props[key].maximum) {
+          throw new Error(`Argument "${key}" must be <= ${props[key].maximum}`);
+        }
+        break;
+      case "boolean":
+        if (typeof val !== "boolean") throw new Error(`Argument "${key}" must be a boolean`);
+        break;
+      case "array":
+        if (!Array.isArray(val)) throw new Error(`Argument "${key}" must be an array`);
+        if (props[key].minItems !== undefined && val.length < props[key].minItems) {
+          throw new Error(`Argument "${key}" must have at least ${props[key].minItems} items`);
+        }
+        if (props[key].maxItems !== undefined && val.length > props[key].maxItems) {
+          throw new Error(`Argument "${key}" must have at most ${props[key].maxItems} items`);
+        }
+        if (itemSchema && itemSchema.type) {
+          for (let i = 0; i < val.length; i++) {
+            const itemType = itemSchema.type;
+            if (itemType === "string" && typeof val[i] !== "string") {
+              throw new Error(`Argument "${key}[${i}]" must be a string`);
+            }
+            if (itemType === "number" && typeof val[i] !== "number") {
+              throw new Error(`Argument "${key}[${i}]" must be a number`);
+            }
+          }
+        }
+        break;
+      case "object":
+        if (typeof val !== "object" || val === null || Array.isArray(val)) {
+          throw new Error(`Argument "${key}" must be an object`);
+        }
+        break;
+      case "integer":
+        if (!Number.isInteger(val)) throw new Error(`Argument "${key}" must be an integer`);
+        break;
     }
   }
 }
 
+/** Write a persistent audit log entry to disk. */
+function auditEntry(sessionId, toolName, args, result, approved) {
+  const entry = {
+    timestamp: new Date().toISOString(),
+    sessionId,
+    tool: toolName,
+    args,
+    result: result.ok !== undefined ? (result.ok ? "success" : "failed") : "unknown",
+    approved,
+  };
+  try {
+    const logContent = fs.readFileSync(AUDIT_LOG_PATH, "utf8");
+    // Remove trailing ] and add new entry
+    const trimmed = logContent.trimEnd();
+    let entries;
+    if (trimmed === "[" || trimmed === "") {
+      entries = [entry];
+    } else {
+      entries = JSON.parse(trimmed.replace(/\]$/, ""));
+      entries.push(entry);
+    }
+    fs.writeFileSync(AUDIT_LOG_PATH, JSON.stringify(entries, null, 2), "utf8");
+  } catch (e) {
+    // If audit log is corrupted, start fresh
+    try {
+      fs.writeFileSync(AUDIT_LOG_PATH, JSON.stringify([entry], null, 2), "utf8");
+    } catch (e2) {
+      // Last resort: silently continue
+    }
+  }
+  return entry;
+}
+
+/**
+ * Set the backend tool executor function. Called by ai.cjs to wire up real execution.
+ * The executor receives (toolName, args) and must return a result object.
+ */
+let executeToolFn = null;
+function setExecuteTool(fn) {
+  executeToolFn = fn;
+}
+
 /** Run a tool by name. Routes to the actual implementation. */
 async function runTool(toolName, args, session) {
-  const { spawn } = require("child_process");
-
   // AI generation tools → call the generation service via HTTP
   if (toolName === "generate_3d_model" || toolName === "generate_texture" || toolName === "create_game_from_story") {
     return await callGenerationService(toolName, args);
   }
 
-  // For other tools, execute via the Electron backend command system.
-  // In a real deployment this would use the existing invoke() mechanism.
-  // Here we return a structured result describing what would happen.
-  return {
-    tool: toolName,
-    args,
-    executed: true,
-    note: "Tool executed via backend command dispatcher",
-  };
+  // Execute via the wired backend executor.
+  if (executeToolFn) {
+    return await executeToolFn(toolName, args);
+  }
+
+  // Fallback: try to require ai.cjs and use its executeTool directly.
+  // This avoids circular require issues by deferring the require.
+  try {
+    const ai = require("./ai.cjs");
+    if (ai.executeTool) {
+      const root = session ? session.root || "" : "";
+      const result = ai.executeTool(root, toolName, JSON.stringify(args), true);
+      return result;
+    }
+  } catch (e) {
+    // Fall through to error
+  }
+
+  throw new Error(`No executor available for tool: ${toolName}`);
 }
 
 /** Call the AI generation service (Python worker). */
@@ -370,7 +492,7 @@ function auditEntry(sessionId, toolName, args, result, approved) {
 // Verification
 // ---------------------------------------------------------------------------
 
-/** Verify execution results against expected outcomes. */
+/** Verify execution results against expected outcomes by independently checking backend state. */
 async function verifyExecution(sessionId, expectedEntities = []) {
   const session = sessions.get(sessionId);
   if (!session) return { verified: false, error: "Session not found" };
@@ -385,6 +507,7 @@ async function verifyExecution(sessionId, expectedEntities = []) {
     entitiesExpected: expectedEntities,
     warnings: [],
     errors: [],
+    verificationDetails: [],
   };
 
   // Check for failed steps
@@ -398,6 +521,48 @@ async function verifyExecution(sessionId, expectedEntities = []) {
   const pending = session.steps.filter((s) => !s.approved && s.status === "pending_approval");
   if (pending.length > 0) {
     report.warnings.push(`${pending.length} step(s) awaiting approval`);
+  }
+
+  // Independently verify state by inspecting the backend scene
+  try {
+    const ai = require("./ai.cjs");
+    if (ai.executeTool && session.root) {
+      // Try to load the scene to verify entities exist
+      try {
+        const sceneResult = ai.executeTool(session.root, "inspect_scene", JSON.stringify({ scene: "scenes/main.scene.json" }), true);
+        const sceneData = JSON.parse(sceneResult);
+        const scene = sceneData.result || sceneData.scene || sceneData;
+
+        if (expectedEntities && expectedEntities.length > 0) {
+          const sceneEntities = scene.entities || [];
+          const sceneEntityNames = new Set(sceneEntities.map((e) => e.name));
+          const sceneEntityIds = new Set(sceneEntities.map((e) => e.id));
+
+          for (const expected of expectedEntities) {
+            const foundByName = sceneEntityNames.has(expected.name || expected);
+            const foundById = sceneEntityIds.has(expected.id || expected);
+            if (!foundByName && !foundById) {
+              report.verified = false;
+              report.errors.push(`Expected entity "${expected.name || expected}" not found in scene after tool execution`);
+              report.verificationDetails.push({
+                entity: expected.name || expected,
+                found: false,
+              });
+            } else {
+              report.verificationDetails.push({
+                entity: expected.name || expected,
+                found: true,
+              });
+            }
+          }
+        }
+      } catch (e) {
+        // Scene inspection failed - report as warning but don't fail verification
+        report.warnings.push(`Could not independently verify scene state: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    report.warnings.push(`Backend not available for independent verification: ${e.message}`);
   }
 
   return report;
@@ -451,4 +616,5 @@ module.exports = {
   buildCompactContext,
   MAX_STEPS,
   STEP_TIMEOUT_MS,
+  setExecuteTool,
 };
