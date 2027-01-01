@@ -9,7 +9,6 @@ import type { DirectionalShadowMap } from "./shadow.js";
 import { PostProcess, PostSettings } from "./post.js";
 import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
-import type { EnvironmentMap } from "./environment.js";
 
 // Origin rebasing: keeps camera positions numerically stable far from the origin.
 // The editor calls setOrigin() when the player moves far from (0,0,0); the renderer subtracts

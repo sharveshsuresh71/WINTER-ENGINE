@@ -4,6 +4,7 @@ import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime, NavMesh as RecastNavMesh } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { ParticleEmitter, type ParticleEmitterOptions } from './particles.js';
+import { GpuParticleSystem } from '../../render/gpu-particles.js';
 import { buildSkinPalette, type Skeleton } from './animation.js';
 import { profiler } from '../../engine/profiler.js';
 
@@ -204,6 +205,7 @@ export class PlaySession {
   private _failed = false;
   private errorSnapshot: PhysicsError[] = [];
   private particleEmitters = new Map<string, ParticleEmitter>();
+  private gpuParticleSystem: GpuParticleSystem | null = null;
   private bonePalettes = new Map<string, Float32Array>(); // entity id -> flat bone palette (skin joints * 16 floats)
 
   // Particle effect presets (matching editor presets)
@@ -370,6 +372,25 @@ export class PlaySession {
       if (preset) {
         const emitter = new ParticleEmitter(preset);
         this.particleEmitters.set(e.id, emitter);
+        // Initialize GPU particle system if available and not yet created
+        if (!this.gpuParticleSystem) {
+          try {
+            // GPU system will be initialized by the renderer with proper WebGL context
+            // Start with CPU fallback, renderer will upgrade if GPU available
+            this.gpuParticleSystem = new GpuParticleSystem(null as any, {
+              maxParticles: preset.maxParticles ?? 4096,
+              emissionRate: preset.rate ?? 30,
+              emissionSpeed: preset.speed ?? [0.5, 2],
+              emissionLife: preset.lifetime ?? [0.5, 2.0],
+              emissionSize: (preset as any).size ?? [0.2, 0.5],
+              gravity: [0, -9.81, 0],
+              forceCpu: true, // Start with CPU fallback, renderer will upgrade if GPU available
+            });
+          } catch {
+            // GPU initialization failed, CPU-only mode
+            this.gpuParticleSystem = null;
+          }
+        }
       }
     }
     }
@@ -634,6 +655,12 @@ export class PlaySession {
       if (emitter.particles.length > 0) {
         calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
       }
+    }
+    // If GPU particle system is available and initialized, update it (renderer will handle GPU simulation)
+    if (this.gpuParticleSystem) {
+      // Note: The GPU system is initialized with forceCpu:true, so it won't actually simulate on GPU yet.
+      // The renderer should upgrade it to GPU mode if WebGL context is available.
+      // This is a placeholder for future GPU integration.
     }
     return calls;
   }

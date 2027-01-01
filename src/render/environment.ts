@@ -11,8 +11,8 @@
 // GPU textures bound by the PBR shader. If any step fails, the engine falls
 // back to the existing flat ambient term so nothing crashes.
 
-import { createProgram, loadTexture, solidTexture } from "./gl.js";
-import { perspective, lookAt, normalize } from "./math.js";
+import { createProgram, solidTexture } from "./gl.js";
+import { perspective, lookAt } from "./math.js";
 
 // ---------------------------------------------------------------------------
 // HDR (RGBE) parser
@@ -73,7 +73,6 @@ function parseHdr(data: Uint8Array): HdrImage {
     let idx = 0;
     for (let y = 0; y < height; y++) {
         const scanline: number[] = [];
-        const scanlineByteCount = width * 3;
         if (data[ptr] === 0x02 && data[ptr + 1] === 0x02 &&
             data[ptr + 2] > 0x20 && data[ptr + 2] < 0x90 &&
             (data[ptr + 3] & 0x80)) {
@@ -534,7 +533,6 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     for (let f = 0; f < 6; f++) {
         const faceView = lookAt([0, 0, 0], CUBE_FACES[f].target, CUBE_FACES[f].up);
         for (let m = 0; m < Math.floor(Math.log2(size)) + 1; m++) {
-            const ms = Math.max(1, size >> m);
             renderCubeFace(eqProg, eqLoc, radianceTex, size, f, m, () => {
                 gl.uniform1i(eqLoc.uMap, 0);
                 gl.uniformMatrix4fv(eqLoc.uView, false, faceView);
@@ -568,7 +566,6 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     const maxMip = Math.floor(Math.log2(prefilterSize)) + 1;
     for (let m = 0; m < maxMip; m++) {
         const roughness = m / Math.max(1, maxMip - 1);
-        const ms = Math.max(1, prefilterSize >> m);
         for (let f = 0; f < 6; f++) {
             const faceView = lookAt([0, 0, 0], CUBE_FACES[f].target, CUBE_FACES[f].up);
             renderCubeFace(preProg, preLoc, prefilteredTex, prefilterSize, f, m, () => {
