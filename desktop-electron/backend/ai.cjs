@@ -4,6 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 const project = require("./project.cjs");
+const fetch = typeof globalThis.fetch === "function" ? globalThis.fetch : require("undici").fetch;
 
 const MAX_MESSAGES = 200;
 const MAX_CONTENT = 200_000;
@@ -327,6 +328,47 @@ const TOOLS = [
     description: "Update fields in winter.project.json (or summer.json). Needs the user's approval.",
     permission: "approval-required",
     input_schema: { type: "object", properties: { patch: { type: "object" } }, required: ["patch"] },
+  },
+  // ---- AI generation tools (core Winter Engine features, not plugins) ----
+  {
+    name: "generate_3d_model",
+    description: "Generate a 3D model from a text prompt using AI (Hunyuan3D-2). Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Text description of the 3D model to generate" },
+        output_path: { type: "string", description: "Output path within the project assets folder" },
+      },
+      required: ["prompt"],
+    },
+  },
+  {
+    name: "generate_texture",
+    description: "Generate a texture for a 3D model using AI. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Text description of the texture" },
+        model_path: { type: "string", description: "Path to the 3D model to texture" },
+        output_path: { type: "string", description: "Output path for the texture" },
+      },
+      required: ["prompt", "model_path"],
+    },
+  },
+  {
+    name: "create_game_from_story",
+    description: "Create a WINTER game project from a story/novel description using AI. Needs the user's approval.",
+    permission: "approval-required",
+    input_schema: {
+      type: "object",
+      properties: {
+        story: { type: "string", description: "Story or novel description to turn into a game" },
+        output_dir: { type: "string", description: "Output directory for the generated game project" },
+      },
+      required: ["story"],
+    },
   },
 ];
 
@@ -867,7 +909,46 @@ function createAiCommands({ settingsPath, secrets, fetchImpl }) {
       }
       return JSON.stringify(executeTool(a.project_root, a.tool_name, a.arguments, a.approved));
     },
+    ai_generate_shape: async (a) => {
+      const { prompt, output_path } = a;
+      if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
+      const res = await fetchAIService("/generate/shape", { prompt, output_dir: output_path || "assets/generated" });
+      if (!res.ok) throw new AiError(res.error || "shape generation failed");
+      return JSON.stringify({ ok: true, asset: res.asset, prompt });
+    },
+    ai_generate_texture: async (a) => {
+      const { prompt, model_path, output_path } = a;
+      if (!prompt || typeof prompt !== "string") throw new AiError("prompt is required");
+      if (!model_path || typeof model_path !== "string") throw new AiError("model_path is required");
+      const res = await fetchAIService("/generate/texture", { prompt, model_path, output_dir: output_path || "assets/generated" });
+      if (!res.ok) throw new AiError(res.error || "texture generation failed");
+      return JSON.stringify({ ok: true, asset: res.asset, prompt, model: model_path });
+    },
+    ai_generate_game: async (a) => {
+      const { story, output_dir } = a;
+      if (!story || typeof story !== "string") throw new AiError("story is required");
+      const res = await fetchAIService("/generate/game", { story, output_dir: output_dir || "projects/generated" });
+      if (!res.ok) throw new AiError(res.error || "game generation failed");
+      return JSON.stringify({ ok: true, project: res.project, game: res.game, story });
+    },
   };
 }
 
-module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS };
+// ---- AI generation service client (Python worker: Hunyuan3D-2 + NovelToGame) ----
+const AI_GENERATION_SERVICE_URL = process.env.WINTER_AI_GEN_URL || "http://127.0.0.1:8765";
+
+async function fetchAIService(path, body) {
+  try {
+    const res = await fetch(`${AI_GENERATION_SERVICE_URL}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
+    return await res.json();
+  } catch (err) {
+    return { ok: false, error: `AI generation service unavailable: ${err.message}` };
+  }
+}
+
+module.exports = { AiError, validateConfig, chat, loadSettings, saveSettings, createAiCommands, executeTool, executeToolAsync, TOOLS, fetchAIService };

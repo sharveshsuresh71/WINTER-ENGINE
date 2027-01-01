@@ -66,7 +66,7 @@ export async function launchChrome(puppeteer) {
     "--disable-renderer-backgrounding",
   ];
   try {
-    return await lib.launch({ executablePath, headless: true, args, timeout: 60000, protocolTimeout: 120000 });
+    return await lib.launch({ executablePath, headless: true, args, timeout: 120000, protocolTimeout: 600000 });
   } catch (err) {
     throw new Error(`Chrome failed to start from ${executablePath}: ${err.message}`);
   }

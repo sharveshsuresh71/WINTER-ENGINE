@@ -498,17 +498,18 @@ async function startPlay() {
   // The Recast WASM is fetched only when the scene carries baked navmesh data, so an ordinary
   // scene makes no extra request. Without it a navmesh scene fails here with a named fetch error.
   const navWasm = entities.some((e) => e.navmesh) ? await fetchRecastWasm() : undefined;
-  const session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0], navWasm });
   let anims = new Map();
   let audioEngine = null;
   let enemyStart;
+  let session;
   try {
     anims = await startAnimations();
+    session = await PlaySession.start(entities, { createWorld: createWorld3D, gravity: [0, -9.81, 0], navWasm }, anims);
     enemyStart = startEnemies(entities, session);
     audioEngine = await startAudio();
   } catch (err) {
     for (const a of anims.values()) a.dispose();
-    session.stop();
+    if (session) session.stop();
     throw err;
   }
   // Contact pairs between rigid bodies, counted per Play, feed the physics diagnostics panel.
@@ -1577,6 +1578,90 @@ $("btnPlay").addEventListener("click", run(startPlay));
 $("btnStop").addEventListener("click", run(async () => stopPlay()));
 $("btnDebugger").addEventListener("click", () => { showDebugger(); hideDebugger(); });
 $("btnAnimationIK").addEventListener("click", () => { showAnimationIK(); hideAnimationIK(); });
+$("btnAIGen").addEventListener("click", () => { showAIGeneration(); hideAIGeneration(); });
+
+// ---- AI Generation panel (core Winter Engine feature: text-to-3D, texture, game-from-story) ----
+function showAIGeneration() {
+  const panel = $("aiGeneration");
+  const aiPanel = $("aiAssistant");
+  const dbgPanel = $("debugger");
+  const animPanel = $("animationIK");
+  if (panel) panel.style.display = "flex";
+  if (aiPanel) aiPanel.style.display = "none";
+  if (dbgPanel) dbgPanel.style.display = "none";
+  if (animPanel) animPanel.style.display = "none";
+  aiGenCheckStatus();
+}
+
+function hideAIGeneration() {
+  const panel = $("aiGeneration");
+  if (panel) panel.style.display = "none";
+}
+
+function aiGenLog(msg) {
+  const log = $("aiGenOutputLog");
+  if (!log) return;
+  const line = document.createElement("div");
+  line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+  line.style.marginBottom = "4px";
+  line.style.fontSize = "11px";
+  line.style.color = "#ddd";
+  log.appendChild(line);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function aiGenCheckStatus() {
+  const btn = $("btnAIGenStatus");
+  if (!btn) return;
+  btn.textContent = "Service: checking…";
+  try {
+    const res = await fetch("http://127.0.0.1:8765/health");
+    const data = await res.json();
+    btn.textContent = `Service: ${data.ok ? "online" : "offline"} (${data.hunyuan3d ? "Hunyuan3D-2" : "no models"})`;
+    btn.style.color = data.ok ? "#4f8cd9" : "#e0686b";
+  } catch {
+    btn.textContent = "Service: offline (start services/ai-generation/worker.py)";
+    btn.style.color = "#e0686b";
+  }
+}
+
+async function aiGenCall(command, body) {
+  aiGenLog(`Calling ${command}…`);
+  try {
+    const res = await invoke(command, body);
+    const result = typeof res === "string" ? JSON.parse(res) : res;
+    if (result.ok) {
+      aiGenLog(`OK: ${JSON.stringify(result).slice(0, 200)}`);
+      window.dispatchEvent(new Event("winter:reload"));
+    } else {
+      aiGenLog(`Failed: ${result.error}`);
+    }
+  } catch (err) {
+    aiGenLog(`Error: ${err.message}`);
+  }
+}
+
+$("btnCloseAIGen").addEventListener("click", () => { $("aiGeneration").style.display = "none"; });
+$("btnAIGenStatus").addEventListener("click", aiGenCheckStatus);
+$("btnGen3D").addEventListener("click", async () => {
+  const prompt = $("aiGenPrompt").value.trim();
+  const output = $("aiGenOutput").value.trim();
+  if (!prompt) { aiGenLog("Enter a prompt first"); return; }
+  await aiGenCall("ai_generate_shape", { prompt, output_path: output });
+});
+$("btnGenTexture").addEventListener("click", async () => {
+  const prompt = $("aiGenPrompt").value.trim();
+  const model = prompt; // use prompt as model path hint, or ask user
+  const output = $("aiGenOutput").value.trim();
+  if (!prompt) { aiGenLog("Enter a prompt first"); return; }
+  await aiGenCall("ai_generate_texture", { prompt, model_path: model, output_path: output });
+});
+$("btnGenGame").addEventListener("click", async () => {
+  const story = $("aiGenPrompt").value.trim();
+  const output = $("aiGenOutput").value.trim();
+  if (!story) { aiGenLog("Enter a story description first"); return; }
+  await aiGenCall("ai_generate_game", { story, output_dir: output || "projects/generated" });
+});
 
 const typing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
 
@@ -1605,6 +1690,10 @@ window.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     showAnimationIK();
     hideAnimationIK();
+  } else if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && k === "g") {
+    ev.preventDefault();
+    showAIGeneration();
+    hideAIGeneration();
   }
 });
 window.addEventListener("keyup", (ev) => { play.keys.delete(ev.key.toLowerCase()); });
@@ -2063,7 +2152,7 @@ requestAnimationFrame(frame);
 // Menu and keyboard actions from the desktop shell. Buttons reuse the same handlers as the toolbar.
 // The subscription goes through the bridge, so it works under Electron (window.winter.menu) and
 // under Tauri alike; outside a shell there is no native menu and nothing is subscribed.
-const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors", debugger: "btnDebugger", animationIK: "btnAnimationIK" };
+const actionButtons = { new: "btnNew", open: "btnOpen", save: "btnSave", play: "btnPlay", stop: "btnStop", undo: "btnUndo", redo: "btnRedo", add: "btnAdd", addChild: "btnAddChild", delete: "btnDelete", editors: "btnEditors", debugger: "btnDebugger", animationIK: "btnAnimationIK", aiGen: "btnAIGen" };
 try {
   onMenuAction(async (msg) => {
     try {

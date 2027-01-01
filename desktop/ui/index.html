@@ -71,6 +71,7 @@
     <span class="sep"></span>
     <button id="btnDebugger" title="Open debugger (Ctrl+Shift+D)" style="background: var(--accent); color: white;">Debugger</button>
     <button id="btnAnimationIK" title="Open Animation/IK panel (Ctrl+Shift+A)" style="background: var(--good); color: white;">Anim/IK</button>
+    <button id="btnAIGen" title="Open AI Generation panel (Ctrl+Shift+G)" style="background: var(--good); color: white;">AI Gen</button>
   </div>
 
   <section id="hierarchy" class="panel">
@@ -269,6 +270,32 @@
       <input id="aiInput" style="flex: 1; padding: 6px; border: 1px solid var(--line); border-radius: 4px; background: #2c3443; color: var(--text);" placeholder="Ask the AI about the scene..." />
       <button id="aiSend" style="padding: 6px 12px; background: var(--accent); border: none; border-radius: 4px; color: #fff; font-size: 12px;">Send</button>
       <button id="aiNewChat" style="padding: 6px 12px; background: var(--muted); border: none; border-radius: 4px; color: var(--text); font-size: 12px;">New</button>
+    </div>
+  </section>
+
+  <!-- AI Generation panel: text-to-3D, texture, game-from-story (core Winter Engine features) -->
+  <section id="aiGeneration" class="panel" style="display: none;">
+    <h2>AI Generation <span style="display:flex;gap:6px;align-items:center;">
+      <button id="btnCloseAIGen" style="align-self: flex end; background: var(--bad); font-size: 11px; padding: 2px 8px;">×</button>
+      <button id="btnAIGenStatus" style="font-size: 10px; padding: 2px 8px;">Service: checking…</button>
+    </span></h2>
+    <div class="form" style="padding: 8px 10px; gap: 4px;">
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:11px;color:var(--muted); min-width:90px;">Prompt:</label>
+        <input id="aiGenPrompt" type="text" style="flex:1; min-width:200px; padding:2px 6px; font-size:11px;" placeholder="e.g. a low-poly wooden crate">
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        <label style="font-size:11px;color:var(--muted); min-width:90px;">Output:</label>
+        <input id="aiGenOutput" type="text" style="flex:1; min-width:200px; padding:2px 6px; font-size:11px;" value="assets/generated/" placeholder="assets/generated/">
+      </div>
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <button id="btnGen3D" style="flex:1; padding:4px 8px; font-size:11px; background:var(--accent);color:#fff;border:none;border-radius:4px;">Generate 3D Model</button>
+        <button id="btnGenTexture" style="flex:1; padding:4px 8px; font-size:11px; background:var(--accent);color:#fff;border:none;border-radius:4px;">Generate Texture</button>
+        <button id="btnGenGame" style="flex:1; padding:4px 8px; font-size:11px; background:var(--good);color:#fff;border:none;border-radius:4px;">Create Game from Story</button>
+      </div>
+    </div>
+    <div style="flex:1; overflow:auto; border-top:1px solid var(--line); padding:8px;">
+      <div id="aiGenOutputLog" style="font-size:11px;color:#ddd;background:#181c23;border:1px solid var(--line);border-radius:4px;padding:6px;min-height:120px;"></div>
     </div>
   </section>
 

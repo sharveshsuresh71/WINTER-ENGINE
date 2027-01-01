@@ -68,10 +68,11 @@ export class PlaySession {
         this.errorSnapshot = [];
         this.particleEmitters = new Map();
         this.bonePalettes = new Map(); // entity id -> flat bone palette (skin joints * 16 floats)
+        this.playAnims = new Map(); // entity id -> PlayAnimation (real Ozz animation)
         this.worldRef = world;
     }
     /** Builds the world and every entity's physics components. On failure the world is destroyed. */
-    static async start(entities, options) {
+    static async start(entities, options, anims = new Map()) {
         const physics = entities.filter((e) => e.body || e.character || e.terrain || e.animation || e.navmesh || e.crowd);
         // Navmesh entities are processed first: a crowd agent navigates on one, and a scene lists its
         // entities in authoring order, so a crowd entity that happens to be listed before its navmesh
@@ -90,6 +91,7 @@ export class PlaySession {
         }
         const world = await options.createWorld({ gravity: options.gravity ?? [0, -9.81, 0] });
         const session = new PlaySession(world);
+        session.playAnims = anims;
         try {
             if (navEntities.length > 0 && options.navWasm) {
                 session.navRuntime = await RecastRuntime.create(options.navWasm);
@@ -395,20 +397,28 @@ export class PlaySession {
                     phase: snap.phase,
                     transitionProgress: snap.transitionProgress,
                 });
-                // Generate bone palette for rendering: convert the pose to skin-joint matrices
-                const entity = this.entities.get(id);
-                if (entity?.animation?.skeleton) {
-                    const skeleton = entity.animation.skeleton;
-                    const palette = buildSkinPalette(skeleton, pose);
-                    // Flatten the Float32Array[] to a single flat Float32Array for the renderer
-                    const flatPalette = new Float32Array(palette.length * 16);
-                    for (let i = 0; i < palette.length; i++) {
-                        flatPalette.set(palette[i], i * 16);
-                    }
-                    this.bonePalettes.set(id, flatPalette);
+            }
+            // Update real Ozz animations and generate bone palettes for rendering
+            for (const [id, anim] of this.playAnims) {
+                const palette = anim.update(step);
+                if (palette) {
+                    // palette is already a flat Float32Array (skin joints * 16 floats)
+                    this.bonePalettes.set(id, palette);
+                }
+                // Also update animation state machine for UI (if present)
+                const machine = this.animationMachines.get(id);
+                if (machine) {
+                    const snap = machine.snapshot();
+                    this.animationPoses.set(id, {
+                        state: snap.state,
+                        phase: snap.phase,
+                        transitionProgress: snap.transitionProgress,
+                    });
                 }
             }
         }
+        // Apply IK solutions to bone palettes
+        this.applyAllIK();
         // Update crowd navigation agents. Agents patrol between patrol points using navmesh pathfinding.
         if (this.crowdAgents.size > 0) {
             for (const [id, agent] of this.crowdAgents) {
@@ -506,6 +516,50 @@ export class PlaySession {
     /** Last solved IK solution for an entity, or undefined if none was solved this step. */
     ikSolution(entityId) {
         return this.ikSolutions.get(entityId);
+    }
+    /** Applies the solved IK solution to the entity's bone palette. Modifies the bone palette in place. */
+    applyIK(entityId) {
+        const solution = this.ikSolutions.get(entityId);
+        if (!solution || !solution.reachable)
+            return false;
+        const palette = this.bonePalettes.get(entityId);
+        if (!palette)
+            return false;
+        const entity = this.entities.get(entityId);
+        if (!entity?.animation?.skeleton)
+            return false;
+        const skeleton = entity.animation.skeleton;
+        const { upperJointIndex, lowerJointIndex, endJointIndex, mid, end } = solution;
+        // Get the current world matrices for the affected joints
+        const upperIndex = upperJointIndex;
+        const lowerIndex = lowerJointIndex;
+        const endIndex = endJointIndex;
+        if (upperIndex >= palette.length / 16 || lowerIndex >= palette.length / 16 || endIndex >= palette.length / 16)
+            return false;
+        // Get the current world matrices (each matrix is 16 floats, column-major)
+        const upperMat = new Float32Array(palette.buffer, upperIndex * 64, 16);
+        const lowerMat = new Float32Array(palette.buffer, lowerIndex * 64, 16);
+        const endMat = new Float32Array(palette.buffer, endIndex * 64, 16);
+        // The mid and end positions are in world space. We need to compute new world matrices.
+        // For a basic implementation, we translate the existing matrices to the new positions
+        // while preserving their rotation and scale.
+        // This is a simplified approach; a full IK implementation would recompute the full hierarchy.
+        const midPos = mid;
+        const endPos = end;
+        // Update the translation components (elements 12, 13, 14 in column-major)
+        lowerMat[12] = midPos[0];
+        lowerMat[13] = midPos[1];
+        lowerMat[14] = midPos[2];
+        endMat[12] = endPos[0];
+        endMat[13] = endPos[1];
+        endMat[14] = endPos[2];
+        return true;
+    }
+    /** Applies all pending IK solutions to their bone palettes. Call after generating bone palettes. */
+    applyAllIK() {
+        for (const entityId of this.ikSolutions.keys()) {
+            this.applyIK(entityId);
+        }
     }
     /** Last evaluated animation state for an animated entity: state name, clip phase (0..1), and crossfade progress. */
     animationState(entityId) {

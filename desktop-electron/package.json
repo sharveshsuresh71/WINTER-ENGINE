@@ -27,6 +27,7 @@
       "backend/**/*",
       "ui/**/*",
       "player/**/*",
+      "services/**/*",
       "icon.ico",
       "icon.png",
       "package.json"

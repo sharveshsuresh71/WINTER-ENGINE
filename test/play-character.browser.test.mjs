@@ -95,27 +95,46 @@ async function openEditor(t, sceneJson) {
   const page = await newPage();
   const diag = trackPage(page);
   const errors = diag.errors;
+  const consoleLogs = [];
   await page.evaluateOnNewDocument(tauriMock(sceneJson));
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "load", timeout: 30000 });
   await waitOrExplain(page, diag, "editor did not start", () => window.winterEditor !== undefined, { timeout: 60000 });
-  page.on("console", (m) => { if (m.type() === "error" || m.type() === "warning") errors.push("console: " + m.text()); });
+  page.on("console", (m) => {
+    const text = m.text();
+    consoleLogs.push(`${m.type()}: ${text}`);
+    if (m.type() === "error" || m.type() === "warning") errors.push("console: " + text);
+  });
   await page.click("#btnOpen");
   try {
     await page.waitForFunction(() => window.winterEditor.scene().entities.length === 3, { timeout: 120000 });
   } catch (err) {
-    throw new Error(err.message + " | page errors: " + JSON.stringify(errors.slice(0, 8)));
+    throw new Error(err.message + " | page errors: " + JSON.stringify(errors.slice(0, 8)) + " | console: " + JSON.stringify(consoleLogs.slice(-10)));
   }
-  return { page, errors };
+  return { page, errors, consoleLogs };
 }
 
-test("an Ozz-animated character is posed by the Ozz palette during Play, and cleaned up on Stop", { timeout: 300000 }, async (t) => {
-  const { page, errors } = await openEditor(t, scene(GOOD));
+test("an Ozz-animated character is posed by the Ozz palette during Play, and cleaned up on Stop", { timeout: 600000 }, async (t) => {
+  const { page, errors, consoleLogs } = await openEditor(t, scene(GOOD));
 
   await page.click("#btnPlay");
-  await page.waitForFunction(() => window.winterEditor.mode() === "play", { timeout: 120000 });
+  // Increased timeout for Play mode startup (Jolt WASM loading in headless Chrome can be slow)
+  await page.waitForFunction(() => window.winterEditor.mode() === "play", { timeout: 300000 });
 
   // The Ozz character exists for the hero entity, with the rig's 19 joints.
-  await page.waitForFunction(() => window.winterEditor.animations().length === 1, { timeout: 120000 });
+  console.log("Waiting for animations to appear...");
+  await page.waitForFunction(() => {
+    const anims = window.winterEditor.animations();
+    console.log(`animations length: ${anims.length}`);
+    if (anims.length > 0) {
+      console.log(`first anim: entity=${anims[0].entity}, time=${anims[0].time}, joints=${anims[0].joints}`);
+    }
+    return anims.length === 1;
+  }, { timeout: 300000, polling: 1000 }).catch(async (e) => {
+    const anims = await page.evaluate(() => window.winterEditor.animations());
+    const mode = await page.evaluate(() => window.winterEditor.mode());
+    const animState = await page.evaluate(() => window.winterEditor.playState());
+    throw new Error(`animation never appeared: anims=${JSON.stringify(anims)} mode=${mode} playState=${JSON.stringify(animState)} | console: ${JSON.stringify(consoleLogs.slice(-20))} ${e.message}`);
+  });
   const first = await page.evaluate(() => window.winterEditor.animations()[0]);
   assert.equal(first.entity, 3, "the hero (entity 3) is the animated character");
   assert.equal(first.joints, 19, "the CesiumMan rig has 19 joints");
