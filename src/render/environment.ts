@@ -24,6 +24,32 @@ export interface HdrImage {
     data: Float32Array; // r,g,b per pixel, linear
 }
 
+/** Encode a 32-bit float as an IEEE 754 half-float (16-bit) stored in a Uint16. */
+export function floatToHalf(value: number): number {
+    const f32 = new Float32Array(1);
+    f32[0] = value;
+    const bits = new Int32Array(f32.buffer)[0];
+    const sign = (bits >> 16) & 0x8000;
+    let exp = (bits >> 23) & 0xff;
+    let mant = bits & 0x7fffff;
+    if (exp === 0xff) {
+        // Inf or NaN.
+        return sign | 0x7c00 | (mant ? 0x200 : 0);
+    }
+    exp = exp - 127 + 15;
+    if (exp >= 0x1f) return sign | 0x7c00; // overflow -> Inf
+    if (exp <= 0) {
+        if (exp < -10) return sign; // underflow -> 0
+        mant |= 0x800000;
+        const shift = 14 - exp;
+        const half = sign | (mant >> shift);
+        // Round to nearest even.
+        return (mant >> (shift - 1)) & 1 ? half + 1 : half;
+    }
+    const half = sign | (exp << 10) | (mant >> 13);
+    return (mant >> 12) & 1 ? half + 1 : half;
+}
+
 /** Parse an RGBE (.hdr) image into { width, height, data: Float32Array(r,g,b,...) }. */
 export async function loadHdr(url: string): Promise<HdrImage> {
     const response = await fetch(url);
@@ -35,7 +61,8 @@ export async function loadHdr(url: string): Promise<HdrImage> {
 
 const STRING_CHARACTER = 10; // '\n'
 
-function parseHdr(data: Uint8Array): HdrImage {
+/** Parse raw RGBE (.hdr) bytes. Exported for direct testing of flat and RLE scanline decoding. */
+export function parseHdr(data: Uint8Array): HdrImage {
     let offset = 0;
     function nextNewLine(): string {
         let p = offset;
@@ -72,34 +99,46 @@ function parseHdr(data: Uint8Array): HdrImage {
     let ptr = offset;
     let idx = 0;
     for (let y = 0; y < height; y++) {
+        // Every scanline is normalised into a planar array [R*width | G*width | B*width | E*width]
+        // whether the source is run-length encoded or flat, so one decode loop below handles both.
         const scanline: number[] = [];
-        if (data[ptr] === 0x02 && data[ptr + 1] === 0x02 &&
-            data[ptr + 2] > 0x20 && data[ptr + 2] < 0x90 &&
-            (data[ptr + 3] & 0x80)) {
-            const runLen = ((data[ptr + 2] << 8) | data[ptr + 3]);
-            if (runLen !== width) {
-                ptr = offset;
-            } else {
-                ptr += 4;
-                for (let comp = 0; comp < 4; comp++) {
-                    let i = 0;
-                    while (i < width) {
-                        const code = data[ptr++];
+        // Per the RGBE spec an RLE scanline opens with 0x02 0x02 followed by the 16-bit
+        // big-endian pixel count, which must equal the image width. (The previous extra guards on
+        // the length bytes - a (0x20,0x90) range plus a high-bit test - rejected every common
+        // width: 512/1024/2048/4096 all have a low length byte of 0x00, so RLE was never detected
+        // and real run-length-encoded files were mis-parsed as flat.) A flat scanline coincidentally
+        // starting with 0x02 0x02 whose following bytes encode exactly the width does not occur in
+        // canonical RGBE data, which is why the format allows this test.
+        const runLen = ((data[ptr + 2] << 8) | data[ptr + 3]) & 0xffff;
+        const isRle = data[ptr] === 0x02 && data[ptr + 1] === 0x02 && runLen === width;
+        if (isRle) {
+            ptr += 4; // skip the 4-byte run-length header
+            for (let comp = 0; comp < 4; comp++) {
+                let i = 0;
+                while (i < width) {
+                    const code = data[ptr++];
+                    if (code > 128) {
+                        // Run marker: the next byte is repeated (code - 128) times.
                         const val = data[ptr++];
-                        const count = (code > 128) ? code - 128 : 1;
-                        if (code > 128) {
-                            for (let c = 0; c < count; c++) scanline.push(val);
-                        } else {
-                            for (let c = 0; c < count; c++) scanline.push(data[ptr++]);
-                        }
+                        const count = Math.min(code - 128, width - i);
+                        for (let c = 0; c < count; c++) scanline.push(val);
+                        i += count;
+                    } else {
+                        // Literal run: code + 1 literal bytes follow.
+                        const count = Math.min(code + 1, width - i);
+                        for (let c = 0; c < count; c++) scanline.push(data[ptr++]);
                         i += count;
                     }
                 }
             }
-        }
-        if (scanline.length === 0) {
-            ptr = offset;
-            for (let i = 0; i < width * 4; i++) scanline.push(data[ptr++]);
+        } else {
+            // Flat scanline: width*4 interleaved bytes (R0 G0 B0 E0 R1 G1 B1 E1 ...). De-interleave
+            // into planar order. The read cursor advances past this scanline; it is never reset.
+            const start = ptr;
+            for (let c = 0; c < 4; c++)
+                for (let x = 0; x < width; x++)
+                    scanline.push(data[start + x * 4 + c]);
+            ptr = start + width * 4;
         }
 
         for (let x = 0; x < width; x++) {
@@ -137,7 +176,7 @@ const CUBE_FACES: CubeFace[] = [
 // ---------------------------------------------------------------------------
 
 const FULLSCREEN_VS = `#version 300 es
-in vec4 aPosition;
+layout(location = 0) in vec4 aPosition;
 out vec2 vUv;
 void main() {
   gl_Position = aPosition;
@@ -166,19 +205,21 @@ function createFullscreenVAO(gl: WebGL2RenderingContext): WebGLVertexArrayObject
 const EQ_TO_CUBE_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uMap;
+uniform sampler2D uMap;   // equirectangular HDR, a 2D texture
 uniform mat4 uView;
 uniform mat4 uProj;
 out vec4 outColor;
+const float PI = 3.14159265359;
 void main() {
-  vec4 ndc = vec4(gl_FragCoord.xy / vec2(1024.0) * 2.0 - 1.0, 0.0, 1.0);
-  vec4 viewPos = inverse(uProj) * ndc;
-  viewPos.z = -1.0;
-  vec3 world = (inverse(uView) * viewPos).xyz;
-  vec3 dir = normalize(world);
+  // Reconstruct the world-space view direction from the interpolated UV (resolution
+  // independent: gl_FragCoord divided by a hardcoded size is wrong for any other size).
+  vec2 ndcXY = vUv * 2.0 - 1.0;
+  vec4 p = inverse(uProj) * vec4(ndcXY, -1.0, 1.0);
+  vec3 viewDir = normalize(p.xyz / p.w);
+  vec3 dir = normalize((inverse(uView) * vec4(viewDir, 0.0)).xyz);
   vec2 uv;
-  uv.y = acos(clamp(dir.y, -1.0, 1.0)) / 3.14159265359;
-  uv.x = atan(dir.z, dir.x) / 6.28318530718 + 0.5;
+  uv.y = acos(clamp(dir.y, -1.0, 1.0)) / PI;
+  uv.x = atan(dir.z, dir.x) / (2.0 * PI) + 0.5;
   vec3 color = texture(uMap, uv).rgb;
   outColor = vec4(color, 1.0);
 }`;
@@ -186,69 +227,52 @@ void main() {
 const IRRADIANCE_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uMap;
+uniform samplerCube uMap;   // radiance cubemap: samplerCube takes a vec3 direction directly
 uniform mat4 uView;
 uniform mat4 uProj;
 out vec4 outColor;
 const float PI = 3.14159265359;
+vec3 rayDir(vec2 uv, mat4 view, mat4 proj) {
+  vec2 ndcXY = uv * 2.0 - 1.0;
+  vec4 p = inverse(proj) * vec4(ndcXY, -1.0, 1.0);
+  vec3 viewDir = normalize(p.xyz / p.w);
+  return normalize((inverse(view) * vec4(viewDir, 0.0)).xyz);
+}
 void main() {
-  vec4 ndc = vec4(gl_FragCoord.xy / vec2(32.0) * 2.0 - 1.0, 0.0, 1.0);
-  vec4 viewPos = inverse(uProj) * ndc;
-  viewPos.z = -1.0;
-  vec3 world = (inverse(uView) * viewPos).xyz;
-  vec3 N = normalize(world);
+  vec3 N = rayDir(vUv, uView, uProj);
   vec3 irradiance = vec3(0.0);
+  // Uniform hemisphere sampling (pdf = 1/2pi): E = (2pi/N) * sum L(w) * cos(theta).
+  vec3 up = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+  vec3 tangent = normalize(cross(up, N));
+  vec3 bitangent = cross(N, tangent);
   for (int i = 0; i < 1024; i++) {
-    float r1 = float(i) / 1024.0;
-    float r2 = float(i * 37) / 1024.0;
-    float z = 1.0 - 2.0 * r1;
+    float r1 = (float(i) + 0.5) / 1024.0;
+    float r2 = (float((i * 37) % 1024) + 0.5) / 1024.0;
+    float z = r1;                                  // hemisphere: cos(theta) in [0,1)
     float r = sqrt(max(0.0, 1.0 - z * z));
     float ang = 6.28318530718 * r2;
-    vec3 tangent = normalize(cross(N, vec3(0.0, 1.0, 0.0)));
-    if (length(tangent) < 0.001) tangent = normalize(cross(N, vec3(1.0, 0.0, 0.0)));
-    vec3 bitangent = cross(N, tangent);
-    vec3 sampleDir = tangent * r * cos(ang) + bitangent * r * sin(ang) + N * z;
-    if (dot(sampleDir, N) < 0.0) continue;
-    vec3 absN = abs(sampleDir);
-    vec3 faceUV;
-    float scale;
-    if (absN.x >= absN.y && absN.x >= absN.z) {
-      faceUV = vec3(-sampleDir.z, sampleDir.y, sampleDir.x);
-      scale = 1.0 / absN.x;
-    } else if (absN.y >= absN.x && absN.y >= absN.z) {
-      faceUV = vec3(sampleDir.x, -sampleDir.z, sampleDir.y);
-      scale = 1.0 / absN.y;
-    } else {
-      faceUV = vec3(sampleDir.x, sampleDir.y, -sampleDir.z);
-      scale = 1.0 / absN.z;
-    }
-    vec2 uv;
-    if (absN.x >= absN.y && absN.x >= absN.z) {
-      uv = vec2(faceUV.z, faceUV.y);
-      if (sampleDir.x > 0) uv.x = 1.0 - uv.x;
-    } else if (absN.y >= absN.x && absN.y >= absN.z) {
-      uv = vec2(faceUV.x, faceUV.z);
-      if (sampleDir.y > 0) uv.y = 1.0 - uv.y;
-    } else {
-      uv = vec2(faceUV.x, faceUV.y);
-      if (sampleDir.z > 0) uv.x = 1.0 - uv.x;
-    }
-    vec3 radiance = texture(uMap, uv).rgb;
-    irradiance += radiance * dot(sampleDir, N);
+    vec3 sampleDir = normalize(tangent * r * cos(ang) + bitangent * r * sin(ang) + N * z);
+    irradiance += texture(uMap, sampleDir).rgb * z; // z = cos(theta) = dot(sampleDir, N)
   }
-  irradiance *= PI / 1024.0;
+  irradiance *= 2.0 * PI / 1024.0;
   outColor = vec4(irradiance, 1.0);
 }`;
 
 const PREFILTER_FS = `#version 300 es
 precision highp float;
 in vec2 vUv;
-uniform sampler2D uMap;
+uniform samplerCube uMap;   // radiance cubemap: samplerCube takes a vec3 direction directly
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform float uRoughness;
 out vec4 outColor;
 const float PI = 3.14159265359;
+vec3 rayDir(vec2 uv, mat4 view, mat4 proj) {
+  vec2 ndcXY = uv * 2.0 - 1.0;
+  vec4 p = inverse(proj) * vec4(ndcXY, -1.0, 1.0);
+  vec3 viewDir = normalize(p.xyz / p.w);
+  return normalize((inverse(view) * vec4(viewDir, 0.0)).xyz);
+}
 vec3 importanceSampleGGX(vec2 Xi, vec3 N, float roughness) {
   float a = roughness * roughness;
   float phi = 6.28318530718 * Xi.x;
@@ -258,52 +282,23 @@ vec3 importanceSampleGGX(vec2 Xi, vec3 N, float roughness) {
   return normalize(H);
 }
 void main() {
-  vec4 ndc = vec4(gl_FragCoord.xy / vec2(128.0) * 2.0 - 1.0, 0.0, 1.0);
-  vec4 viewPos = inverse(uProj) * ndc;
-  viewPos.z = -1.0;
-  vec3 world = (inverse(uView) * viewPos).xyz;
-  vec3 N = normalize(world);
-  vec3 R = N;
-  vec3 V = R;
+  vec3 N = rayDir(vUv, uView, uProj);
+  vec3 V = N;   // reflection lookup for an environment map: view direction equals the normal
   vec3 filteredColor = vec3(0.0);
   const int SAMPLES = 1024;
+  // Importance-sampled GGX: the NDF cancels against the sampling pdf, so the weighted
+  // average is simply sum L(w_i) * NdotL_i over the samples.
   for (int i = 0; i < SAMPLES; i++) {
-    float r1 = float(i) / float(SAMPLES);
-    float r2 = float(i * 53) / float(SAMPLES);
+    float r1 = (float(i) + 0.5) / float(SAMPLES);
+    float r2 = (float((i * 53) % SAMPLES) + 0.5) / float(SAMPLES);
     vec3 H = importanceSampleGGX(vec2(r1, r2), N, uRoughness);
     vec3 L = normalize(2.0 * dot(V, H) * H - V);
     float NdotL = max(dot(N, L), 0.0);
     if (NdotL > 0.0) {
-      vec3 absL = abs(L);
-      vec3 faceUV;
-      float scale;
-      if (absL.x >= absL.y && absL.x >= absL.z) {
-        faceUV = vec3(-L.z, L.y, L.x);
-        scale = 1.0 / absL.x;
-      } else if (absL.y >= absL.x && absL.y >= absL.z) {
-        faceUV = vec3(L.x, -L.z, L.y);
-        scale = 1.0 / absL.y;
-      } else {
-        faceUV = vec3(L.x, L.y, -L.z);
-        scale = 1.0 / absL.z;
-      }
-      vec2 uv;
-      if (absL.x >= absL.y && absL.x >= absL.z) {
-        uv = vec2(faceUV.z, faceUV.y);
-        if (L.x > 0) uv.x = 1.0 - uv.x;
-      } else if (absL.y >= absL.x && absL.y >= absL.z) {
-        uv = vec2(faceUV.x, faceUV.z);
-        if (L.y > 0) uv.y = 1.0 - uv.y;
-      } else {
-        uv = vec2(faceUV.x, faceUV.y);
-        if (L.z > 0) uv.x = 1.0 - uv.x;
-      }
-      vec3 radiance = texture(uMap, uv).rgb;
-      float D = 1.0 / (PI * pow(max(0.0, dot(N,H)), 4.0) * pow(uRoughness, 4.0) + 1e-5);
-      filteredColor += radiance * NdotL * D;
+      filteredColor += texture(uMap, L).rgb * NdotL;
     }
   }
-  filteredColor *= PI / float(SAMPLES);
+  filteredColor /= float(SAMPLES);
   outColor = vec4(filteredColor, 1.0);
 }`;
 
@@ -417,10 +412,24 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     const texType = gl.HALF_FLOAT;
 
     // 1. Upload equirectangular HDR as a 2D texture.
+    // texImage2D with internalformat RGBA16F requires a Uint16Array of half-floats in RGBA
+    // order (4 channels per pixel). The parser produces interleaved Float32 RGB, so convert
+    // explicitly: passing Float32Array with HALF_FLOAT is a GL type mismatch (GL_INVALID_OPERATION).
+    // Source `data` is RGB-interleaved (3 floats per pixel); the target is RGBA (4 half-floats per
+    // pixel). The source cursor therefore advances by 3 while the target cursor advances by 4.
+    const equiRGBA = new Uint16Array(width * height * 4);
+    for (let px = 0; px < width * height; px++) {
+        const j = px * 4;
+        const i = px * 3;
+        equiRGBA[j] = floatToHalf(data[i]);
+        equiRGBA[j + 1] = floatToHalf(data[i + 1]);
+        equiRGBA[j + 2] = floatToHalf(data[i + 2]);
+        equiRGBA[j + 3] = floatToHalf(1);
+    }
     const equiTex = gl.createTexture();
     if (!equiTex) throw new Error("gl.createTexture failed");
     gl.bindTexture(gl.TEXTURE_2D, equiTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, texInternal, width, height, 0, gl.RGBA, texType, data);
+    gl.texImage2D(gl.TEXTURE_2D, 0, texInternal, width, height, 0, gl.RGBA, texType, equiRGBA);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -468,12 +477,23 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
         const fw = Math.max(1, size >> mipLevel);
         const fh = Math.max(1, size >> mipLevel);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + faceIndex, targetTex, mipLevel);
+        const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        if (status !== gl.FRAMEBUFFER_COMPLETE) {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+            gl.deleteFramebuffer(fbo);
+            throw new Error(`renderCubeFace: framebuffer incomplete (0x${status.toString(16)}) face=${faceIndex} mip=${mipLevel} size=${fw}`);
+        }
         gl.viewport(0, 0, fw, fh);
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.useProgram(program);
         setup();
         gl.bindVertexArray(vao);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        // The shared VAO buffer is a four-vertex strip-order quad (FULLSCREEN_QUAD). Drawing it as
+        // TRIANGLES with only 3 vertices covers just the bottom-left triangle, leaving the top-right
+        // half of every cube face at the clear colour. TRIANGLE_STRIP over all 4 vertices covers the
+        // whole face, matching renderTo2D. (Topology verified: the buffer is a quad, not an oversized
+        // fullscreen triangle, so the 3-vertex draw could not have been intentional here.)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.bindVertexArray(null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.deleteFramebuffer(fbo);
@@ -491,7 +511,7 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
         gl.useProgram(program);
         setup();
         gl.bindVertexArray(vao);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         gl.bindVertexArray(null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.deleteFramebuffer(fbo);
@@ -525,33 +545,42 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     // 2. Equirectangular -> cubemap (radiance).
     const radianceResult = makeCubeFbo(size, size, true);
     const radianceTex = radianceResult.tex;
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, radianceTex);
+    // Source the equirectangular texture on unit 0 and keep the render target (radianceTex) OFF the
+    // sampled unit. makeCubeFbo leaves radianceTex bound to whatever unit was active; if that is unit
+    // 0 the driver sees the colour attachment bound to a unit the program samples and rejects the draw
+    // with INVALID_OPERATION (a framebuffer feedback loop), even though the shader only reads the 2D
+    // binding. Clearing unit 0's cube binding avoids that regardless of which unit makeCubeFbo used.
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, equiTex);
-    gl.uniform1i(eqLoc.uMap, 0);
-    gl.uniformMatrix4fv(eqLoc.uProj, false, cubeProj);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+    // Uniforms are set inside the per-face setup callback, which runs after renderCubeFace binds the
+    // program. Setting them here (before any useProgram) would raise INVALID_OPERATION because no
+    // program object is current at that point.
     for (let f = 0; f < 6; f++) {
         const faceView = lookAt([0, 0, 0], CUBE_FACES[f].target, CUBE_FACES[f].up);
         for (let m = 0; m < Math.floor(Math.log2(size)) + 1; m++) {
             renderCubeFace(eqProg, eqLoc, radianceTex, size, f, m, () => {
                 gl.uniform1i(eqLoc.uMap, 0);
+                gl.uniformMatrix4fv(eqLoc.uProj, false, cubeProj);
                 gl.uniformMatrix4fv(eqLoc.uView, false, faceView);
             });
         }
     }
-    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    // Every mip level was rendered explicitly above; no generateMipmap needed (and calling
+    // it here would operate on whatever cubemap is bound, not necessarily this one).
 
     // 3. Irradiance cubemap.
     const irradianceResult = makeCubeFbo(irradianceSize, irradianceSize, false);
     const irradianceTex = irradianceResult.tex;
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, radianceTex);
+    // Source the radiance cubemap on unit 0 (the unit the shader samples). Binding it after selecting
+    // unit 0 also evicts irradianceTex from unit 0, so the render target is never on the sampled unit.
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(irrLoc.uMap, 0);
-    gl.uniformMatrix4fv(irrLoc.uProj, false, cubeProj);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, radianceTex);
     for (let f = 0; f < 6; f++) {
         const faceView = lookAt([0, 0, 0], CUBE_FACES[f].target, CUBE_FACES[f].up);
         renderCubeFace(irrProg, irrLoc, irradianceTex, irradianceSize, f, 0, () => {
             gl.uniform1i(irrLoc.uMap, 0);
+            gl.uniformMatrix4fv(irrLoc.uProj, false, cubeProj);
             gl.uniformMatrix4fv(irrLoc.uView, false, faceView);
         });
     }
@@ -559,10 +588,10 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
     // 4. Prefiltered specular cubemap.
     const prefilteredResult = makeCubeFbo(prefilterSize, prefilterSize, true);
     const prefilteredTex = prefilteredResult.tex;
-    gl.bindTexture(gl.TEXTURE_CUBE_MAP, radianceTex);
+    // Source the radiance cubemap on unit 0; binding it after selecting unit 0 evicts prefilteredTex
+    // from unit 0 so the render target is never on the sampled unit (no framebuffer feedback loop).
     gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1i(preLoc.uMap, 0);
-    gl.uniformMatrix4fv(preLoc.uProj, false, cubeProj);
+    gl.bindTexture(gl.TEXTURE_CUBE_MAP, radianceTex);
     const maxMip = Math.floor(Math.log2(prefilterSize)) + 1;
     for (let m = 0; m < maxMip; m++) {
         const roughness = m / Math.max(1, maxMip - 1);
@@ -570,12 +599,15 @@ export async function createEnvironmentMap(gl: WebGL2RenderingContext, hdrData: 
             const faceView = lookAt([0, 0, 0], CUBE_FACES[f].target, CUBE_FACES[f].up);
             renderCubeFace(preProg, preLoc, prefilteredTex, prefilterSize, f, m, () => {
                 gl.uniform1i(preLoc.uMap, 0);
+                gl.uniformMatrix4fv(preLoc.uProj, false, cubeProj);
                 gl.uniformMatrix4fv(preLoc.uView, false, faceView);
                 gl.uniform1f(preLoc.uRoughness, roughness);
             });
         }
     }
-    gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    // Each mip level holds a specific roughness (m / (maxMip-1)); a generateMipmap here would
+    // destroy that mapping (and would act on the radiance cubemap still bound to the texture
+    // unit, not this one). The explicit per-level renders above are the complete chain.
 
     // 5. BRDF integration LUT.
     const brdfTex = makeTex2D(brdfSize, brdfSize);

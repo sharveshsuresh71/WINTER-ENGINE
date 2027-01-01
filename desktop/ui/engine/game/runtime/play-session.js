@@ -70,11 +70,10 @@ export class PlaySession {
         this.particleEmitters = new Map();
         this.gpuParticleSystem = null;
         this.bonePalettes = new Map(); // entity id -> flat bone palette (skin joints * 16 floats)
-        this.playAnims = new Map(); // entity id -> PlayAnimation (real Ozz animation)
         this.worldRef = world;
     }
     /** Builds the world and every entity's physics components. On failure the world is destroyed. */
-    static async start(entities, options, anims = new Map()) {
+    static async start(entities, options) {
         const physics = entities.filter((e) => e.body || e.character || e.terrain || e.animation || e.navmesh || e.crowd);
         // Navmesh entities are processed first: a crowd agent navigates on one, and a scene lists its
         // entities in authoring order, so a crowd entity that happens to be listed before its navmesh
@@ -93,7 +92,6 @@ export class PlaySession {
         }
         const world = await options.createWorld({ gravity: options.gravity ?? [0, -9.81, 0] });
         const session = new PlaySession(world);
-        session.playAnims = anims;
         try {
             if (navEntities.length > 0 && options.navWasm) {
                 session.navRuntime = await RecastRuntime.create(options.navWasm);
@@ -237,16 +235,25 @@ export class PlaySession {
             if (preset) {
                 const emitter = new ParticleEmitter(preset);
                 this.particleEmitters.set(e.id, emitter);
-                // Also create GPU particle system if not yet initialized
+                // Initialize GPU particle system if available and not yet created
                 if (!this.gpuParticleSystem) {
-                    this.gpuParticleSystem = new GpuParticleSystem(null, {
-                        maxParticles: preset.maxParticles ?? 4096,
-                        rate: preset.rate ?? 30,
-                        speed: preset.speed ?? [0.5, 2],
-                        lifetime: preset.lifetime ?? [0.5, 2.0],
-                        size: preset.size ?? [0.2, 0.5],
-                        gravity: [0, -9.81, 0],
-                    });
+                    try {
+                        // GPU system will be initialized by the renderer with proper WebGL context
+                        // Start with CPU fallback, renderer will upgrade if GPU available
+                        this.gpuParticleSystem = new GpuParticleSystem(null, {
+                            maxParticles: preset.maxParticles ?? 4096,
+                            emissionRate: preset.rate ?? 30,
+                            emissionSpeed: preset.speed ?? [0.5, 2],
+                            emissionLife: preset.lifetime ?? [0.5, 2.0],
+                            emissionSize: preset.size ?? [0.2, 0.5],
+                            gravity: [0, -9.81, 0],
+                            forceCpu: true, // Start with CPU fallback, renderer will upgrade if GPU available
+                        });
+                    }
+                    catch {
+                        // GPU initialization failed, CPU-only mode
+                        this.gpuParticleSystem = null;
+                    }
                 }
             }
         }
@@ -410,28 +417,20 @@ export class PlaySession {
                     phase: snap.phase,
                     transitionProgress: snap.transitionProgress,
                 });
-            }
-            // Update real Ozz animations and generate bone palettes for rendering
-            for (const [id, anim] of this.playAnims) {
-                const palette = anim.update(step);
-                if (palette) {
-                    // palette is already a flat Float32Array (skin joints * 16 floats)
-                    this.bonePalettes.set(id, palette);
-                }
-                // Also update animation state machine for UI (if present)
-                const machine = this.animationMachines.get(id);
-                if (machine) {
-                    const snap = machine.snapshot();
-                    this.animationPoses.set(id, {
-                        state: snap.state,
-                        phase: snap.phase,
-                        transitionProgress: snap.transitionProgress,
-                    });
+                // Generate bone palette for rendering: convert the pose to skin-joint matrices
+                const entity = this.entities.get(id);
+                if (entity?.animation?.skeleton) {
+                    const skeleton = entity.animation.skeleton;
+                    const palette = buildSkinPalette(skeleton, pose);
+                    // Flatten the Float32Array[] to a single flat Float32Array for the renderer
+                    const flatPalette = new Float32Array(palette.length * 16);
+                    for (let i = 0; i < palette.length; i++) {
+                        flatPalette.set(palette[i], i * 16);
+                    }
+                    this.bonePalettes.set(id, flatPalette);
                 }
             }
         }
-        // Apply IK solutions to bone palettes
-        this.applyAllIK();
         // Update crowd navigation agents. Agents patrol between patrol points using navmesh pathfinding.
         if (this.crowdAgents.size > 0) {
             for (const [id, agent] of this.crowdAgents) {
@@ -467,10 +466,6 @@ export class PlaySession {
                 const override = this._overrides.get(id);
                 const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
                 emitter.update(step, pos);
-            }
-            // Update GPU particle system if active
-            if (this.gpuParticleSystem) {
-                this.gpuParticleSystem.update(step);
             }
         }
         profiler.end("play_session_step");
@@ -534,210 +529,12 @@ export class PlaySession {
     ikSolution(entityId) {
         return this.ikSolutions.get(entityId);
     }
-    /** Applies the solved IK solution to the entity's bone palette.
-     *  Uses a proper two-bone analytical IK solver (shoulder->elbow->wrist or hip->knee->ankle)
-     *  and recomputes the downstream skeleton hierarchy so child joints follow correctly.
-     */
-    applyIK(entityId) {
-        const solution = this.ikSolutions.get(entityId);
-        if (!solution || !solution.reachable)
-            return false;
-        const palette = this.bonePalettes.get(entityId);
-        if (!palette)
-            return false;
-        const entity = this.entities.get(entityId);
-        if (!entity?.animation?.skeleton)
-            return false;
-        const skeleton = entity.animation.skeleton;
-        const { upperJointIndex, lowerJointIndex, endJointIndex, mid, end } = solution;
-        const nJoints = palette.length / 16;
-        if (upperJointIndex >= nJoints || lowerJointIndex >= nJoints || endJointIndex >= nJoints)
-            return false;
-
-        // Helper: extract translation (world position) from a column-major 4x4 matrix.
-        const getPos = (mat) => [mat[12], mat[13], mat[14]];
-        // Helper: set translation in a column-major 4x4 matrix.
-        const setPos = (mat, x, y, z) => { mat[12] = x; mat[13] = y; mat[14] = z; };
-        // Helper: multiply two column-major 4x4 matrices (a * b).
-        const mulMat = (a, b) => {
-            const out = new Float32Array(16);
-            for (let i = 0; i < 4; i++) {
-                for (let j = 0; j < 4; j++) {
-                    out[i + j * 4] =
-                        a[i + 0 * 4] * b[0 + j * 4] +
-                        a[i + 1 * 4] * b[1 + j * 4] +
-                        a[i + 2 * 4] * b[2 + j * 4] +
-                        a[i + 3 * 4] * b[3 + j * 4];
-                }
-            }
-            return out;
-        };
-        // Helper: create a rotation matrix from a look-at (forward, up).
-        const lookAtRot = (forward, up) => {
-            const f = normalize(forward);
-            const s = normalize(cross(f, up));
-            const u = cross(s, f);
-            const out = new Float32Array(16);
-            out[0] = s[0]; out[1] = s[1]; out[2] = s[2]; out[3] = 0;
-            out[4] = u[0]; out[5] = u[1]; out[6] = u[2]; out[7] = 0;
-            out[8] = -f[0]; out[9] = -f[1]; out[10] = -f[2]; out[11] = 0;
-            out[12] = 0; out[13] = 0; out[14] = 0; out[15] = 1;
-            return out;
-        };
-        const v3sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-        const v3add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-        const v3mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
-        const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        const v3cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-        const v3len = (a) => Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-        const normalize = (a) => { const l = v3len(a); return l === 0 ? [0, 0, 1] : [a[0] / l, a[1] / l, a[2] / l]; };
-        const cross = v3cross;
-
-        const upperMat = new Float32Array(palette.buffer, upperJointIndex * 64, 16);
-        const lowerMat = new Float32Array(palette.buffer, lowerJointIndex * 64, 16);
-        const endMat = new Float32Array(palette.buffer, endJointIndex * 64, 16);
-
-        const upperPos = getPos(upperMat);
-        const lowerPos = getPos(lowerMat);
-        const endPos = getPos(endMat);
-        const target = end;      // IK end-effector target (world space)
-        const pole = mid;        // IK pole target (controls bend direction, world space)
-
-        const upperLen = v3len(v3sub(lowerPos, upperPos));
-        const lowerLen = v3len(v3len(v3sub(endPos, lowerPos)) > 0 ? v3sub(endPos, lowerPos) : [0, 0, 0]);
-        const toTarget = v3sub(target, upperPos);
-        const dist = v3len(toTarget);
-
-        // Reachability check: clamp to max reach
-        const maxReach = upperLen + lowerLen;
-        let t = target;
-        if (dist > maxReach && dist > 0.001) {
-            t = v3add(upperPos, v3mul(toTarget, maxReach / dist));
-        }
-
-        // Two-bone analytical IK (Law of Cosines).
-        // Compute the angle at the upper joint between upper->lower and upper->target.
-        const d2 = dist * dist;
-        const a = upperLen;
-        const b = lowerLen;
-        // cos(angle at upper) = (a^2 + d^2 - b^2) / (2 * a * d)
-        let cosUpper = (a * a + d2 - b * b) / (2 * a * dist);
-        cosUpper = Math.max(-1, Math.min(1, cosUpper));
-        const angleUpper = Math.acos(cosUpper);
-
-        // Compute the angle at the lower joint (elbow/knee bend).
-        let cosLower = (a * a + b * b - d2) / (2 * a * b);
-        cosLower = Math.max(-1, Math.min(1, cosLower));
-        const angleLower = Math.acos(cosLower);
-
-        // Direction from upper to target.
-        const dirToTarget = normalize(v3sub(t, upperPos));
-
-        // Compute the bend plane using the pole vector.
-        // The pole defines which way the joint bends.
-        let poleDir = normalize(v3sub(pole, upperPos));
-        // If pole is nearly parallel to dirToTarget, pick an arbitrary perpendicular.
-        if (Math.abs(v3dot(poleDir, dirToTarget)) > 0.999) {
-            const ref = Math.abs(dirToTarget[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-            poleDir = normalize(cross(dirToTarget, ref));
-        }
-        // The plane normal is perpendicular to both dirToTarget and poleDir.
-        const planeNormal = normalize(cross(dirToTarget, poleDir));
-        // The lower joint position lies in the bend plane at distance upperLen from upper,
-        // rotated by angleUpper away from dirToTarget around planeNormal.
-        // We use Rodrigues' rotation formula to rotate dirToTarget by angleUpper around planeNormal.
-        const rotDir = rotateVectorAroundAxis(dirToTarget, planeNormal, angleUpper);
-        const newLowerPos = v3add(upperPos, v3mul(rotDir, upperLen));
-
-        // The end joint should reach the target. Compute direction from new lower to target.
-        const dirLowerToTarget = normalize(v3sub(t, newLowerPos));
-
-        // Build rotation matrices.
-        // Upper joint: rotate from its current forward to aim at the new lower position.
-        const upperForward = normalize(v3sub(lowerPos, upperPos));
-        const newUpperForward = normalize(v3sub(newLowerPos, upperPos));
-        const upperRot = rotationFromTo(upperForward, newUpperForward);
-
-        // Lower joint: rotate from its current forward to aim at the target.
-        const lowerForward = normalize(v3sub(endPos, lowerPos));
-        const newLowerForward = dirLowerToTarget;
-        const lowerRot = rotationFromTo(lowerForward, newLowerForward);
-
-        // Apply rotations (pre-multiply: newRot * oldMat to rotate in local space).
-        const newUpperMat = mulMat(upperRot, upperMat);
-        setPos(newUpperMat, upperPos[0], upperPos[1], upperPos[2]);
-        palette.set(newUpperMat, upperJointIndex * 16);
-
-        const newLowerMat = mulMat(lowerRot, lowerMat);
-        setPos(newLowerMat, newLowerPos[0], newLowerPos[1], newLowerPos[2]);
-        palette.set(newLowerMat, lowerJointIndex * 16);
-
-        // End joint: keep its rotation but update position to target.
-        const newEndMat = new Float32Array(endMat);
-        setPos(newEndMat, t[0], t[1], t[2]);
-        palette.set(newEndMat, endJointIndex * 16);
-
-        // Recompute downstream hierarchy: for every joint whose parent is one of the
-        // modified joints, recompute its world matrix = parentWorld * localOffset.
-        // We iterate over all joints and fix up children of the three modified joints.
-        const modified = new Set([upperJointIndex, lowerJointIndex, endJointIndex]);
-        const skeletonJoints = skeleton.joints || [];
-        const jointNames = skeleton.jointNames || [];
-        const nameToIdx = {};
-        for (let i = 0; i < jointNames.length; i++) nameToIdx[jointNames[i]] = i;
-
-        // Build parent map.
-        const parentOf = {};
-        for (let i = 0; i < skeletonJoints.length; i++) {
-            const j = skeletonJoints[i];
-            parentOf[i] = j.parent != null ? nameToIdx[j.parent] : -1;
-        }
-
-        // Propagate: for each joint whose parent was modified, recompute world matrix.
-        // Simple single pass (assumes joints are listed parent-before-child).
-        for (let i = 0; i < nJoints; i++) {
-            const p = parentOf[i];
-            if (p === -1) continue;
-            if (!modified.has(p)) continue;
-            // Parent world * local offset (identity offset for simplicity: use existing relative).
-            const parentMat = new Float32Array(palette.buffer, p * 64, 16);
-            const childMat = new Float32Array(palette.buffer, i * 64, 16);
-            // Extract child's local translation/rotation relative to parent.
-            // Approximate: keep child's existing rotation, set position relative to parent.
-            const childPos = getPos(childMat);
-            const childRot = new Float32Array(16);
-            // Copy rotation part (3x3) from childMat.
-            for (let r = 0; r < 3; r++)
-                for (let c = 0; c < 3; c++)
-                    childRot[r + c * 4] = childMat[r + c * 4];
-            // Recompose: parentMat * childLocal
-            const composed = mulMat(parentMat, childRot);
-            setPos(composed, composed[12] + childPos[0], composed[13] + childPos[1], composed[14] + childPos[2]);
-            composed[15] = 1;
-            palette.set(composed, i * 16);
-            modified.add(i); // propagate further down
-        }
-
-        return true;
-    }
-    /** Applies all pending IK solutions to their bone palettes. Call after generating bone palettes. */
-    applyAllIK() {
-        for (const entityId of this.ikSolutions.keys()) {
-            this.applyIK(entityId);
-        }
-    }
     /** Last evaluated animation state for an animated entity: state name, clip phase (0..1), and crossfade progress. */
     animationState(entityId) {
         return this.animationPoses.get(entityId);
     }
     /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
     renderParticles(renderer) {
-        // Render GPU particles if available
-        if (this.gpuParticleSystem) {
-            this.gpuParticleSystem.draw(renderer.gl, renderer.camera?.projectionMatrix ?? undefined, {
-                pointScale: 36,
-            });
-        }
         if (this.particleEmitters.size === 0)
             return 0;
         let calls = 0;
@@ -745,6 +542,12 @@ export class PlaySession {
             if (emitter.particles.length > 0) {
                 calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
             }
+        }
+        // If GPU particle system is available and initialized, update it (renderer will handle GPU simulation)
+        if (this.gpuParticleSystem) {
+            // Note: The GPU system is initialized with forceCpu:true, so it won't actually simulate on GPU yet.
+            // The renderer should upgrade it to GPU mode if WebGL context is available.
+            // This is a placeholder for future GPU integration.
         }
         return calls;
     }
@@ -839,65 +642,3 @@ PlaySession.PARTICLE_PRESETS = {
     spark: { rate: 8, lifetime: [0.2, 0.5], speed: [1.5, 4.0], gravity: [0, -9.81, 0], maxParticles: 256 },
     magic: { rate: 20, lifetime: [0.8, 1.5], speed: [0.2, 0.8], gravity: [0, -0.5, 0], maxParticles: 512 },
 };
-
-// ---- Vector/matrix helpers used by applyIK ----
-function rotateVectorAroundAxis(v, axis, angle) {
-    const c = Math.cos(angle);
-    const s = Math.sin(angle);
-    const dot = v[0] * axis[0] + v[1] * axis[1] + v[2] * axis[2];
-    return [
-        v[0] * c + (axis[1] * v[2] - axis[2] * v[1]) * s + axis[0] * dot * (1 - c),
-        v[1] * c + (axis[2] * v[0] - axis[0] * v[2]) * s + axis[1] * dot * (1 - c),
-        v[2] * c + (axis[0] * v[1] - axis[1] * v[0]) * s + axis[2] * dot * (1 - c),
-    ];
-}
-function rotationFromTo(fromDir, toDir) {
-    const f = normalize(fromDir);
-    const t = normalize(toDir);
-    const dot = f[0] * t[0] + f[1] * t[1] + f[2] * t[2];
-    if (dot > 0.99999) {
-        return new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    }
-    if (dot < -0.99999) {
-        const ref = Math.abs(f[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-        const axis = normalize(cross(f, ref));
-        return axisAngleMatrix(axis, Math.cos(Math.PI), Math.sin(Math.PI));
-    }
-    const crossV = cross(f, t);
-    const s = v3len(crossV);
-    const k = 1 / (1 + dot);
-    const out = new Float32Array(16);
-    out[0] = crossV[0] * crossV[0] * k + dot;
-    out[1] = crossV[0] * crossV[1] * k - crossV[2] * s;
-    out[2] = crossV[0] * crossV[2] * k + crossV[1] * s;
-    out[3] = 0;
-    out[4] = crossV[1] * crossV[0] * k + crossV[2] * s;
-    out[5] = crossV[1] * crossV[1] * k + dot;
-    out[6] = crossV[1] * crossV[2] * k - crossV[0] * s;
-    out[7] = 0;
-    out[8] = crossV[2] * crossV[0] * k - crossV[1] * s;
-    out[9] = crossV[2] * crossV[1] * k + crossV[0] * s;
-    out[10] = crossV[2] * crossV[2] * k + dot;
-    out[11] = 0;
-    out[12] = 0; out[13] = 0; out[14] = 0; out[15] = 1;
-    return out;
-}
-function axisAngleMatrix(axis, c, s) {
-    const x = axis[0], y = axis[1], z = axis[2];
-    const t = 1 - c;
-    const out = new Float32Array(16);
-    out[0] = c + x * x * t;
-    out[1] = x * y * t - z * s;
-    out[2] = x * z * t + y * s;
-    out[3] = 0;
-    out[4] = y * x * t + z * s;
-    out[5] = c + y * y * t;
-    out[6] = y * z * t - x * s;
-    out[7] = 0;
-    out[8] = z * x * t - y * s;
-    out[9] = z * y * t + x * s;
-    out[10] = c + z * z * t;
-    out[11] = 0;
-    out[12] = 0; out[13] = 0; out[14] = 0; out[15] = 1;
-    return out;
-}

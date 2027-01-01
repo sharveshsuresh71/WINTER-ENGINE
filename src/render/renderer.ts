@@ -9,6 +9,7 @@ import type { DirectionalShadowMap } from "./shadow.js";
 import { PostProcess, PostSettings } from "./post.js";
 import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
+import type { EnvironmentMap } from "./environment.js";
 
 // Origin rebasing: keeps camera positions numerically stable far from the origin.
 // The editor calls setOrigin() when the player moves far from (0,0,0); the renderer subtracts
@@ -124,6 +125,10 @@ void main() {
   vec3 emission = uEmissive;
   if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
   vec3 color = ambient + direct + iblSpecular + emission;
+  vec3 ambient = uUseEnv ? iblDiffuse : base * uAmbient * (1.0 - metallic);
+  vec3 emission = uEmissive;
+  if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
+  vec3 color = ambient + direct + iblSpecular + emission;
   if(uHdrOutput){ outColor=vec4(color,1.0); return; }
   color=color/(color+vec3(1.0)); color=pow(color,vec3(1.0/2.2));
   outColor=vec4(color,1.0);
@@ -138,6 +143,7 @@ export class Renderer {
   private stats: FrameStats = { drawn: 0, culled: 0 };
   private drawCallCount = 0;
   private shadowMap?: DirectionalShadowMap;
+  private environment?: EnvironmentMap;
   private lightViewProjection = new Float32Array(16);
   private clearColor: [number, number, number, number] = [0.52, 0.72, 0.9, 1];
   private disposed = false;
@@ -213,6 +219,9 @@ export class Renderer {
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.post = this.postSettings ? new PostProcess(gl, { samples: this.postSamples }) : undefined;
     this.shadowMap = undefined;
+    // The environment's GL texture handles died with the context. Drop the reference so nothing
+    // binds stale handles; the caller re-creates the map and calls setEnvironment() again.
+    this.environment = undefined;
     this.particleRenderer = undefined;
     this.lost = false;
     for (const listener of [...this.restoreListeners]) {
@@ -357,6 +366,24 @@ export class Renderer {
     gl.uniformMatrix4fv(this.uniforms.uLightViewProjection, false, this.lightViewProjection);
     gl.uniform1i(this.uniforms.uUseShadow, this.shadowMap ? 1 : 0);
     if (this.shadowMap) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.shadowMap.texture); gl.activeTexture(gl.TEXTURE0); }
+    // Image-based lighting: bind the environment cubemaps and BRDF LUT to texture units 5-8.
+    // With no environment attached, uUseEnv stays 0 and the shader uses the flat ambient term,
+    // which is byte-identical to the pre-IBL lighting path.
+    const env = this.environment;
+    const useEnv = !!(env && env.enabled);
+    gl.uniform1i(this.uniforms.uUseEnv, useEnv ? 1 : 0);
+    gl.uniform1i(this.uniforms.uEnvRadiance, 5);
+    gl.uniform1i(this.uniforms.uEnvIrradiance, 6);
+    gl.uniform1i(this.uniforms.uEnvPrefiltered, 7);
+    gl.uniform1i(this.uniforms.uEnvBrdfLut, 8);
+    gl.uniform1f(this.uniforms.uEnvIntensity, useEnv ? env!.intensity : 1);
+    if (useEnv) {
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_CUBE_MAP, env!.radiance);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_CUBE_MAP, env!.irradiance);
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_CUBE_MAP, env!.prefiltered);
+      gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, env!.brdfLut);
+      gl.activeTexture(gl.TEXTURE0);
+    }
     this.stats = { drawn: 0, culled: 0 };
     this.drawCallCount = 0;
     this.frustumPlanes = camera.planes;
@@ -368,6 +395,16 @@ export class Renderer {
   setShadowMap(shadowMap: DirectionalShadowMap | undefined, lightViewProjection?: Float32Array<ArrayBuffer>): void {
     this.shadowMap = shadowMap;
     if (lightViewProjection) this.lightViewProjection = lightViewProjection;
+  }
+
+  /**
+   * Attach an environment map for image-based lighting, or undefined/null to fall back to the
+   * flat ambient term. The renderer borrows the map (the caller owns and disposes it), so replacing
+   * one map with another never leaks: dispose the old map yourself after calling this.
+   */
+  setEnvironment(environment: EnvironmentMap | undefined | null): void {
+    this.assertAlive();
+    this.environment = environment ?? undefined;
   }
 
   // Draws a mesh unless its transformed bounds lie fully outside the frustum.
