@@ -9,6 +9,7 @@ import type { DirectionalShadowMap } from "./shadow.js";
 import { PostProcess, PostSettings } from "./post.js";
 import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
+import type { EnvironmentMap } from "./environment.js";
 
 // Origin rebasing: keeps camera positions numerically stable far from the origin.
 // The editor calls setOrigin() when the player moves far from (0,0,0); the renderer subtracts
@@ -89,6 +90,10 @@ uniform bool uUseTexture; uniform bool uUseNormal; uniform bool uUseMetalRough; 
 uniform float uMetallic; uniform float uRoughness; uniform vec3 uEmissive;
 uniform vec3 uLightToward; uniform vec3 uLightColor; uniform vec3 uAmbient; uniform vec3 uCameraPosition;
 uniform sampler2D uShadowMap; uniform bool uUseShadow;
+// Image-based lighting.
+uniform samplerCube uEnvRadiance; uniform samplerCube uEnvIrradiance;
+uniform samplerCube uEnvPrefiltered; uniform sampler2D uEnvBrdfLut;
+uniform float uEnvIntensity; uniform bool uUseEnv;
 uniform bool uHdrOutput;   // true when the post-process pipeline tone-maps the frame
 out vec4 outColor;
 const float PI=3.14159265359;
@@ -107,9 +112,19 @@ void main() {
   vec3 spec=(d*gv*gl*F)/max(4.0*NoV*NoL,0.001); vec3 kd=(1.0-F)*(1.0-metallic);
   float shadow=1.0; if(uUseShadow){vec3 sc=vShadowCoord.xyz/vShadowCoord.w;sc=sc*0.5+0.5;if(sc.z>0.0&&sc.z<1.0&&sc.x>0.0&&sc.x<1.0&&sc.y>0.0&&sc.y<1.0){vec2 texel=1.0/vec2(textureSize(uShadowMap,0));float sum=0.0;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){float depth=texture(uShadowMap,sc.xy+vec2(float(x),float(y))*texel).r;sum+=sc.z-0.0015<=depth?1.0:0.35;}shadow=sum/9.0;}}
   vec3 direct=(kd*base/PI+spec)*uLightColor*NoL*shadow;
-  vec3 ambient=base*uAmbient*(1.0-metallic); vec3 emission=uEmissive;
+  // Image-based lighting: diffuse from irradiance, specular from prefiltered env + BRDF LUT.
+  vec3 iblDiffuse = vec3(0.0); vec3 iblSpecular = vec3(0.0);
+  if (uUseEnv) {
+    iblDiffuse = texture(uEnvIrradiance, N).rgb * uEnvIntensity;
+    vec3 R = reflect(-V, N);
+    vec3 envColor = texture(uEnvPrefiltered, R, roughness).rgb;
+    vec2 brdf = texture(uEnvBrdfLut, vec2(roughness, NoV)).rg;
+    iblSpecular = envColor * (f0 * brdf.x + brdf.y) * uEnvIntensity;
+  }
+  vec3 ambient = uUseEnv ? iblDiffuse : base * uAmbient * (1.0 - metallic);
+  vec3 emission = uEmissive;
   if(uUseEmissive) emission*=texture(uEmissiveTexture,vUv).rgb;
-  vec3 color=ambient+direct+emission;
+  vec3 color = ambient + direct + iblSpecular + emission;
   if(uHdrOutput){ outColor=vec4(color,1.0); return; }
   color=color/(color+vec3(1.0)); color=pow(color,vec3(1.0/2.2));
   outColor=vec4(color,1.0);
@@ -178,7 +193,7 @@ export class Renderer {
     const gl = this.gl;
     this.program = createProgram(gl, VERTEX_SHADER, FRAGMENT_SHADER);
     this.uniforms = {};
-    for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin", "uInstanced", "uHdrOutput"]) {
+    for (const name of ["uModel", "uViewProjection", "uColor", "uTexture", "uUseTexture", "uLightToward", "uLightColor", "uAmbient", "uNormalTexture", "uMetalRoughTexture", "uEmissiveTexture", "uUseNormal", "uUseMetalRough", "uUseEmissive", "uMetallic", "uRoughness", "uEmissive", "uCameraPosition", "uLightViewProjection", "uShadowMap", "uUseShadow", "uUseSkin", "uInstanced", "uHdrOutput", "uEnvRadiance", "uEnvIrradiance", "uEnvPrefiltered", "uEnvBrdfLut", "uEnvIntensity", "uUseEnv"]) {
       this.uniforms[name] = gl.getUniformLocation(this.program, name);
     }
     this.uniforms.uBones = gl.getUniformLocation(this.program, "uBones[0]");
