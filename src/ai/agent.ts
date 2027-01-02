@@ -677,27 +677,67 @@ export async function createGameFromStory(registry: ToolRegistry, story: string,
 }
 
 export async function generateAsset(registry: ToolRegistry, type: "model" | "texture", prompt: string, outputPath: string): Promise<{ success: boolean; asset?: string; error?: string }> {
-  const agent = new Agent(registry);
+  // Use the canonical generation tools directly with structured arguments
+  // This bypasses the agent's heuristic planner and uses the correct tool with explicit arguments
   
-  const task = type === "model" 
-    ? `Generate a 3D model: ${prompt}. Output to ${outputPath}`
-    : `Generate a texture: ${prompt}. Output to ${outputPath}`;
+  const client = { id: "generate-asset", scopes: ["read", "write"] as const, autoApprove: true };
   
-  const result = await agent.start(task, ".");
-  
-  if (!result.success) {
-    return { success: false, error: result.errors.map(e => e.error).join("; ") };
+  if (type === "model") {
+    // Use the canonical generate_3d_model tool
+    const result = await registry.call(client, "generate_3d_model", {
+      prompt,
+      output_path: outputPath,
+      use_hunyuan: true
+    });
+    
+    if (!result.ok) {
+      return { success: false, error: result.error?.message || "Model generation failed" };
+    }
+    
+    // Verify the output file exists and has content
+    const fs = await import("node:fs/promises");
+    try {
+      const stats = await fs.stat(outputPath);
+      if (stats.size === 0) {
+        return { success: false, error: "Generated model file is empty" };
+      }
+      return { success: true, asset: outputPath };
+    } catch {
+      return { success: false, error: "Generated model file not found" };
+    }
+  } else {
+    // Use the canonical generate_texture tool
+    const result = await registry.call(client, "generate_texture", {
+      prompt,
+      output_dir: outputPath.substring(0, outputPath.lastIndexOf("/")) || ".",
+      // Note: the tool may not support explicit output_path, so we check the result
+    });
+    
+    if (!result.ok) {
+      return { success: false, error: result.error?.message || "Texture generation failed" };
+    }
+    
+    // Find the generated texture file
+    const fs = await import("node:fs/promises");
+    const dir = outputPath.substring(0, outputPath.lastIndexOf("/")) || ".";
+    try {
+      const files = await fs.readdir(dir);
+      const textureFiles = files.filter(f => f.endsWith(".png") || f.endsWith(".jpg") || f.endsWith(".ktx2"));
+      if (textureFiles.length > 0) {
+        // Return the most recent texture file
+        const latest = textureFiles.sort((a, b) => b.localeCompare(a))[0];
+        return { success: true, asset: `${dir}/${latest}` };
+      }
+      return { success: false, error: "No texture file generated" };
+    } catch {
+      return { success: false, error: "Texture file not found" };
+    }
   }
-  
-  // Find the generated asset from the last successful step
-  const lastStep = result.steps.findLast(s => s.status === "completed" && s.result);
-  const asset = lastStep?.result?.asset || lastStep?.result?.output_path || lastStep?.result?.path;
-  
-  return { success: true, asset };
 }
 
 /**
  * Repair loop - attempts to fix issues found during verification
+ * Implements diagnose → propose → apply → verify cycle with rollback on failure
  */
 export async function repairLoop(
   registry: ToolRegistry,
@@ -727,9 +767,96 @@ export async function repairLoop(
     return count;
   };
 
-  // This is a placeholder - the actual implementation would use the registry's
-  // diagnoseFailures and propose functions
-  return { ok: false, rounds: 0, issues: [], applied: [], rolledBack: 0, version: 0 };
+  // Get the current scene context for verification
+  const ctx = { registry, client };
+
+  for (round = 1; round <= maxRounds; round++) {
+    // Verify current state
+    const verification = await verify(ctx);
+    
+    if (verification.ok) {
+      return { ok: true, rounds: round, issues: [], applied: [], rolledBack: 0, version: registry.read().version };
+    }
+
+    // Collect issues from verification
+    issues = verification.errors?.map(e => ({ message: e })) ?? [];
+    if (verification.diagnostics) {
+      issues.push(...verification.diagnostics);
+    }
+    history.push({ round, issues: [...issues], verification });
+
+    // Propose fixes for the issues
+    const proposedFixes = await propose(issues, ctx);
+    
+    if (!proposedFixes || proposedFixes.length === 0) {
+      // No fixes proposed - cannot repair
+      if (rollbackOnFailure) {
+        const rolledBack = await rollback();
+        return { 
+          ok: false, 
+          rounds: round, 
+          issues, 
+          applied: [], 
+          rolledBack, 
+          version: registry.read().version,
+          error: "No fixes proposed for detected issues"
+        };
+      }
+      return { ok: false, rounds: round, issues, applied: [], rolledBack: 0, version: registry.read().version };
+    }
+
+    // Apply each proposed fix
+    let allApplied = true;
+    for (const fix of proposedFixes) {
+      if (!fix.tool || !fix.args) continue;
+      
+      try {
+        const result = await registry.call(client, fix.tool, fix.args);
+        if (!result.ok) {
+          allApplied = false;
+          break;
+        }
+        applied.push({ tool: fix.tool, round });
+      } catch (e) {
+        allApplied = false;
+        break;
+      }
+    }
+
+    if (!allApplied) {
+      // Rollback on failure
+      if (rollbackOnFailure) {
+        const rolledBack = await rollback();
+        return { 
+          ok: false, 
+          rounds: round, 
+          issues, 
+          applied, 
+          rolledBack, 
+          version: registry.read().version,
+          error: "Failed to apply one or more fixes"
+        };
+      }
+      return { ok: false, rounds: round, issues, applied, rolledBack: 0, version: registry.read().version };
+    }
+
+    // Continue to next round for re-verification
+  }
+
+  // Max rounds exceeded
+  if (rollbackOnFailure) {
+    const rolledBack = await rollback();
+    return { 
+      ok: false, 
+      rounds: maxRounds, 
+      issues, 
+      applied, 
+      rolledBack, 
+      version: registry.read().version,
+      error: `Max repair rounds (${maxRounds}) exceeded`
+    };
+  }
+  return { ok: false, rounds: maxRounds, issues, applied, rolledBack: 0, version: registry.read().version };
 }
 
 // Helper function - needs to be imported from registry

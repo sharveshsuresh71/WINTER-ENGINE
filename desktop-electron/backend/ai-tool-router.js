@@ -492,14 +492,20 @@ function approveStep(sessionId, stepNumber) {
   return { ok: true, step: stepNumber };
 }
 
-/** Verify execution results against expected outcomes by independently checking backend state. */
+/** Verify execution results against expected outcomes by independently checking backend state.
+ * Returns a report with verificationState: "verified" | "failed" | "unavailable"
+ * - "verified": All expected entities found, no failed steps
+ * - "failed": Expected entities missing or steps failed
+ * - "unavailable": Backend inspection failed, cannot confirm or deny
+ */
 async function verifyExecution(sessionId, expectedEntities = []) {
   const session = sessions.get(sessionId);
-  if (!session) return { verified: false, error: "Session not found" };
+  if (!session) return { verificationState: "failed", verified: false, error: "Session not found" };
 
   const report = {
     sessionId,
-    verified: true,
+    verificationState: "unavailable", // "verified" | "failed" | "unavailable"
+    verified: true, // legacy compatibility
     stepsExecuted: session.steps.length,
     stepsSucceeded: session.results.filter((r) => r.ok).length,
     stepsFailed: session.results.filter((r) => !r.ok).length,
@@ -513,6 +519,7 @@ async function verifyExecution(sessionId, expectedEntities = []) {
   // Check for failed steps
   const failed = session.results.filter((r) => !r.ok);
   if (failed.length > 0) {
+    report.verificationState = "failed";
     report.verified = false;
     report.errors = failed.map((f) => `${f.tool}: ${f.error}`);
   }
@@ -524,9 +531,11 @@ async function verifyExecution(sessionId, expectedEntities = []) {
   }
 
   // Independently verify state by inspecting the backend scene
+  let backendAvailable = false;
   try {
     const ai = require("./ai.cjs");
     if (ai.executeTool && session.projectRoot) {
+      backendAvailable = true;
       // Try to load the project manifest first to find the default scene
       const manifestResult = ai.executeTool(session.projectRoot, "inspect_project", JSON.stringify({}), true);
       let scenePath = "scenes/main.scene.json";
@@ -550,10 +559,13 @@ async function verifyExecution(sessionId, expectedEntities = []) {
           const sceneEntityNames = new Set(sceneEntities.map((e) => e.name));
           const sceneEntityIds = new Set(sceneEntities.map((e) => e.id));
 
+          let allFound = true;
           for (const expected of expectedEntities) {
             const foundByName = sceneEntityNames.has(expected.name || expected);
             const foundById = sceneEntityIds.has(expected.id || expected);
             if (!foundByName && !foundById) {
+              allFound = false;
+              report.verificationState = "failed";
               report.verified = false;
               report.errors.push(`Expected entity "${expected.name || expected}" not found in scene after tool execution`);
               report.verificationDetails.push({
@@ -567,14 +579,36 @@ async function verifyExecution(sessionId, expectedEntities = []) {
               });
             }
           }
+          if (allFound && report.verificationState === "unavailable") {
+            report.verificationState = "verified";
+            report.verified = true;
+          }
+        } else {
+          // No expected entities to verify - if no failures, mark as verified
+          if (report.verificationState === "unavailable") {
+            report.verificationState = "verified";
+            report.verified = true;
+          }
         }
       } catch (e) {
-        // Scene inspection failed - report as warning but don't fail verification
+        // Scene inspection failed - mark as unavailable
+        report.verificationState = "unavailable";
+        report.verified = false;
         report.warnings.push(`Could not independently verify scene state: ${e.message}`);
       }
     }
   } catch (e) {
+    // Backend not available
+    backendAvailable = false;
+    report.verificationState = "unavailable";
+    report.verified = false;
     report.warnings.push(`Backend not available for independent verification: ${e.message}`);
+  }
+
+  // If backend was available but no entities were expected and no failures, mark as verified
+  if (backendAvailable && report.verificationState === "unavailable" && !expectedEntities.length) {
+    report.verificationState = "verified";
+    report.verified = true;
   }
 
   return report;

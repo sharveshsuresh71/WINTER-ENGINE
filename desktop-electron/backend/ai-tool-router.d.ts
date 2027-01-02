@@ -3,6 +3,20 @@
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "../../../../src/ai/registry.js";
 
+export interface VerificationReport {
+  sessionId: string;
+  verificationState: "verified" | "failed" | "unavailable";
+  verified: boolean; // legacy compatibility
+  stepsExecuted: number;
+  stepsSucceeded: number;
+  stepsFailed: number;
+  toolsUsed: string[];
+  entitiesExpected: any[];
+  warnings: string[];
+  errors: string[];
+  verificationDetails: Array<{ entity: string; found: boolean }>;
+}
+
 export interface RouterModule {
   sessions: Map<string, any>;
   getCompactIndex: () => any;
@@ -21,7 +35,7 @@ export interface RouterModule {
   shouldContinue: (sessionId: string) => boolean;
   approveStep: (sessionId: string, stepNumber: number) => any;
   auditEntry: (sessionId: string, toolName: string, args: any, result: any, approved: boolean) => any;
-  verifyExecution: (sessionId: string, expectedEntities: any[]) => Promise<any>;
+  verifyExecution: (sessionId: string, expectedEntities: any[]) => Promise<VerificationReport>;
   buildCompactContext: (sessionId: string, projectInfo?: any) => any;
   MAX_STEPS: number;
   STEP_TIMEOUT_MS: number;
