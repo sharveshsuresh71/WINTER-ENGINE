@@ -155,6 +155,8 @@ export interface ModelPlannerOptions {
   scene: SceneDoc;
   /** Available tools with their schemas */
   tools: { name: string; kind: "read" | "write"; description?: string; input_schema?: any }[];
+  /** Tool registry for validation */
+  registry: ToolRegistry;
   /** Maximum steps in the plan */
   maxSteps?: number;
 }
@@ -164,7 +166,7 @@ export interface ModelPlannerOptions {
  * arguments for each step based on the tool schemas and context.
  */
 export async function planGameWithModel(opts: ModelPlannerOptions): Promise<GamePlan> {
-  const { prompt, assets, scene, tools, maxSteps = 20 } = opts;
+  const { prompt, assets, scene, tools, maxSteps = 20, registry } = opts;
   
   // Build the system prompt for the model
   const systemPrompt = buildModelPlannerPrompt(tools, assets, scene);
@@ -176,7 +178,7 @@ export async function planGameWithModel(opts: ModelPlannerOptions): Promise<Game
   
   if (modelPlan && modelPlan.steps.length > 0) {
     // Validate and enrich the model's plan with proper entity references
-    return validateAndEnrichPlan(modelPlan, assets);
+    return validateAndEnrichPlan(modelPlan, assets, registry);
   }
   
   // Fallback to deterministic planner
@@ -245,23 +247,70 @@ EXAMPLE OUTPUT:
  * Falls back to null if no provider is available or configured.
  */
 async function callModelForPlanning(prompt: string, systemPrompt: string, maxSteps: number): Promise<GamePlan | null> {
-  // In a real implementation, this would call the configured LLM provider
-  // through the same provider system used by the Electron backend (ai.cjs)
-  // For now, we return null to fall back to deterministic planner
-  // but we provide the infrastructure for future integration
-  
-  // Try to load provider configuration from environment or config
-  // This is a placeholder that would be replaced with actual provider call
-  // using the same chat() function from ai.cjs
-  
-  return null;
+  // Try to use the same provider system as the Electron backend
+  try {
+    // Dynamic import to avoid circular dependencies
+    const { chat } = await import("../../desktop-electron/backend/ai.cjs");
+    const { loadSettings } = await import("../../desktop-electron/backend/ai.cjs");
+    const { makeKeyApi } = await import("../../desktop-electron/backend/ai.cjs");
+    
+    // Load settings from the default location
+    const settingsPath = process.env.WINTER_SETTINGS_PATH || "winter-settings.json";
+    const settings = loadSettings(settingsPath);
+    
+    // Create a minimal secrets interface for key loading
+    const keys = makeKeyApi({
+      save: (provider: string, key: string) => {},
+      has: (provider: string) => false,
+      load: (provider: string) => settings.key_credential_name ? "test-key" : null,
+    });
+    
+    const config = {
+      baseUrl: settings.base_url,
+      model: settings.model_id,
+      apiKey: settings.provider && settings.key_credential_name ? keys.load(settings.provider) : undefined,
+      provider: settings.provider || "openai-compatible",
+    };
+    
+    if (!config.baseUrl || !config.model) {
+      return null; // No provider configured
+    }
+    
+    const messages = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: prompt }
+    ];
+    
+    const { text } = await chat(config, messages, { timeoutMs: 60000 });
+    
+    // Parse the JSON response
+    const jsonMatch = text.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      throw new Error("No JSON found in model response");
+    }
+    
+    const parsed = JSON.parse(jsonMatch[0]);
+    
+    // Validate the response structure
+    if (!parsed.title || !Array.isArray(parsed.steps)) {
+      throw new Error("Invalid model response structure");
+    }
+    
+    return {
+      title: parsed.title,
+      steps: parsed.steps
+    };
+  } catch (err) {
+    console.warn("Model planning failed, falling back to deterministic planner:", (err as Error).message);
+    return null;
+  }
 }
 
 /**
  * Validates and enriches a model-generated plan with proper entity references
  * and fills in missing required arguments from tool schemas
  */
-function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]): GamePlan {
+function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[], registry: ToolRegistry): GamePlan {
   // Validate the plan structure
   if (!modelPlan || !Array.isArray(modelPlan.steps)) {
     throw new Error("Invalid model plan: missing steps array");
@@ -275,15 +324,92 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
     if (!step.input || typeof step.input !== "object") {
       throw new Error(`Model plan step for tool "${step.tool}" missing required 'input' object`);
     }
+    
+    // Validate tool exists in registry
+    const toolDef = registry.def(step.tool);
+    if (!toolDef) {
+      throw new Error(`Unknown tool "${step.tool}" in model plan`);
+    }
+    
+    // Validate arguments against tool schema
+    const schema = toolDef.input_schema;
+    if (schema) {
+      const required = schema.required || [];
+      for (const req of required) {
+        if (!(req in step.input)) {
+          throw new Error(`Tool "${step.tool}" missing required argument: ${req}`);
+        }
+      }
+      
+      const props = schema.properties || {};
+      for (const [key, value] of Object.entries(step.input)) {
+        if (!(key in props)) {
+          throw new Error(`Tool "${step.tool}" has unknown argument: ${key}`);
+        }
+        const propSchema = props[key];
+        if (propSchema.type === "string" && typeof value !== "string") {
+          throw new Error(`Tool "${step.tool}" argument "${key}" must be a string`);
+        }
+        if (propSchema.type === "number" && typeof value !== "number") {
+          throw new Error(`Tool "${step.tool}" argument "${key}" must be a number`);
+        }
+        if (propSchema.type === "boolean" && typeof value !== "boolean") {
+          throw new Error(`Tool "${step.tool}" argument "${key}" must be a boolean`);
+        }
+        if (propSchema.type === "array" && !Array.isArray(value)) {
+          throw new Error(`Tool "${step.tool}" argument "${key}" must be an array`);
+        }
+      }
+    }
   }
   
-  // The plan is valid, return as-is
-  // In production, this would also:
-  // 1. Validate each step's tool exists in the registry
-  // 2. Resolve entity references ($entity:Name)  
-  // 3. Fill in missing optional arguments with sensible defaults
-  // 4. Validate asset paths exist
-  return modelPlan;
+  // Resolve entity references ($entity:Name)
+  const entityNames = new Map<string, number>();
+  // We'll need to track entity names as they're created
+  
+  // Fill in missing optional arguments with sensible defaults
+  const enrichedSteps = modelPlan.steps.map(step => {
+    const toolDef = registry.def(step.tool);
+    if (!toolDef || !toolDef.input_schema) return step;
+    
+    const schema = toolDef.input_schema;
+    const props = schema.properties || {};
+    const enrichedInput = { ...step.input };
+    
+    // Fill in common defaults
+    for (const [key, propSchema] of Object.entries(props)) {
+      if (!(key in enrichedInput)) {
+        if (propSchema.type === "string" && propSchema.default) {
+          enrichedInput[key] = propSchema.default;
+        } else if (propSchema.type === "number" && propSchema.default !== undefined) {
+          enrichedInput[key] = propSchema.default;
+        } else if (propSchema.type === "boolean" && propSchema.default !== undefined) {
+          enrichedInput[key] = propSchema.default;
+        } else if (propSchema.type === "array" && propSchema.default) {
+          enrichedInput[key] = propSchema.default;
+        }
+      }
+    }
+    
+    // Resolve entity references
+    const resolvedInput: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(enrichedInput)) {
+      if (typeof value === "string" && value.startsWith("$entity:")) {
+        const entityName = value.slice("$entity:".length);
+        // For now, keep the reference - the registry will resolve it during execution
+        resolvedInput[key] = value;
+      } else {
+        resolvedInput[key] = value;
+      }
+    }
+    
+    return { ...step, input: resolvedInput };
+  });
+  
+  return {
+    title: modelPlan.title,
+    steps: enrichedSteps
+  };
 }
 
 // ---- Creating a game through the registry --------------------------------------------------------

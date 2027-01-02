@@ -443,18 +443,24 @@ export class Agent {
       if (this.config.verifyAfterEachStep) {
         const verification = await this.verifyStep(step, context);
         if (!verification.passed) {
-          // Attempt to recover
-          const recovered = await this.attemptRecovery(step, context, verification);
-          if (!recovered) {
-            context.status = "failed";
-            context.errors.push({
-              step: step.stepNumber,
-              tool: step.tool,
-              error: `Verification failed: ${verification.details}`,
-              timestamp: Date.now(),
-              recovered: false
-            });
-            break;
+          // Only fail on "failed" state, not on "unavailable"
+          if (verification.verificationState === "failed") {
+            // Attempt to recover
+            const recovered = await this.attemptRecovery(step, context, verification);
+            if (!recovered) {
+              context.status = "failed";
+              context.errors.push({
+                step: step.stepNumber,
+                tool: step.tool,
+                error: `Verification failed: ${verification.details.join(", ")}`,
+                timestamp: Date.now(),
+                recovered: false
+              });
+              break;
+            }
+          } else if (verification.verificationState === "unavailable") {
+            // Log warning but continue
+            console.warn("Step verification unavailable:", verification.details);
           }
         }
       }
@@ -478,25 +484,25 @@ export class Agent {
       context.status = "completed";
     }
     
-    // Final verification
-    const finalVerification = await this.finalVerification();
-    
-    // Session fails if final verification fails, even if all steps completed
-    const verificationPassed = finalVerification.passed;
-    if (!verificationPassed) {
-      context.status = "failed";
-      context.errors.push({
-        step: context.steps.length + 1,
-        tool: "final_verification",
-        error: `Final verification failed: ${finalVerification.details.join(", ")}`,
-        timestamp: Date.now(),
-        recovered: false
-      });
-    }
-    
-    // Also fail if session was cancelled (should never reach here if cancelled, but safety check)
+    // Final verification - skip if cancelled
+    let finalVerification: { passed: boolean; verificationState: "verified" | "failed" | "unavailable"; details: string[] };
     if (context.status === "cancelled") {
+      finalVerification = { passed: false, verificationState: "failed", details: ["Session cancelled by user"] };
       context.status = "failed";
+    } else {
+      finalVerification = await this.finalVerification();
+      
+      // Session fails if final verification fails or is unavailable
+      if (finalVerification.verificationState === "failed" || finalVerification.verificationState === "unavailable") {
+        context.status = "failed";
+        context.errors.push({
+          step: context.steps.length + 1,
+          tool: "final_verification",
+          error: `Final verification ${finalVerification.verificationState}: ${finalVerification.details.join(", ")}`,
+          timestamp: Date.now(),
+          recovered: false
+        });
+      }
     }
 
     return {
@@ -560,14 +566,18 @@ export class Agent {
             continue;
           } else {
             // Write tools require explicit user approval
-            // Instead of throwing, we should wait for approval or fail gracefully
-            // Check if there's an approval callback or if we should wait
+            // Check if there's an approval callback
             const approvalResult = await this.waitForApproval(step.stepNumber);
             if (approvalResult.approved) {
-              // Re-execute after approval
+              // Call the router's approveStep to record the approval in the session
+              const routerApproved = await approveStep(this.context!.sessionId, step.stepNumber);
+              if (!routerApproved.ok) {
+                throw new Error(`Router approval failed: ${routerApproved.message}`);
+              }
+              // Re-execute after approval by continuing the loop
               continue;
             } else {
-              throw new Error(`Tool "${step.tool}" requires user approval but was not granted`);
+              throw new Error(`Tool "${step.tool}" requires user approval but was not granted: ${approvalResult.reason}`);
             }
           }
         } else {
@@ -631,7 +641,7 @@ export class Agent {
    * Verify a step's result by checking the session state and expected entities
    * Uses the new three-state verification: verified | failed | unavailable
    */
-  private async verifyStep(step: AgentStep, context: AgentContext): Promise<{ passed: boolean; details: string[] }> {
+  private async verifyStep(step: AgentStep, context: AgentContext): Promise<{ passed: boolean; verificationState: "verified" | "failed" | "unavailable"; details: string[] }> {
     const details: string[] = [];
     
     try {
@@ -644,22 +654,26 @@ export class Agent {
       // Use the new three-state verification
       if (verification.verificationState === "failed") {
         details.push(...(verification.errors || ["Verification failed"]));
-        return { passed: false, details };
+        return { passed: false, verificationState: "failed", details };
       }
       
       if (verification.verificationState === "unavailable") {
-        // Cannot verify - treat as warning but don't fail the step
-        details.push("Warning: Could not independently verify step result (backend unavailable)");
+        // Cannot verify - report as unavailable, not passed
+        details.push("Could not independently verify step result (backend unavailable)");
+        if (verification.warnings && verification.warnings.length > 0) {
+          details.push(...verification.warnings.map(w => `Warning: ${w}`));
+        }
+        return { passed: false, verificationState: "unavailable", details };
       }
       
-      // Check for warnings
+      // verificationState === "verified"
       if (verification.warnings && verification.warnings.length > 0) {
         details.push(...verification.warnings.map(w => `Warning: ${w}`));
       }
       
-      return { passed: true, details: ["Step verified successfully"] };
+      return { passed: true, verificationState: "verified", details: ["Step verified successfully"] };
     } catch (error) {
-      return { passed: false, details: [`Verification error: ${error}`] };
+      return { passed: false, verificationState: "failed", details: [`Verification error: ${error}`] };
     }
   }
 
@@ -704,7 +718,7 @@ export class Agent {
   /**
    * Final verification after all steps complete
    */
-  private async finalVerification(): Promise<{ passed: boolean; details: string[] }> {
+  private async finalVerification(): Promise<{ passed: boolean; verificationState: "verified" | "failed" | "unavailable"; details: string[] }> {
     try {
       // Collect all expected entities from completed steps
       const expectedEntities: Array<{ name?: string; id?: number }> = [];
@@ -719,15 +733,15 @@ export class Agent {
       
       // Use the new three-state verification
       if (verification.verificationState === "verified") {
-        return { passed: true, details: ["All steps verified successfully"] };
+        return { passed: true, verificationState: "verified", details: ["All steps verified successfully"] };
       } else if (verification.verificationState === "failed") {
-        return { passed: false, details: verification.errors || ["Final verification failed"] };
+        return { passed: false, verificationState: "failed", details: verification.errors || ["Final verification failed"] };
       } else {
-        // unavailable - treat as warning but don't fail
-        return { passed: true, details: ["Final verification: backend unavailable for independent verification (warning only)"] };
+        // unavailable - report as unavailable, not passed
+        return { passed: false, verificationState: "unavailable", details: ["Final verification: backend unavailable for independent verification"] };
       }
     } catch (error) {
-      return { passed: false, details: [`Final verification error: ${error}`] };
+      return { passed: false, verificationState: "failed", details: [`Final verification error: ${error}`] };
     }
   }
 

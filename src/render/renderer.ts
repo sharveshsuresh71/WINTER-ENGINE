@@ -238,6 +238,19 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
 
+    // Group indices by material ID for multi-material rendering
+    const materialIds = proxy.materialIds || new Uint32Array(proxy.triangleCount).fill(proxy.materialId || 0);
+    const materialGroups = new Map<number, { start: number; count: number }>();
+    let currentMaterial = materialIds[0];
+    let groupStart = 0;
+    for (let i = 1; i <= materialIds.length; i++) {
+      if (i === materialIds.length || materialIds[i] !== currentMaterial) {
+        materialGroups.set(currentMaterial, { start: groupStart * 3, count: (i - groupStart) * 3 });
+        currentMaterial = materialIds[i];
+        groupStart = i;
+      }
+    }
+
     return {
       vao,
       indexCount: proxy.indices.length,
@@ -245,6 +258,7 @@ export class Renderer {
       min: proxy.bounds.min,
       max: proxy.bounds.max,
       buffers,
+      materialGroups,
     };
   }
 
@@ -274,25 +288,39 @@ export class Renderer {
       const model = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
       this.gl.uniform1i(this.uniforms.uInstanced, 0);
       this.gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
-      
-      // Use the cluster's material
-      const material: Material = {
-        color: [0.8, 0.8, 0.8], // Default gray for HLOD
-        texture: undefined,
-        normalTexture: undefined,
-        metallicRoughnessTexture: undefined,
-        emissiveTexture: undefined,
-        metallic: 0,
-        roughness: 1,
-      };
-      this.applyMaterial(material);
       this.gl.uniform1i(this.uniforms.uUseSkin, 0);
 
       this.gl.bindVertexArray(mesh.vao);
-      this.gl.drawElements(this.gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
+
+      // Render each material group separately
+      if (mesh.materialGroups && mesh.materialGroups.size > 0) {
+        for (const [materialId, group] of mesh.materialGroups) {
+          // Apply material based on materialId
+          const material: Material = this.getMaterialForId(materialId);
+          this.applyMaterial(material);
+          
+          this.gl.drawElements(this.gl.TRIANGLES, group.count, mesh.indexType, group.start);
+          calls++;
+          this.drawCallCount++;
+        }
+      } else {
+        // Fallback: single material
+        const material: Material = {
+          color: [0.8, 0.8, 0.8],
+          texture: undefined,
+          normalTexture: undefined,
+          metallicRoughnessTexture: undefined,
+          emissiveTexture: undefined,
+          metallic: 0,
+          roughness: 1,
+        };
+        this.applyMaterial(material);
+        this.gl.drawElements(this.gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
+        calls++;
+        this.drawCallCount++;
+      }
+
       this.gl.bindVertexArray(null);
-      calls++;
-      this.drawCallCount++;
     }
 
     this.stats.drawn += calls;
@@ -629,6 +657,50 @@ export class Renderer {
     gl.uniform3f(this.uniforms.uEmissive, ...(material.emissive ?? [0, 0, 0]));
   }
 
+  /** Returns a material for a given material ID. Falls back to default gray material. */
+  private getMaterialForId(materialId: number): Material {
+    // Material ID 0 is the default gray material
+    if (materialId <= 0) {
+      return {
+        color: [0.8, 0.8, 0.8],
+        texture: undefined,
+        normalTexture: undefined,
+        metallicRoughnessTexture: undefined,
+        emissiveTexture: undefined,
+        metallic: 0,
+        roughness: 1,
+      };
+    }
+    // In a full implementation, this would look up a material registry
+    // For now, generate a deterministic color based on material ID
+    const hue = (materialId * 137.508) % 360; // Golden angle for good distribution
+    const h = hue / 360;
+    const s = 0.6;
+    const l = 0.5;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs((h * 6) % 2 - 1));
+    const m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 1/6) { r = c; g = x; b = 0; }
+    else if (h < 2/6) { r = x; g = c; b = 0; }
+    else if (h < 3/6) { r = 0; g = c; b = x; }
+    else if (h < 4/6) { r = 0; g = x; b = c; }
+    else if (h < 5/6) { r = x; g = 0; b = c; }
+    else { r = c; g = 0; b = x; }
+    r = Math.round((r + m) * 255) / 255;
+    g = Math.round((g + m) * 255) / 255;
+    b = Math.round((b + m) * 255) / 255;
+    return {
+      color: [r, g, b],
+      texture: undefined,
+      normalTexture: undefined,
+      metallicRoughnessTexture: undefined,
+      emissiveTexture: undefined,
+      metallic: 0,
+      roughness: 1,
+    };
+  }
+
   /** Draws a ParticleEmitter snapshot with a GPU-streamed point-sprite pass. Call after beginFrame. */
   drawParticles(particles: readonly Particle[], options: { color?: [number, number, number, number]; pointScale?: number } = {}): number {
     this.assertAlive();
@@ -643,11 +715,25 @@ export class Renderer {
   }
 
   /** Draws particles from a PlaySession using its GPU particle system (if available). Call after beginFrame. */
-  drawPlaySessionParticles(session: { ensureGpuParticleSystem: (gl: WebGL2RenderingContext) => void; renderParticles: (renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }) => number }): number {
+  drawPlaySessionParticles(session: { 
+    ensureGpuParticleSystem: (gl: WebGL2RenderingContext) => void; 
+    drawGpuParticles?: (gl: WebGL2RenderingContext, viewProjection: Float32Array) => number;
+    renderParticles?: (renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }) => number;
+  }): number {
     this.assertAlive();
     if (this.lost || !this.frameCamera) return 0;
     session.ensureGpuParticleSystem(this.gl);
-    return session.renderParticles(this);
+    
+    // Prefer the GPU path if available
+    if (session.drawGpuParticles) {
+      return session.drawGpuParticles(this.gl, this.frameCamera.viewProjection);
+    }
+    
+    // Fallback to CPU path
+    if (session.renderParticles) {
+      return session.renderParticles(this);
+    }
+    return 0;
   }
 
   endFrame(): FrameStats {

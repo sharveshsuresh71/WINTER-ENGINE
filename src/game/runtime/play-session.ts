@@ -208,6 +208,8 @@ export class PlaySession {
   private particleEmitters = new Map<string, ParticleEmitter>();
   private gpuParticleSystem: GpuParticleSystem | null = null;
   private bonePalettes = new Map<string, Float32Array>(); // entity id -> flat bone palette (skin joints * 16 floats)
+  // Time-based emission accumulators for GPU particle system (handles rates < 60/s correctly)
+  private gpuEmissionAccumulators = new Map<string, number>();
 
   // Particle effect presets (matching editor presets)
   private static readonly PARTICLE_PRESETS: Record<string, ParticleEmitterOptions> = {
@@ -569,20 +571,33 @@ export class PlaySession {
         const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
         emitter.update(step, pos);
         
-        // Also emit to GPU particle system if available
+        // Also emit to GPU particle system if available (time-based emission for all rates)
         if (this.gpuParticleSystem) {
           const entity = this.entities.get(id);
           if (entity?.particleEffect?.name) {
             const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
             if (preset) {
-              // Emit particles at the entity's position
-              this.gpuParticleSystem.emit({
-                origin: pos,
-                count: Math.floor(preset.rate / 60), // Particles per frame at 60fps
-                speed: preset.speed,
-                life: preset.lifetime,
-                size: [0.2, 0.5],
-              });
+              // Time-based emission: accumulate fractional particles per frame
+              const emitterId = entity.particleEffect.name;
+              const particlesPerSecond = preset.rate;
+              const particlesThisFrame = particlesPerSecond * step;
+              
+              // Get or create accumulator for this emitter
+              let accumulator = this.gpuEmissionAccumulators.get(emitterId) ?? 0;
+              accumulator += particlesThisFrame;
+              const count = Math.floor(accumulator);
+              accumulator -= count;
+              this.gpuEmissionAccumulators.set(emitterId, accumulator);
+              
+              if (count > 0) {
+                this.gpuParticleSystem.emit({
+                  origin: pos,
+                  count,
+                  speed: preset.speed,
+                  life: preset.lifetime,
+                  size: [0.2, 0.5],
+                });
+              }
             }
           }
         }
@@ -633,6 +648,7 @@ export class PlaySession {
       this.gpuParticleSystem.dispose();
       this.gpuParticleSystem = null;
     }
+    this.gpuEmissionAccumulators.clear();
     this.particleEmitters.clear();
   }
 
@@ -709,22 +725,14 @@ export class PlaySession {
   }
 
   /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
-  renderParticles(renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }): number {
+  renderParticles(renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number; gl?: WebGL2RenderingContext; frameCamera?: { viewProjection: Float32Array } }): number {
     if (this.particleEmitters.size === 0) return 0;
     let calls = 0;
     
     // Use GPU particle system if available
-    if (this.gpuParticleSystem) {
-      // The GPU system handles its own rendering
-      // We just need to ensure it's drawn with the current camera
-      // The actual draw call is handled by the renderer via drawPlaySessionParticles
-      // This method is kept for backward compatibility
-      for (const [_id, emitter] of this.particleEmitters) {
-        if (emitter.particles.length > 0) {
-          calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
-        }
-      }
-      return calls;
+    if (this.gpuParticleSystem && renderer.gl && renderer.frameCamera) {
+      // Delegate to GPU system's draw method
+      return this.gpuParticleSystem.draw(renderer.gl, renderer.frameCamera.viewProjection, { pointScale: 36 });
     }
     
     // Fallback to CPU rendering
@@ -734,6 +742,12 @@ export class PlaySession {
       }
     }
     return calls;
+  }
+
+  /** Renders GPU-simulated particles directly. Called by renderer.drawPlaySessionParticles. */
+  drawGpuParticles(gl: WebGL2RenderingContext, viewProjection: Float32Array): number {
+    if (!this.gpuParticleSystem) return 0;
+    return this.gpuParticleSystem.draw(gl, viewProjection, { pointScale: 36 });
   }
 
   /** Returns the flat bone palette (skin joints * 16 floats) for an entity, or undefined if none. */

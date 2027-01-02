@@ -40,6 +40,7 @@ export interface Mesh {
   min: Vec3;
   max: Vec3;
   buffers: WebGLBuffer[];
+  materialGroups?: Map<number, { start: number; count: number }>;
 }
 
 const disposedMeshes = new WeakSet<Mesh>();

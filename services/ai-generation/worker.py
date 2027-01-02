@@ -206,9 +206,13 @@ def _clear_pipeline_cache():
 PROJECT_ROOT = os.path.realpath(os.environ.get("WINTER_PROJECT_ROOT", str(Path.cwd())))
 
 def _safe_output_path(output_dir: str, project_root: str = None) -> str:
-    """Resolve output_dir and confine it to PROJECT_ROOT."""
-    requested = os.path.realpath(output_dir)
+    """Resolve output_dir and confine it to PROJECT_ROOT.
+    Relative paths are resolved against the project root, like _safe_asset_path."""
     root = os.path.realpath(project_root or PROJECT_ROOT)
+    if os.path.isabs(output_dir):
+        requested = os.path.realpath(output_dir)
+    else:
+        requested = os.path.realpath(os.path.join(root, output_dir))
     rel = os.path.relpath(requested, root)
     if rel.startswith("..") or os.path.isabs(rel):
         raise ValueError(f"output_dir escapes project root: {output_dir}")

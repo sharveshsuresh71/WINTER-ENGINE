@@ -21,6 +21,7 @@ import { OzzRuntime, PlayAnimation } from "./engine/game/ozz/index.js";
 import { Enemy3D, navMeshFromTops } from "./engine/game/gameplay/enemy-3d.js";
 import { Health } from "./engine/game/gameplay/combat.js";
 import { AudioCueRouter } from "./engine/game/gameplay/audio-cues.js";
+import { buildHLODFromScene, HLODBuildOptions } from "./engine/game/runtime/hlod.js";
 import { profiler } from "./engine/profiler.js";
 import { invoke, showOpenDialog, onMenuAction, openExternal, getPathForFile } from "./bridge.js";
 import {
@@ -61,6 +62,18 @@ const state = {
   skinnedDraws: 0,        // skinned primitives drawn with an Ozz palette in the last frame
   stats: { drawn: 0, culled: 0 },
   worldDirty: true, worlds: new Map(),
+  // HLOD state
+  hlodHierarchy: null,
+  hlodNeedsRebuild: false,
+  hlodOptions: {
+    maxClusterSize: 50000,
+    maxClustersPerLevel: 64,
+    simplificationRatio: 0.5,
+    minProxyTriangles: 32,
+    clusterSpacing: 50,
+    screenSizeThresholds: [Infinity, 800, 400, 200, 100],
+    maxLevels: 4,
+  } as HLODBuildOptions,
 };
 
 // Particle effect presets referenced by entity.particleEffect.name.
@@ -148,6 +161,8 @@ function markDirty(label = "Edit") {
   }
   state.dirty = true;
   state.worldDirty = true;
+  // Request HLOD rebuild when scene changes
+  requestHLODRebuild();
   // Lets the Tools panel keep a crash-recovery snapshot of unsaved work (features.js).
   window.dispatchEvent(new CustomEvent("winter:dirty", { detail: { root: state.root, scenePath: state.scenePath, scene: state.scene } }));
   refreshAll();
@@ -379,8 +394,20 @@ function frame() {
   renderer.resize();
   updateCamera();
   renderer.beginFrame(camera, light);
+
+  // Build HLOD hierarchy if needed
+  if (state.hlodNeedsRebuild && state.scene && !isPlaying()) {
+    buildHLODHierarchy();
+  }
+
   if (state.scene) {
     const worlds = currentWorlds();
+
+    // Draw HLOD proxies for distant objects (editor mode only)
+    if (!isPlaying() && state.hlodHierarchy) {
+      renderer.drawHLOD();
+    }
+
     for (const e of state.scene.entities) {
       if (!e.mesh) {
         if (e.texture) drawImageEntity(e, worlds);
@@ -450,6 +477,54 @@ function frameScene() {
   centre = [0, 1, 2].map((i) => (lo[i] + hi[i]) / 2);
   const extent = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 2);
   distance = Math.min(400, Math.max(4, extent * 1.8));
+}
+
+/**
+ * Builds or rebuilds the HLOD hierarchy from the current scene.
+ * Call this when the scene changes (entities added/removed/moved significantly).
+ */
+async function buildHLODHierarchy() {
+  if (!state.scene || state.scene.entities.length === 0) {
+    state.hlodHierarchy = null;
+    renderer.setHLODHierarchy(undefined);
+    return;
+  }
+
+  // Collect entities that have meshes
+  const meshEntities = state.scene.entities.filter(e => e.mesh);
+  if (meshEntities.length === 0) {
+    state.hlodHierarchy = null;
+    renderer.setHLODHierarchy(undefined);
+    return;
+  }
+
+  try {
+    const hierarchy = await buildHLODFromScene(
+      meshEntities.map(e => ({
+        id: String(e.id),
+        name: e.name,
+        mesh: e.mesh,
+        transform: e.transform,
+      })),
+      state.gpu,
+      state.hlodOptions
+    );
+
+    state.hlodHierarchy = hierarchy;
+    renderer.setHLODHierarchy(hierarchy);
+    state.hlodNeedsRebuild = false;
+    log(`HLOD built: ${hierarchy.clusters.length} clusters, ${hierarchy.totalOriginalTriangles} original triangles, ${hierarchy.totalProxyTriangles} proxy triangles`);
+  } catch (err) {
+    log(`HLOD build failed: ${err.message}`, "warn");
+    state.hlodHierarchy = null;
+    renderer.setHLODHierarchy(undefined);
+  }
+}
+
+// Trigger HLOD rebuild when scene changes
+function requestHLODRebuild() {
+  state.hlodNeedsRebuild = true;
+  requestRender();
 }
 
 // ---- Play mode ---------------------------------------------------------------------------------
@@ -739,7 +814,11 @@ function playTick(now) {
   stepEnemies(dt);
 
   // Update and render particle effects
-  if (play.session && typeof play.session.renderParticles === "function") {
+  if (play.session && typeof play.session.drawGpuParticles === "function") {
+    // Use GPU particle rendering (transform feedback simulation)
+    play.session.drawGpuParticles(renderer.gl, renderer.frameCamera.viewProjection);
+  } else if (play.session && typeof play.session.renderParticles === "function") {
+    // Fallback to CPU particle rendering
     play.session.renderParticles(renderer);
   }
 
