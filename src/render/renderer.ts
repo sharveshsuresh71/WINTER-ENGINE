@@ -498,6 +498,14 @@ export class Renderer {
     return calls;
   }
 
+  /** Draws particles from a PlaySession using its GPU particle system (if available). Call after beginFrame. */
+  drawPlaySessionParticles(session: { ensureGpuParticleSystem: (gl: WebGL2RenderingContext) => void; renderParticles: (renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }) => number }): number {
+    this.assertAlive();
+    if (this.lost || !this.frameCamera) return 0;
+    session.ensureGpuParticleSystem(this.gl);
+    return session.renderParticles(this);
+  }
+
   endFrame(): FrameStats {
     this.assertAlive();
     if (this.lost) return { ...this.stats };

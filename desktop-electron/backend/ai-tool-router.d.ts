@@ -3,58 +3,6 @@
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "../../../../src/ai/registry.js";
 
-export interface AgentConfig {
-  maxRetries: number;
-  retryDelayMs: number;
-  maxStepsPerSession: number;
-  stepTimeoutMs: number;
-  verifyAfterEachStep: boolean;
-  autoApproveReadOnly: boolean;
-}
-
-export interface AgentContext {
-  sessionId: string;
-  projectRoot: string;
-  client: Client;
-  registry: ToolRegistry;
-  steps: AgentStep[];
-  currentStep: number;
-  status: "running" | "completed" | "failed" | "cancelled";
-  errors: AgentError[];
-}
-
-export interface AgentStep {
-  stepNumber: number;
-  tool: string;
-  args: Record<string, unknown>;
-  status: "pending" | "running" | "completed" | "failed" | "retrying";
-  attempts: number;
-  result?: any;
-  error?: string;
-  startedAt: number;
-  completedAt?: number;
-  label: string;
-}
-
-export interface AgentError {
-  step: number;
-  tool: string;
-  error: string;
-  timestamp: number;
-  recovered: boolean;
-}
-
-export interface AgentResult {
-  success: boolean;
-  steps: AgentStep[];
-  finalState?: any;
-  errors: AgentError[];
-  verification?: {
-    passed: boolean;
-    details: string[];
-  };
-}
-
 export interface RouterModule {
   sessions: Map<string, any>;
   getCompactIndex: () => any;

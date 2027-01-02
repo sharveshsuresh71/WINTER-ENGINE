@@ -1,5 +1,6 @@
 import type { Vec3, Quat, Handle, World3D, CharacterController, BodyDesc, PhysicsError, HeightFieldDesc } from '../../physics/world3d.js';
 import { AnimationStateMachine, type StateDef, type TransitionDef, type ParameterValue } from './animation-state-machine.js';
+import type { AnimationClip, Skeleton } from './animation.js';
 import { solveTwoBoneIK } from './ik.js';
 import { RecastRuntime, NavMesh as RecastNavMesh } from '../../game/recast-navigation/native.js';
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
@@ -346,17 +347,24 @@ export class PlaySession {
       this.crowdAgents.set(e.id, agent);
     }
     if (e.animation) {
-      // Build an AnimationStateMachine from the authored definition. Clips are passed through
-      // opaque (skeleton and track data are interpreted by the renderer via Ozz/glTF); PlaySession
-      // only uses them for state evaluation (duration, loop, speed).
+      // Build an AnimationStateMachine from the authored definition.
+      // def.clips contains the actual glTF/Ozz clip data (duration, tracks) keyed by state name.
       const def = e.animation;
-      const states: StateDef[] = def.states.map((s) => ({
-        name: s.name,
-        clip: { name: s.name, duration: 1, tracks: [], loop: true } as any,
-        loop: s.loop,
-        speed: s.speed,
-      }));
-      const machine = new AnimationStateMachine({ nodes: [] } as any, {
+      const clipMap = def.clips as Record<string, AnimationClip>;
+      const states: StateDef[] = def.states.map((s) => {
+        const clip = clipMap[s.name];
+        if (!clip) {
+          throw new Error(`Animation state "${s.name}" references missing clip in animation.clips`);
+        }
+        return {
+          name: s.name,
+          clip,
+          loop: s.loop ?? clip.loop ?? true,
+          speed: s.speed ?? 1,
+        };
+      });
+      // Pass the skeleton to the state machine so it can sample the clips correctly
+      const machine = new AnimationStateMachine(def.skeleton as Skeleton, {
         initial: def.initial,
         states,
         transitions: def.transitions,
@@ -372,25 +380,8 @@ export class PlaySession {
       if (preset) {
         const emitter = new ParticleEmitter(preset);
         this.particleEmitters.set(e.id, emitter);
-        // Initialize GPU particle system if available and not yet created
-        if (!this.gpuParticleSystem) {
-          try {
-            // GPU system will be initialized by the renderer with proper WebGL context
-            // Start with CPU fallback, renderer will upgrade if GPU available
-            this.gpuParticleSystem = new GpuParticleSystem(null as any, {
-              maxParticles: preset.maxParticles ?? 4096,
-              emissionRate: preset.rate ?? 30,
-              emissionSpeed: preset.speed ?? [0.5, 2],
-              emissionLife: preset.lifetime ?? [0.5, 2.0],
-              emissionSize: (preset as any).size ?? [0.2, 0.5],
-              gravity: [0, -9.81, 0],
-              forceCpu: true, // Start with CPU fallback, renderer will upgrade if GPU available
-            });
-          } catch {
-            // GPU initialization failed, CPU-only mode
-            this.gpuParticleSystem = null;
-          }
-        }
+        // GPU particle system will be lazily initialized by the renderer with the proper WebGL context.
+        // See PlaySession.ensureGpuParticleSystem() which is called from the renderer's drawParticles path.
       }
     }
     }
@@ -647,6 +638,29 @@ export class PlaySession {
     return this.animationPoses.get(entityId);
   }
 
+  /** Initializes the GPU particle system with the renderer's WebGL context. Called by the renderer on first draw. */
+  ensureGpuParticleSystem(gl: WebGL2RenderingContext): void {
+    if (this.gpuParticleSystem || this.particleEmitters.size === 0) return;
+    // Pick the preset with the highest maxParticles to size the GPU buffers
+    let maxParticles = 4096;
+    for (const [id, emitter] of this.particleEmitters) {
+      const entity = this.entities.get(id);
+      if (entity?.particleEffect?.name) {
+        const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
+        if (preset && preset.maxParticles > maxParticles) maxParticles = preset.maxParticles;
+      }
+    }
+    this.gpuParticleSystem = new GpuParticleSystem(gl, {
+      maxParticles,
+      emissionRate: 30,
+      emissionSpeed: [0.5, 2],
+      emissionLife: [0.5, 2.0],
+      emissionSize: [0.2, 0.5],
+      gravity: [0, -9.81, 0],
+      forceCpu: false, // Try GPU path; system will auto-fallback if transform feedback unavailable
+    });
+  }
+
   /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
   renderParticles(renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }): number {
     if (this.particleEmitters.size === 0) return 0;
@@ -655,12 +669,6 @@ export class PlaySession {
       if (emitter.particles.length > 0) {
         calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
       }
-    }
-    // If GPU particle system is available and initialized, update it (renderer will handle GPU simulation)
-    if (this.gpuParticleSystem) {
-      // Note: The GPU system is initialized with forceCpu:true, so it won't actually simulate on GPU yet.
-      // The renderer should upgrade it to GPU mode if WebGL context is available.
-      // This is a placeholder for future GPU integration.
     }
     return calls;
   }

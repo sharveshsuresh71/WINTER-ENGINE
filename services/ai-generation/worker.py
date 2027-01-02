@@ -48,6 +48,10 @@ HUNYUAN3D_DEVICE = os.environ.get("HUNYUAN3D_DEVICE", "cpu")  # "cpu" or "cuda"
 HUNYUAN3D_DTYPE = os.environ.get("HUNYUAN3D_DTYPE", "float32")  # "float32" or "float16"
 HUNYUAN3D_MAX_VRAM_GB = float(os.environ.get("HUNYUAN3D_MAX_VRAM_GB", "8"))  # Max VRAM in GB
 
+# Module-level cache for the Hunyuan3D pipeline class
+_HUNYUAN3D_CLS = None
+_HUNYUAN3D_LOAD_MSG = ""
+
 def _check_vram_available(device: str, max_vram_gb: float) -> bool:
     """Check if sufficient VRAM is available on the target device."""
     if device == "cpu":
@@ -65,6 +69,8 @@ def _try_load_hunyuan3d() -> tuple[bool, str]:
     """Try to import real Hunyuan3D-2 from the extracted zip.
     Returns (success: bool, message: str)
     """
+    global _HUNYUAN3D_CLS, _HUNYUAN3D_LOAD_MSG
+    
     if not os.path.exists(HUNYUAN3D_ROOT):
         return False, f"Hunyuan3D root not found: {HUNYUAN3D_ROOT}"
     
@@ -95,12 +101,15 @@ def _try_load_hunyuan3d() -> tuple[bool, str]:
         found = False
         for p in alt_paths:
             if os.path.exists(p):
-                return False, f"Model weights not found at {p} (checked alternatives: {alt_paths})"
-        return False, f"Model weights not found at {model_path} (checked alternatives: {alt_paths})"
+                found = True
+                break
+        if not found:
+            return False, f"Model weights not found at {model_path} (checked alternatives: {alt_paths})"
     
     try:
         sys.path.insert(0, HUNYUAN3D_ROOT)
         from hy3dgen.shapegen import Hunyuan3DDiTPipeline  # type: ignore
+        _HUNYUAN3D_CLS = Hunyuan3DDiTPipeline
         return True, "Hunyuan3D loaded successfully"
     except Exception as e:
         return False, f"Failed to load Hunyuan3D: {e}"
@@ -117,10 +126,9 @@ def _verify_hunyuan3d_model() -> tuple[bool, str]:
     
     try:
         import torch
-        from hy3dgen.shapegen import Hunyuan3DDiTPipeline  # type: ignore
         
         # Try to initialize the pipeline
-        gen = Hunyuan3DDiTPipeline.from_pretrained(
+        gen = _HUNYUAN3D_CLS.from_pretrained(
             "tencent/Hunyuan3D-2", 
             device=HUNYUAN3D_DEVICE, 
             dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
@@ -706,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
                 from PIL import Image
                 
                 # Load the pipeline
-                gen = HUNYUAN3D_CLS.from_pretrained(
+                gen = _HUNYUAN3D_CLS.from_pretrained(
                     "tencent/Hunyuan3D-2", 
                     device=HUNYUAN3D_DEVICE, 
                     dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
@@ -765,50 +773,35 @@ class Handler(BaseHTTPRequestHandler):
                         "fallback_reason": f"Hunyuan3D failed, fell back to procedural: {exc}",
                     })
                     return
-            else:
-                # Lite procedural generation
-                shape = _parse_prompt_shape(prompt)
-                positions, normals, indices = _build_mesh(shape, prompt)
-                
-                # Validate procedural mesh
-                if not self._validate_procedural_mesh(positions, normals, indices):
-                    raise RuntimeError("Procedural mesh failed validation")
-                
-                glb = _make_glb(positions, normals, indices)
-                with open(out_path, "wb") as f:
-                    f.write(glb)
-                mode = "lite"
+                except Exception as exc2:
+                    self._send_json({"ok": False, "error": f"Hunyuan3D failed and procedural fallback failed: {exc}; fallback: {exc2}"}, status=500)
+                    return
+        else:
+            # Lite procedural generation
+            shape = _parse_prompt_shape(prompt)
+            positions, normals, indices = _build_mesh(shape, prompt)
             
-            # Final validation of output file
-            if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
-                raise RuntimeError("Generated GLB file is empty or missing")
+            # Validate procedural mesh
+            if not self._validate_procedural_mesh(positions, normals, indices):
+                raise RuntimeError("Procedural mesh failed validation")
             
-            self._send_json({
-                "ok": True,
-                "asset": out_path,
-                "prompt": prompt,
-                "mode": mode,
-                "hunyuan3d": mode == "hunyuan",
-                "fallback_reason": fallback_reason,
-            })
-        except Exception as exc:
-            # Last resort fallback
-            try:
-                shape = _parse_prompt_shape(prompt)
-                positions, normals, indices = _build_mesh(shape, prompt)
-                glb = _make_glb(positions, normals, indices)
-                with open(out_path, "wb") as f:
-                    f.write(glb)
-                self._send_json({
-                    "ok": True,
-                    "asset": out_path,
-                    "prompt": prompt,
-                    "mode": "lite",
-                    "hunyuan3d": False,
-                    "fallback_reason": f"All generation methods failed, using basic procedural: {exc}",
-                })
-            except Exception as exc2:
-                self._send_json({"ok": False, "error": f"All generation methods failed: {exc}; final fallback failed: {exc2}"}, status=500)
+            glb = _make_glb(positions, normals, indices)
+            with open(out_path, "wb") as f:
+                f.write(glb)
+            mode = "lite"
+        
+        # Final validation of output file
+        if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+            raise RuntimeError("Generated GLB file is empty or missing")
+        
+        self._send_json({
+            "ok": True,
+            "asset": out_path,
+            "prompt": prompt,
+            "mode": mode,
+            "hunyuan3d": mode == "hunyuan",
+            "fallback_reason": fallback_reason,
+        })
 
     # ---- Mesh Validation --------------------------------------------------------------------------
     def _validate_mesh(self, mesh) -> bool:

@@ -6,7 +6,7 @@
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "./registry.js";
 import { ToolRegistry as ToolRegistryClass } from "./registry.js";
-import { router, createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState } from "../../desktop-electron/backend/ai-tool-router.js";
+import { router, createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState } from "../../../desktop-electron/backend/ai-tool-router.js";
 
 export interface AgentConfig {
   maxRetries: number;
@@ -60,15 +60,6 @@ export interface AgentResult {
   };
 }
 
-export interface AgentConfig {
-  maxRetries: number;
-  retryDelayMs: number;
-  maxStepsPerSession: number;
-  stepTimeoutMs: number;
-  verifyAfterEachStep: boolean;
-  autoApproveReadOnly: boolean;
-}
-
 /**
  * Main Agent class that orchestrates the AI agent loop
  */
@@ -83,7 +74,7 @@ export class Agent {
     this.client = {
       id: "agent",
       scopes: ["read", "write"],
-      autoApprove: true // Agent auto-approves its own steps
+      autoApprove: false // Agent does NOT auto-approve its own write steps; approval required
     };
     this.config = {
       maxRetries: 3,
@@ -113,22 +104,178 @@ export class Agent {
       errors: []
     };
 
-    // Build initial plan from task
-    const plan = router.buildPlan(task);
+    // Build initial plan from task with argument filling
+    const plan = await this.buildPlanWithArgs(task);
     
     // Execute the plan
     return await this.executePlan(sessionId, plan);
   }
 
   /**
+   * Build an execution plan with filled tool arguments based on the task.
+   * Uses the router's buildPlan for tool selection, then fills arguments
+   * using the tool schemas and task context.
+   */
+  private async buildPlanWithArgs(task: string): Promise<{ task: string; plan: Array<{ step: number; tool: string; reason: string; args: Record<string, unknown> }> }> {
+    const basePlan = router.buildPlan(task);
+    
+    // Fill in arguments for each step based on tool schemas and task
+    const filledPlan = await Promise.all(basePlan.plan.map(async (p, i) => {
+      const tool = this.registry.def(p.tool);
+      let args: Record<string, unknown> = {};
+      
+      if (tool) {
+        const schema = tool.input_schema as any;
+        if (schema && schema.properties) {
+          // Fill arguments based on tool type and task context
+          args = this.fillToolArgs(tool.name, task, schema);
+        }
+      }
+      
+      return {
+        step: i + 1,
+        tool: p.tool,
+        reason: p.reason,
+        args
+      };
+    }));
+
+    return { task: basePlan.task, plan: filledPlan };
+  }
+
+  /**
+   * Fill tool arguments based on tool name, task context, and schema.
+   * This is a basic heuristic - in production, a model would generate these.
+   */
+  private fillToolArgs(toolName: string, task: string, schema: any): Record<string, unknown> {
+    const lower = task.toLowerCase();
+    const args: Record<string, unknown> = {};
+    const props = schema.properties || {};
+    const required = schema.required || [];
+
+    // Extract common parameters from task
+    const positionMatch = task.match(/position[:\s]*\[?(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\s*,\s*(-?\d+\.?\d*)\]?/i);
+    const position = positionMatch ? [parseFloat(positionMatch[1]), parseFloat(positionMatch[2]), parseFloat(positionMatch[3])] : [0, 0, 0];
+    
+    const nameMatch = task.match(/(?:create|name)[:\s]*["']?([a-zA-Z0-9_\-]+)["']?/i);
+    const entityName = nameMatch ? nameMatch[1] : "entity";
+
+    switch (toolName) {
+      case "inspect_project":
+        // No required args
+        break;
+        
+      case "create_entity":
+        if ("name" in props) args.name = entityName;
+        if ("type" in props) args.type = "object";
+        if ("position" in props && !("name" in props)) args.position = position;
+        break;
+        
+      case "set_transform":
+        if ("id" in props) args.id = 1; // Will be filled from previous step result
+        if ("position" in props) args.position = position;
+        if ("rotation" in props) args.rotation = [0, 0, 0, 1];
+        if ("scale" in props) args.scale = [1, 1, 1];
+        break;
+        
+      case "set_component":
+        if ("entity_id" in props) args.entity_id = 1;
+        if ("component" in props) {
+          if (lower.includes("character") || lower.includes("player") || lower.includes("hero")) {
+            args.component = "character";
+            args.config = { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 };
+          } else if (lower.includes("enemy") || lower.includes("monster")) {
+            args.component = "enemy";
+            args.config = { radius: 0.4, halfHeight: 0.9, patrolRadius: 6, damage: 10 };
+          } else if (lower.includes("terrain") || lower.includes("ground")) {
+            args.component = "terrain";
+            args.config = { size: [100, 100], resolution: 65, height: 10 };
+          } else if (lower.includes("light") || lower.includes("torch")) {
+            args.component = "light";
+            args.config = { type: "point", color: [1, 0.9, 0.8], intensity: 2.0, range: 10 };
+          } else {
+            args.component = "mesh";
+            args.config = { path: "models/cube.glb" };
+          }
+        }
+        break;
+        
+      case "add_terrain":
+        if ("size" in props) args.size = [100, 100];
+        if ("resolution" in props) args.resolution = 65;
+        if ("height" in props) args.height = 10;
+        break;
+        
+      case "save_scene":
+        if ("scene" in props) args.scene = "scenes/main.scene.json";
+        break;
+        
+      case "run_build":
+        if ("target" in props) args.target = "browser";
+        break;
+        
+      case "generate_3d_model":
+        if ("prompt" in props) args.prompt = task;
+        if ("output_dir" in props) args.output_dir = "assets/generated";
+        break;
+        
+      case "generate_texture":
+        if ("prompt" in props) args.prompt = task;
+        if ("output_dir" in props) args.output_dir = "assets/generated";
+        break;
+        
+      case "create_game_from_story":
+        if ("story" in props) args.story = task;
+        if ("output_dir" in props) args.output_dir = "projects/generated";
+        break;
+        
+      case "inspect_scene":
+        if ("scene" in props) args.scene = "scenes/main.scene.json";
+        break;
+        
+      case "get_diagnostics":
+        // No required args
+        break;
+        
+      default:
+        // For unknown tools, fill required fields with defaults
+        for (const req of required) {
+          if (req in props) {
+            const propType = props[req].type;
+            switch (propType) {
+              case "string":
+                args[req] = "";
+                break;
+              case "number":
+                args[req] = 0;
+                break;
+              case "boolean":
+                args[req] = false;
+                break;
+              case "array":
+                args[req] = [];
+                break;
+              case "object":
+                args[req] = {};
+                break;
+            }
+          }
+        }
+        break;
+    }
+
+    return args;
+  }
+
+  /**
    * Execute a plan step by step with retries and verification
    */
-  private async executePlan(sessionId: string, plan: { task: string; plan: Array<{ step: number; tool: string; reason: string }> }): Promise<AgentResult> {
+  private async executePlan(sessionId: string, plan: { task: string; plan: Array<{ step: number; tool: string; reason: string; args: Record<string, unknown> }> }): Promise<AgentResult> {
     const context = this.context!;
     const steps = plan.plan.map((p, i) => ({
       stepNumber: i + 1,
       tool: p.tool,
-      args: {}, // Will be filled by the planner
+      args: p.args,
       status: "pending" as const,
       attempts: 0,
       startedAt: Date.now(),
@@ -158,6 +305,18 @@ export class Agent {
         break;
       }
 
+      // If this step created an entity, update subsequent steps with the entity ID
+      if (step.tool === "create_entity" && step.result && step.result.id) {
+        const entityId = step.result.id;
+        // Update subsequent steps that reference this entity
+        for (let j = i + 1; j < steps.length; j++) {
+          if (steps[j].args.entity_id === 1 || steps[j].args.id === 1) {
+            steps[j].args.entity_id = entityId;
+            steps[j].args.id = entityId;
+          }
+        }
+      }
+
       // Verify step if enabled
       if (this.config.verifyAfterEachStep) {
         const verification = await this.verifyStep(step, context);
@@ -176,8 +335,9 @@ export class Agent {
             break;
           }
         }
-      context.status = "completed";
+      }
     }
+    context.status = "completed";
 
     // Final verification
     const finalVerification = await this.finalVerification();
@@ -201,7 +361,7 @@ export class Agent {
 
       try {
         // Execute the step
-        const result = await router.executeStep(this.context!.sessionId, step.tool, step.args, true);
+        const result = await router.executeStep(this.context!.sessionId, step.tool, step.args, false);
         
         if (result.status === "completed") {
           step.status = "completed";
@@ -209,13 +369,19 @@ export class Agent {
           step.completedAt = Date.now();
           return { success: true };
         } else if (result.status === "pending_approval") {
-          // Auto-approve for agent
-          const approved = await router.approveStep(this.context!.sessionId, step.stepNumber);
-          if (!approved.ok) {
-            throw new Error(`Approval failed: ${approved.message}`);
+          // For agent-initiated steps, we don't auto-approve write tools
+          // Read-only tools can be auto-approved
+          const tool = this.registry.def(step.tool);
+          if (tool && tool.kind === "read" && this.config.autoApproveReadOnly) {
+            const approved = await router.approveStep(this.context!.sessionId, step.stepNumber);
+            if (!approved.ok) {
+              throw new Error(`Approval failed: ${approved.message}`);
+            }
+            // Re-execute after approval
+            continue;
+          } else {
+            throw new Error(`Tool "${step.tool}" requires user approval`);
           }
-          // Re-execute after approval
-          continue;
         } else {
           throw new Error(result.error || "Step failed");
         }
@@ -329,7 +495,7 @@ export async function createGameFromStory(registry: ToolRegistry, story: string,
   3. Verifying the scene loads without errors
   4. Checking that the player can move and camera follows`;
   
-  const result = await new Agent({}).start(task, ".");
+  const result = await agent.start(task, projectRoot);
   return { success: result.success, error: result.errors.map(e => e.error).join("; ") };
 }
 

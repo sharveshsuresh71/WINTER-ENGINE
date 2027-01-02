@@ -95,3 +95,6 @@ export { bakeNavigationFromScene, collectNavigationGeometry } from './scene-bake
 export type { NavigationSourceMesh, BakedNavigationGeometry } from './scene-bake.js';
 export { NavigationAgent } from './navigation-agent.js';
 export type { NavigationAgentOptions, NavigationAgentState, NavigationObstacle } from './navigation-agent.js';
+
+// Validation and authoring tools
+export * from './validation.js';
