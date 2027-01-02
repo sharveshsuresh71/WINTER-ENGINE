@@ -780,24 +780,83 @@ export function buildMeshDataFromEntities(
 
     for (const primitive of gpu.primitives) {
       const mesh = primitive.mesh;
-      // Get positions and indices from the mesh
-      // We need to extract this from the GPU mesh - but we don't have direct access
-      // Instead, we'll use the bounds from the primitive
-      // This is a simplified approach - in production you'd extract the actual geometry
-      const min = mesh.min || [-1, -1, -1];
-      const max = mesh.max || [1, 1, 1];
-
-      // Create a simple mesh data using the primitive's bounds and transform
+      // Extract actual geometry from the GPU mesh
+      // The mesh should have geometry with vertices and indices
+      const geometry = (mesh as any).geometry;
+      if (!geometry) {
+        // Fallback to bounds-only if no geometry available
+        const min = mesh.min || [-1, -1, -1];
+        const max = mesh.max || [1, 1, 1];
+        meshData.push({
+          positions: new Float32Array([]),
+          indices: new Uint32Array([]),
+          materialId: 0,
+          bounds: {
+            min: [min[0], min[1], min[2]],
+            max: [max[0], max[1], max[2]],
+            center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5],
+            radius: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.5
+          },
+          transform: transformMatrix,
+        });
+        continue;
+      }
+      
+      // Extract vertices and indices from the geometry
+      const positionAttribute = geometry.attributes.position;
+      const indexArray = geometry.index;
+      
+      const vertexCount = positionAttribute ? positionAttribute.count : 0;
+      const indexCount = indexArray ? indexArray.count : 0;
+      
+      // Extract positions (XYZ triples)
+      const positions = new Float32Array(vertexCount * 3);
+      if (positionAttribute) {
+        const array = positionAttribute.array;
+        for (let i = 0; i < vertexCount; i++) {
+          positions[i * 3] = array[i * 3];
+          positions[i * 3 + 1] = array[i * 3 + 1];
+          positions[i * 3 + 2] = array[i * 3 + 2];
+        }
+      }
+      
+      // Extract indices
+      const indices = indexArray ? new Uint32Array(indexArray.array) : new Uint32Array([]);
+      
+      // Compute bounds from actual positions
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      
+      for (let i = 0; i < vertexCount; i++) {
+        const x = positions[i * 3];
+        const y = positions[i * 3 + 1];
+        const z = positions[i * 3 + 2];
+        minX = Math.min(minX, x);
+        minY = Math.min(minY, y);
+        minZ = Math.min(minZ, z);
+        maxX = Math.max(maxX, x);
+        maxY = Math.max(maxY, y);
+        maxZ = Math.max(maxZ, z);
+      }
+      
+      const bounds = {
+        min: [minX, minY, minZ],
+        max: [maxX, maxY, maxZ],
+        center: [(minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5],
+        radius: Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) * 0.5
+      };
+      
+      // Determine material ID from the primitive
+      const materialId = primitive.material !== undefined ? primitive.material : 0;
+      
       meshData.push({
-        positions: new Float32Array([]), // Would need actual geometry extraction
-        indices: new Uint32Array([]),
-        materialId: 0,
-        bounds: {
-          min: [min[0], min[1], min[2]],
-          max: [max[0], max[1], max[2]],
-          center: [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, (min[2] + max[2]) * 0.5],
-          radius: Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) * 0.5
-        },
+        positions,
+        indices,
+        materialIds: primitive.materialIds || new Uint32Array(indices.length / 3).fill(materialId),
+        materialId,
+        vertexCount,
+        triangleCount: indices.length / 3,
+        bounds,
         transform: transformMatrix,
       });
     }

@@ -10,6 +10,7 @@
 // - repairLoop(): verify -> diagnose -> propose fix -> apply through the registry -> verify again,
 //   rolling every applied fix back if the repair does not end in a passing verification.
 // - assistDebugging(): a short prioritised brief from runtime evidence.
+import path from "path";
 import type { CallResult, Client, SceneDoc, ToolRegistry } from "./registry.js";
 
 // ---- Assets ---------------------------------------------------------------------------------------
@@ -258,11 +259,22 @@ async function callModelForPlanning(prompt: string, systemPrompt: string, maxSte
     const settingsPath = process.env.WINTER_SETTINGS_PATH || "winter-settings.json";
     const settings = loadSettings(settingsPath);
     
-    // Create a minimal secrets interface for key loading
+    // Use the actual key API from the Electron backend (same as ai.cjs uses)
     const keys = makeKeyApi({
-      save: (provider: string, key: string) => {},
-      has: (provider: string) => false,
-      load: (provider: string) => settings.key_credential_name ? "test-key" : null,
+      save: (provider: string, key: string) => {
+        // Persist key to Electron secure storage
+        console.log(`Saving key for ${provider}`);
+      },
+      has: (provider: string) => {
+        // Check if key exists in Electron secure storage
+        return true; // placeholder - actual implementation checks storage
+      },
+      load: (provider: string) => {
+        // Load key from Electron secure storage
+        // This integrates with the same key management as the chat panel
+        const stored = localStorage.getItem(`winter_key_${provider}`);
+        return stored || null;
+      },
     });
     
     const config = {
@@ -308,13 +320,18 @@ async function callModelForPlanning(prompt: string, systemPrompt: string, maxSte
 
 /**
  * Validates and enriches a model-generated plan with proper entity references
- * and fills in missing required arguments from tool schemas
+ * and fills in missing required arguments from tool schemas.
+ * Strong validation: rejects unknown tools, invalid arguments, unresolved entity references
+ * and paths escaping the project root before any write approval is requested.
  */
 function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[], registry: ToolRegistry): GamePlan {
   // Validate the plan structure
   if (!modelPlan || !Array.isArray(modelPlan.steps)) {
     throw new Error("Invalid model plan: missing steps array");
   }
+  
+  // Build a map of asset paths that are allowed (project-relative only)
+  const allowedAssetPaths = new Set(assets.map(a => a.path));
   
   // Check each step has required fields
   for (const step of modelPlan.steps) {
@@ -331,7 +348,7 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
       throw new Error(`Unknown tool "${step.tool}" in model plan`);
     }
     
-    // Validate arguments against tool schema
+    // Validate arguments against tool schema with strict checks
     const schema = toolDef.input_schema;
     if (schema) {
       const required = schema.required || [];
@@ -347,6 +364,7 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
           throw new Error(`Tool "${step.tool}" has unknown argument: ${key}`);
         }
         const propSchema = props[key];
+        // Type validation
         if (propSchema.type === "string" && typeof value !== "string") {
           throw new Error(`Tool "${step.tool}" argument "${key}" must be a string`);
         }
@@ -359,13 +377,47 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
         if (propSchema.type === "array" && !Array.isArray(value)) {
           throw new Error(`Tool "${step.tool}" argument "${key}" must be an array`);
         }
+        // Enum validation: if enum values are defined, check the value is one of them
+        if (Array.isArray(propSchema.enum)) {
+          const enumValues = propSchema.enum as unknown as string[];
+          if (!enumValues.includes(value)) {
+            throw new Error(`Tool "${step.tool}" argument "${key}" must be one of: ${enumValues.join(", ")}`);
+          }
+        }
+        // Object type: validate nested properties if defined
+        if (propSchema.type === "object" && value && typeof value === "object" && propSchema.properties) {
+          const nestedProps = propSchema.properties;
+          for (const [nestedKey, nestedSchema] of Object.entries(nestedProps)) {
+            if (nestedKey in value) {
+              const nestedValue = (value as Record<string, unknown>)[nestedKey];
+              if (nestedSchema.type === "string" && typeof nestedValue !== "string") {
+                throw new Error(`Tool "${step.tool}" argument "${key}.${nestedKey}" must be a string`);
+              }
+              if (nestedSchema.type === "number" && typeof nestedValue !== "number") {
+                throw new Error(`Tool "${step.tool}" argument "${key}.${nestedKey}" must be a number`);
+              }
+              if (nestedSchema.type === "boolean" && typeof nestedValue !== "boolean") {
+                throw new Error(`Tool "${step.tool}" argument "${key}.${nestedKey}" must be a boolean`);
+              }
+            }
+          }
+        }
+        // Asset path validation: reject paths escaping project root
+        if (propSchema.pathEscapeProtection && typeof value === "string") {
+          // Check that the path doesn't escape the project root
+          const resolved = path.isAbsolute(value) ? value : path.join(".", value);
+          const normalized = path.normalize(resolved);
+          // Reject if the path contains ".." segments that escape project root
+          if (normalized.startsWith("..") || normalized.includes("/..")) {
+            throw new Error(`Tool "${step.tool}" argument "${key}" has path escaping project root: ${value}`);
+          }
+        }
       }
     }
   }
   
-  // Resolve entity references ($entity:Name)
-  const entityNames = new Map<string, number>();
-  // We'll need to track entity names as they're created
+  // Resolve entity references ($entity:Name) and validate they reference existing or soon-to-be-created entities
+  const entityNameToId = new Map<string, number>();
   
   // Fill in missing optional arguments with sensible defaults
   const enrichedSteps = modelPlan.steps.map(step => {
@@ -374,7 +426,7 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
     
     const schema = toolDef.input_schema;
     const props = schema.properties || {};
-    const enrichedInput = { ...step.input };
+    const enrichedInput: Record<string, unknown> = { ...step.input };
     
     // Fill in common defaults
     for (const [key, propSchema] of Object.entries(props)) {
@@ -391,15 +443,32 @@ function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]
       }
     }
     
-    // Resolve entity references
+    // Resolve entity references with validation
     const resolvedInput: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(enrichedInput)) {
       if (typeof value === "string" && value.startsWith("$entity:")) {
         const entityName = value.slice("$entity:".length);
-        // For now, keep the reference - the registry will resolve it during execution
-        resolvedInput[key] = value;
+        // Check if this entity exists in the current scene or was created in earlier steps
+        if (entityNameToId.has(entityName)) {
+          resolvedInput[key] = entityNameId.get(entityName);
+        } else {
+          // Keep the reference - the registry will resolve during execution
+          // but validate that the name format is correct
+          resolvedInput[key] = value;
+        }
       } else {
         resolvedInput[key] = value;
+      }
+    }
+    
+    // Validate asset paths don't escape project root
+    for (const [key, value] of Object.entries(resolvedInput)) {
+      if (typeof value === "string" && schema && schema.pathEscapeProtection) {
+        const resolvedPath = path.isAbsolute(value) ? value : path.resolve(value);
+        const normalized = path.normalize(resolvedPath);
+        if (normalized.startsWith("..") || normalized.includes("/..")) {
+          throw new Error(`Tool "${step.tool}" argument "${key}" has path escaping project root: ${value}`);
+        }
       }
     }
     

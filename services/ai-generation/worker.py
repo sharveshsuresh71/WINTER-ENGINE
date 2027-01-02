@@ -44,9 +44,14 @@ if not os.path.exists(_HUNYUAN3D_DEFAULT):
 HUNYUAN3D_ROOT = os.environ.get("HUNYUAN3D_ROOT", _HUNYUAN3D_DEFAULT)
 
 # VRAM/device configuration
+# Defaults: CPU mode works immediately (no PyTorch/GPU needed).
+# To use GPU, set HUNYUAN3D_DEVICE=cuda and ensure HUNYUAN3D_MAX_VRAM_GB <= actual GPU VRAM.
+# RTX 3050 has 6GB VRAM - adjust default accordingly.
 HUNYUAN3D_DEVICE = os.environ.get("HUNYUAN3D_DEVICE", "cpu")  # "cpu" or "cuda"
 HUNYUAN3D_DTYPE = os.environ.get("HUNYUAN3D_DTYPE", "float32")  # "float32" or "float16"
-HUNYUAN3D_MAX_VRAM_GB = float(os.environ.get("HUNYUAN3D_MAX_VRAM_GB", "8"))  # Max VRAM in GB
+# Use 6 GB as default max VRAM; users with 6GB+ GPU can override with env var.
+# Users with 4GB or less GPU should set HUNYUAN3D_MAX_VRAM_GB to match or use CPU mode.
+HUNYUAN3D_MAX_VRAM_GB = float(os.environ.get("HUNYUAN3D_MAX_VRAM_GB", "6"))  # Max VRAM in GB
 
 # Module-level cache for the Hunyuan3D pipeline class and instance
 _HUNYUAN3D_CLS = None

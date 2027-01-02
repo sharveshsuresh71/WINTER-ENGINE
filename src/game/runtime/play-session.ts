@@ -578,7 +578,9 @@ export class PlaySession {
             const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
             if (preset) {
               // Time-based emission: accumulate fractional particles per frame
-              const emitterId = entity.particleEffect.name;
+              // Use entity ID as the accumulator key, not effect name
+              // This ensures separate entities with the same effect have independent emission state
+              const emitterId = id;
               const particlesPerSecond = preset.rate;
               const particlesThisFrame = particlesPerSecond * step;
               
