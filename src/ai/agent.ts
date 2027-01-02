@@ -6,7 +6,7 @@
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "./registry.js";
 import { ToolRegistry as ToolRegistryClass } from "./registry.js";
-import { router, createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState } from "../../../desktop-electron/backend/ai-tool-router.js";
+import { router, createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState } from "../../desktop-electron/backend/ai-tool-router.js";
 
 export interface AgentConfig {
   maxRetries: number;
@@ -145,7 +145,7 @@ export class Agent {
 
   /**
    * Fill tool arguments based on tool name, task context, and schema.
-   * This is a basic heuristic - in production, a model would generate these.
+   * Validates required arguments against the schema before returning.
    */
   private fillToolArgs(toolName: string, task: string, schema: any): Record<string, unknown> {
     const lower = task.toLowerCase();
@@ -160,109 +160,207 @@ export class Agent {
     const nameMatch = task.match(/(?:create|name)[:\s]*["']?([a-zA-Z0-9_\-]+)["']?/i);
     const entityName = nameMatch ? nameMatch[1] : "entity";
 
+    // Track which required args we've filled
+    const filledRequired = new Set<string>();
+
     switch (toolName) {
       case "inspect_project":
+      case "list_scenes":
+      case "get_diagnostics":
+      case "inspect_assets":
+      case "inspect_assets_alias":
+      case "get_diagnostics_alias":
+      case "list_tools":
         // No required args
         break;
         
+      case "read_project_file":
+        if ("path" in props) { args.path = ""; filledRequired.add("path"); }
+        break;
+        
+      case "write_project_file":
+        if ("files" in props) { args.files = []; filledRequired.add("files"); }
+        break;
+        
+      case "inspect_scene":
+      case "validate_scene":
+      case "check_missing_assets":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        break;
+        
+      case "find_entities":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("query" in props) { args.query = ""; filledRequired.add("query"); }
+        break;
+        
+      case "inspect_entity":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        // id or name is required but we don't know which yet
+        break;
+        
       case "create_entity":
-        if ("name" in props) args.name = entityName;
-        if ("type" in props) args.type = "object";
-        if ("position" in props && !("name" in props)) args.position = position;
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("name" in props) { args.name = entityName; filledRequired.add("name"); }
+        if ("type" in props) { args.type = "object"; }
+        if ("parent" in props) { args.parent = null; }
+        break;
+        
+      case "delete_entity":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("id" in props) { args.id = 1; filledRequired.add("id"); }
+        if ("recursive" in props) { args.recursive = false; }
+        break;
+        
+      case "rename_entity":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("id" in props) { args.id = 1; filledRequired.add("id"); }
+        if ("name" in props) { args.name = entityName; filledRequired.add("name"); }
+        break;
+        
+      case "duplicate_entity":
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("id" in props) { args.id = 1; filledRequired.add("id"); }
+        if ("name" in props) { args.name = entityName; }
         break;
         
       case "set_transform":
-        if ("id" in props) args.id = 1; // Will be filled from previous step result
-        if ("position" in props) args.position = position;
-        if ("rotation" in props) args.rotation = [0, 0, 0, 1];
-        if ("scale" in props) args.scale = [1, 1, 1];
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("id" in props) { args.id = 1; filledRequired.add("id"); } // Will be updated from previous step result
+        if ("position" in props) { args.position = position; }
+        if ("rotation" in props) { args.rotation = [0, 0, 0, 1]; }
+        if ("scale" in props) { args.scale = [1, 1, 1]; }
         break;
         
       case "set_component":
-        if ("entity_id" in props) args.entity_id = 1;
-        if ("component" in props) {
-          if (lower.includes("character") || lower.includes("player") || lower.includes("hero")) {
-            args.component = "character";
-            args.config = { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 };
-          } else if (lower.includes("enemy") || lower.includes("monster")) {
-            args.component = "enemy";
-            args.config = { radius: 0.4, halfHeight: 0.9, patrolRadius: 6, damage: 10 };
-          } else if (lower.includes("terrain") || lower.includes("ground")) {
-            args.component = "terrain";
-            args.config = { size: [100, 100], resolution: 65, height: 10 };
-          } else if (lower.includes("light") || lower.includes("torch")) {
-            args.component = "light";
-            args.config = { type: "point", color: [1, 0.9, 0.8], intensity: 2.0, range: 10 };
-          } else {
-            args.component = "mesh";
-            args.config = { path: "models/cube.glb" };
-          }
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("id" in props) { args.id = 1; filledRequired.add("id"); }
+        if ("component" in props) { filledRequired.add("component"); }
+        if ("value" in props) { args.value = {}; }
+        
+        // Heuristic component selection based on task
+        if (lower.includes("character") || lower.includes("player") || lower.includes("hero")) {
+          args.component = "character";
+          args.value = { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 };
+        } else if (lower.includes("enemy") || lower.includes("monster")) {
+          args.component = "enemy";
+          args.value = { radius: 0.4, halfHeight: 0.9, patrolRadius: 6, damage: 10 };
+        } else if (lower.includes("terrain") || lower.includes("ground")) {
+          args.component = "terrain";
+          args.value = { size: [100, 100], resolution: 65, height: 10 };
+        } else if (lower.includes("light") || lower.includes("torch")) {
+          args.component = "light";
+          args.value = { type: "point", color: [1, 0.9, 0.8], intensity: 2.0, range: 10 };
+        } else {
+          args.component = "mesh";
+          args.value = { path: "models/cube.glb" };
         }
         break;
         
       case "add_terrain":
-        if ("size" in props) args.size = [100, 100];
-        if ("resolution" in props) args.resolution = 65;
-        if ("height" in props) args.height = 10;
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("name" in props) { args.name = "terrain"; filledRequired.add("name"); }
+        if ("size" in props) { args.size = [100, 100]; }
+        if ("resolution" in props) { args.resolution = 65; }
+        if ("height" in props) { args.height = 10; }
+        if ("seed" in props) { args.seed = 42; }
         break;
         
       case "save_scene":
-        if ("scene" in props) args.scene = "scenes/main.scene.json";
+        if ("scene" in props) { args.scene = "scenes/main.scene.json"; filledRequired.add("scene"); }
+        if ("data" in props) { args.data = {}; filledRequired.add("data"); }
         break;
         
       case "run_build":
-        if ("target" in props) args.target = "browser";
+        if ("target" in props) { args.target = "browser"; }
+        break;
+        
+      case "run_tests":
+        if ("testFile" in props) { args.testFile = ""; filledRequired.add("testFile"); }
         break;
         
       case "generate_3d_model":
-        if ("prompt" in props) args.prompt = task;
-        if ("output_dir" in props) args.output_dir = "assets/generated";
+        if ("prompt" in props) { args.prompt = task; filledRequired.add("prompt"); }
+        if ("output_path" in props) { args.output_path = "assets/generated/model.glb"; }
+        if ("image_path" in props) { args.image_path = ""; }
         break;
         
       case "generate_texture":
-        if ("prompt" in props) args.prompt = task;
-        if ("output_dir" in props) args.output_dir = "assets/generated";
+        if ("prompt" in props) { args.prompt = task; filledRequired.add("prompt"); }
+        if ("output_path" in props) { args.output_path = "assets/generated/texture.png"; }
+        if ("model_path" in props) { args.model_path = ""; }
         break;
         
       case "create_game_from_story":
-        if ("story" in props) args.story = task;
-        if ("output_dir" in props) args.output_dir = "projects/generated";
+        if ("story" in props) { args.story = task; filledRequired.add("story"); }
+        if ("output_dir" in props) { args.output_dir = "projects/generated"; }
         break;
         
-      case "inspect_scene":
-        if ("scene" in props) args.scene = "scenes/main.scene.json";
+      case "modify_project_config":
+        if ("patch" in props) { args.patch = {}; filledRequired.add("patch"); }
         break;
         
-      case "get_diagnostics":
-        // No required args
+      case "overwrite_asset":
+        if ("path" in props) { args.path = ""; filledRequired.add("path"); }
+        if ("content" in props) { args.content = ""; filledRequired.add("content"); }
+        if ("encoding" in props) { args.encoding = "utf-8"; }
         break;
         
       default:
-        // For unknown tools, fill required fields with defaults
+        // For unknown tools, fill required fields with appropriate defaults based on type
         for (const req of required) {
           if (req in props) {
             const propType = props[req].type;
+            const propSchema = props[req];
             switch (propType) {
               case "string":
-                args[req] = "";
+                args[req] = propSchema.default ?? "";
                 break;
               case "number":
-                args[req] = 0;
+                args[req] = propSchema.default ?? 0;
                 break;
               case "boolean":
-                args[req] = false;
+                args[req] = propSchema.default ?? false;
                 break;
               case "array":
-                args[req] = [];
+                args[req] = propSchema.default ?? [];
                 break;
               case "object":
-                args[req] = {};
+                args[req] = propSchema.default ?? {};
                 break;
             }
+            filledRequired.add(req);
           }
         }
         break;
     }
+
+    // Validate all required arguments are filled
+    const missingRequired = required.filter(req => !filledRequired.has(req) && !(req in args));
+    if (missingRequired.length > 0) {
+      throw new Error(`Tool "${toolName}" missing required arguments: ${missingRequired.join(", ")}`);
+    }
+
+    // Validate argument types against schema
+    for (const [key, value] of Object.entries(args)) {
+      if (key in props) {
+        const propSchema = props[key];
+        const expectedType = propSchema.type;
+        if (expectedType === "string" && typeof value !== "string") {
+          throw new Error(`Tool "${toolName}" argument "${key}" must be a string`);
+        }
+        if (expectedType === "number" && typeof value !== "number") {
+          throw new Error(`Tool "${toolName}" argument "${key}" must be a number`);
+        }
+        if (expectedType === "boolean" && typeof value !== "boolean") {
+          throw new Error(`Tool "${toolName}" argument "${key}" must be a boolean`);
+        }
+        if (expectedType === "array" && !Array.isArray(value)) {
+          throw new Error(`Tool "${toolName}" argument "${key}" must be an array`);
+        }
+        if (expectedType === "object" && (typeof value !== "object" || value === null || Array.isArray(value))) {
+          throw new Error(`Tool "${toolName}" argument "${key}" must be an object`);
+        }
+      }
 
     return args;
   }
@@ -367,6 +465,22 @@ export class Agent {
           step.status = "completed";
           step.result = result.result;
           step.completedAt = Date.now();
+          
+          // Update entity ID references for subsequent steps
+          if (step.tool === "create_entity" && step.result && step.result.id) {
+            const entityId = step.result.id;
+            for (let j = context.currentStep + 1; j < context.steps.length; j++) {
+              const subsequentStep = context.steps[j];
+              if (subsequentStep.args.entity_id === 1 || subsequentStep.args.id === 1) {
+                subsequentStep.args.entity_id = entityId;
+                subsequentStep.args.id = entityId;
+                if (subsequentStep.args.scene === undefined && "scene" in this.registry.def(subsequentStep.tool)?.input_schema?.properties) {
+                  subsequentStep.args.scene = "scenes/main.scene.json";
+                }
+              }
+            }
+          }
+          
           return { success: true };
         } else if (result.status === "pending_approval") {
           // For agent-initiated steps, we don't auto-approve write tools
@@ -377,9 +491,10 @@ export class Agent {
             if (!approved.ok) {
               throw new Error(`Approval failed: ${approved.message}`);
             }
-            // Re-execute after approval
+            // Re-execute after approval by continuing the loop (will increment attempts)
             continue;
           } else {
+            // Write tools require explicit user approval - fail the step
             throw new Error(`Tool "${step.tool}" requires user approval`);
           }
         } else {
@@ -403,14 +518,17 @@ export class Agent {
   }
 
   /**
-   * Verify a step's result
+   * Verify a step's result by checking the session state and expected entities
    */
   private async verifyStep(step: AgentStep, context: AgentContext): Promise<{ passed: boolean; details: string[] }> {
     const details: string[] = [];
     
     try {
+      // Build expected entities based on the tool that was executed
+      const expectedEntities = this.getExpectedEntitiesForTool(step.tool, step.result);
+      
       // Verify the step's tool execution
-      const verification = await router.verifyExecution(this.context!.sessionId, []);
+      const verification = await router.verifyExecution(this.context!.sessionId, expectedEntities);
       
       if (!verification.verified) {
         details.push(...(verification.errors || ["Verification failed"]));
@@ -429,6 +547,33 @@ export class Agent {
   }
 
   /**
+   * Get expected entities for a tool to pass to verification
+   */
+  private getExpectedEntitiesForTool(tool: string, result: any): Array<{ name?: string; id?: number }> {
+    const entities: Array<{ name?: string; id?: number }> = [];
+    
+    switch (tool) {
+      case "create_entity":
+        if (result && result.id) {
+          entities.push({ id: result.id, name: result.name });
+        }
+        break;
+      case "set_transform":
+      case "set_component":
+        // These modify existing entities, verification will check the scene state
+        break;
+      case "add_terrain":
+        entities.push({ name: "terrain" });
+        break;
+      case "save_scene":
+        // Scene saved, verification checks scene file exists
+        break;
+    }
+    
+    return entities;
+  }
+
+  /**
    * Attempt to recover from a failed verification
    */
   private async attemptRecovery(step: AgentStep, context: AgentContext, verification: { passed: boolean; details: string[] }): Promise<boolean> {
@@ -444,7 +589,16 @@ export class Agent {
    */
   private async finalVerification(): Promise<{ passed: boolean; details: string[] }> {
     try {
-      const verification = await router.verifyExecution(this.context!.sessionId);
+      // Collect all expected entities from completed steps
+      const expectedEntities: Array<{ name?: string; id?: number }> = [];
+      for (const step of this.context!.steps) {
+        if (step.status === "completed" && step.result) {
+          const entities = this.getExpectedEntitiesForTool(step.tool, step.result);
+          expectedEntities.push(...entities);
+        }
+      }
+      
+      const verification = await router.verifyExecution(this.context!.sessionId, expectedEntities);
       
       if (verification.verified) {
         return { passed: true, details: ["All steps verified successfully"] };

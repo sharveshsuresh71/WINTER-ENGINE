@@ -48,9 +48,10 @@ HUNYUAN3D_DEVICE = os.environ.get("HUNYUAN3D_DEVICE", "cpu")  # "cpu" or "cuda"
 HUNYUAN3D_DTYPE = os.environ.get("HUNYUAN3D_DTYPE", "float32")  # "float32" or "float16"
 HUNYUAN3D_MAX_VRAM_GB = float(os.environ.get("HUNYUAN3D_MAX_VRAM_GB", "8"))  # Max VRAM in GB
 
-# Module-level cache for the Hunyuan3D pipeline class
+# Module-level cache for the Hunyuan3D pipeline class and instance
 _HUNYUAN3D_CLS = None
 _HUNYUAN3D_LOAD_MSG = ""
+_HUNYUAN3D_PIPELINE = None  # Cached pipeline instance
 
 def _check_vram_available(device: str, max_vram_gb: float) -> bool:
     """Check if sufficient VRAM is available on the target device."""
@@ -89,7 +90,7 @@ def _try_load_hunyuan3d() -> tuple[bool, str]:
     if not _check_vram_available(device, HUNYUAN3D_MAX_VRAM_GB):
         return False, f"Insufficient VRAM (need >{HUNYUAN3D_MAX_VRAM_GB}GB)"
     
-    # Check model weights exist
+    # Check model weights exist - use local path
     model_path = os.path.join(HUNYUAN3D_ROOT, "models", "hunyuan3d-2")
     if not os.path.exists(model_path):
         # Try alternative paths
@@ -102,6 +103,7 @@ def _try_load_hunyuan3d() -> tuple[bool, str]:
         for p in alt_paths:
             if os.path.exists(p):
                 found = True
+                model_path = p
                 break
         if not found:
             return False, f"Model weights not found at {model_path} (checked alternatives: {alt_paths})"
@@ -117,6 +119,47 @@ def _try_load_hunyuan3d() -> tuple[bool, str]:
 
 HAS_HUNYUAN3D, HUNYUAN3D_LOAD_MSG = _try_load_hunyuan3d()
 
+def _get_cached_pipeline() -> tuple[bool, any, str]:
+    """Get or create cached pipeline instance.
+    Returns (success: bool, pipeline_instance or None, message: str)
+    """
+    global _HUNYUAN3D_PIPELINE
+    
+    if not HAS_HUNYUAN3D:
+        return False, None, "Hunyuan3D not loaded"
+    
+    if _HUNYUAN3D_PIPELINE is not None:
+        return True, _HUNYUAN3D_PIPELINE, "Using cached pipeline"
+    
+    try:
+        import torch
+        
+        # Determine model path - prefer local weights
+        model_path = os.path.join(HUNYUAN3D_ROOT, "models", "hunyuan3d-2")
+        if not os.path.exists(model_path):
+            alt_paths = [
+                os.path.join(HUNYUAN3D_ROOT, "hunyuan3d-2"),
+                os.path.join(HUNYUAN3D_ROOT, "checkpoints", "hunyuan3d-2"),
+                os.path.join(HUNYUAN3D_ROOT, "weights", "hunyuan3d-2"),
+            ]
+            for p in alt_paths:
+                if os.path.exists(p):
+                    model_path = p
+                    break
+        
+        # Load pipeline from local path
+        gen = _HUNYUAN3D_CLS.from_pretrained(
+            model_path,
+            device=HUNYUAN3D_DEVICE,
+            dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16,
+            local_files_only=True
+        )
+        
+        _HUNYUAN3D_PIPELINE = gen
+        return True, gen, "Pipeline loaded and cached"
+    except Exception as e:
+        return False, None, f"Failed to load pipeline: {e}"
+
 def _verify_hunyuan3d_model() -> tuple[bool, str]:
     """Verify that the loaded Hunyuan3D model can actually perform inference.
     Returns (success: bool, message: str)
@@ -124,27 +167,37 @@ def _verify_hunyuan3d_model() -> tuple[bool, str]:
     if not HAS_HUNYUAN3D:
         return False, "Hunyuan3D not loaded"
     
+    success, pipeline, msg = _get_cached_pipeline()
+    if not success:
+        return False, msg
+    
     try:
-        import torch
-        
-        # Try to initialize the pipeline
-        gen = _HUNYUAN3D_CLS.from_pretrained(
-            "tencent/Hunyuan3D-2", 
-            device=HUNYUAN3D_DEVICE, 
-            dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
-        )
-        
         # Verify it can process a minimal input
-        # Create a tiny test image (1x1 pixel)
         from PIL import Image
         test_img = Image.new('RGB', (1, 1), color='red')
         
-        # Try inference
-        _ = gen(test_img, output_type="trimesh")
+        # Try inference with tiny image
+        _ = pipeline(test_img, output_type="trimesh")
         
         return True, "Hunyuan3D model verified and functional"
     except Exception as e:
         return False, f"Model verification failed: {e}"
+
+def _clear_pipeline_cache():
+    """Clear the cached pipeline to free GPU memory."""
+    global _HUNYUAN3D_PIPELINE
+    if _HUNYUAN3D_PIPELINE is not None:
+        try:
+            # Try to free GPU memory
+            import torch
+            if hasattr(_HUNYUAN3D_PIPELINE, 'to'):
+                _HUNYUAN3D_PIPELINE.to('cpu')
+            del _HUNYUAN3D_PIPELINE
+        except Exception:
+            pass
+        _HUNYUAN3D_PIPELINE = None
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 # ---------------------------------------------------------------------------
 # Security: project-root confinement
@@ -646,6 +699,48 @@ class Handler(BaseHTTPRequestHandler):
                 "ace_step_url": os.environ.get("ACE_STEP_URL", "not configured"),
                 "comfyui_url": os.environ.get("COMFYUI_URL", "not configured"),
             })
+        elif parsed.path == "/test/real-model":
+            # Test endpoint to verify real model inference vs procedural
+            if not HAS_HUNYUAN3D:
+                self._send_json({
+                    "ok": False,
+                    "error": "Hunyuan3D not available - using procedural fallback",
+                    "real_model": False,
+                }, status=400)
+                return
+            
+            try:
+                success, pipeline, msg = _get_cached_pipeline()
+                if not success:
+                    self._send_json({
+                        "ok": False,
+                        "error": f"Failed to load pipeline: {msg}",
+                        "real_model": False,
+                    }, status=500)
+                    return
+                
+                # Generate a test mesh using real model
+                from PIL import Image
+                test_img = Image.new('RGB', (256, 256), color='blue')
+                result = pipeline(test_img, output_type="trimesh")
+                
+                # Verify we got a real mesh
+                meshes = result[0][0] if isinstance(result, list) else result[0]
+                is_real = hasattr(meshes, 'vertices') and len(meshes.vertices) > 10
+                
+                self._send_json({
+                    "ok": True,
+                    "real_model": is_real,
+                    "vertices": len(meshes.vertices) if is_real else 0,
+                    "faces": len(meshes.faces) if is_real else 0,
+                    "message": "Real model inference successful" if is_real else "Model loaded but output seems procedural",
+                })
+            except Exception as e:
+                self._send_json({
+                    "ok": False,
+                    "error": f"Real model test failed: {e}",
+                    "real_model": False,
+                }, status=500)
         else:
             self._send_json({"ok": False, "error": "not found"}, status=404)
 
@@ -705,20 +800,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if use_real_hunyuan:
             try:
-                # Verify the model is actually functional
-                verified, verify_msg = _verify_hunyuan3d_model()
-                if not verified:
-                    raise RuntimeError(f"Hunyuan3D model verification failed: {verify_msg}")
+                # Get cached pipeline (loads and caches on first use)
+                success, pipeline, msg = _get_cached_pipeline()
+                if not success:
+                    raise RuntimeError(f"Hunyuan3D pipeline not available: {msg}")
                 
-                import torch
                 from PIL import Image
-                
-                # Load the pipeline
-                gen = _HUNYUAN3D_CLS.from_pretrained(
-                    "tencent/Hunyuan3D-2", 
-                    device=HUNYUAN3D_DEVICE, 
-                    dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
-                )
                 
                 # Prepare input image
                 if image_path:
@@ -738,13 +825,34 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception as e:
                         raise RuntimeError(f"Invalid input image: {e}")
                     
-                    result = gen(input_image, output_type="trimesh")
+                    result = pipeline(input_image, output_type="trimesh")
                 else:
-                    # Text-to-3D mode - generate a basic shape from text prompt
-                    # For Hunyuan3D text-to-3D, we need to generate a basic image first
-                    # or use a default primitive shape as proxy
-                    # For now, fall back to procedural for text-only
-                    raise RuntimeError("Text-to-3D not yet supported in Hunyuan3D integration; use image-to-3D or procedural mode")
+                    # Text-to-3D mode - use a simple text-to-image proxy for now
+                    # Generate a basic primitive based on prompt keywords
+                    # This is a fallback - real text-to-3D would need a text encoder
+                    shape = _parse_prompt_shape(prompt)
+                    positions, normals, indices = _build_mesh(shape, prompt)
+                    
+                    # Validate procedural mesh
+                    if not self._validate_procedural_mesh(positions, normals, indices):
+                        raise RuntimeError("Procedural mesh failed validation")
+                    
+                    glb = _make_glb(positions, normals, indices)
+                    with open(out_path, "wb") as f:
+                        f.write(glb)
+                    
+                    mode = "lite"
+                    fallback_reason = "Text-to-3D not yet supported in Hunyuan3D; used procedural fallback based on prompt keywords"
+                    
+                    self._send_json({
+                        "ok": True,
+                        "asset": out_path,
+                        "prompt": prompt,
+                        "mode": mode,
+                        "hunyuan3d": False,
+                        "fallback_reason": fallback_reason,
+                    })
+                    return
                 
                 meshes = result[0][0] if isinstance(result, list) else result[0]
                 
