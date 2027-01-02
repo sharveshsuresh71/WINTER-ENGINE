@@ -9,6 +9,11 @@ desktop/ui/engine/
 # Rust build output
 desktop/src-tauri/target/
 
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
 # AI generation audit log
 ai-audit.log
 desktop-electron/ai-audit.log

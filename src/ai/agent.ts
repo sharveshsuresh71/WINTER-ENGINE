@@ -5,7 +5,7 @@
 // Used by: Electron AI backend, Editor AI, CLI agent, MCP server
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "./registry.js";
-import { ToolRegistry as ToolRegistryClass } from "./registry.js";
+import { ToolRegistry as ToolRegistryClass, operationHash } from "./registry.js";
 import { createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState, buildPlan } from "../../desktop-electron/backend/ai-tool-router.js";
 
 export interface AgentConfig {
@@ -15,6 +15,16 @@ export interface AgentConfig {
   stepTimeoutMs: number;
   verifyAfterEachStep: boolean;
   autoApproveReadOnly: boolean;
+  /** Callback for approval requests. Return true to approve, false to deny. */
+  approvalCallback?: (request: {
+    stepNumber: number;
+    tool: string;
+    args: Record<string, unknown>;
+    reason: string;
+    resources: string[];
+    opHash: string;
+    version: number;
+  }) => Promise<boolean> | boolean;
 }
 
 export interface AgentContext {
@@ -582,20 +592,38 @@ export class Agent {
 
   /**
    * Wait for user approval for a step that requires it
-   * In a real implementation, this would integrate with an approval callback or UI
-   * For now, we fail gracefully with a clear message
+   * Uses the approvalCallback if provided, otherwise denies by default
    */
   private async waitForApproval(stepNumber: number): Promise<{ approved: boolean; reason?: string }> {
-    // In a real implementation, this would:
-    // 1. Fire an event/callback for the UI to prompt user
-    // 2. Wait for user response (with timeout)
-    // 3. Return the approval decision
-    
-    // For now, we fail gracefully with a clear message
-    // A real implementation would register an approval callback
+    const step = this.context!.steps[stepNumber - 1];
+    if (!step) {
+      return { approved: false, reason: `Step ${stepNumber} not found` };
+    }
+
+    const toolDef = this.registry.def(step.tool);
+    const opHash = toolDef ? operationHash(step.tool, step.args, this.context!.sessionId, this.context!.steps.length) : "";
+
+    if (this.config.approvalCallback) {
+      try {
+        const approved = await this.config.approvalCallback({
+          stepNumber,
+          tool: step.tool,
+          args: step.args,
+          reason: step.label,
+          resources: toolDef?.plan ? (await toolDef.plan(step.args, this.registry.read().scene)).resources : [step.tool],
+          opHash,
+          version: this.registry.read().version,
+        });
+        return { approved, reason: approved ? "Approved by callback" : "Denied by callback" };
+      } catch (err) {
+        return { approved: false, reason: `Approval callback error: ${(err as Error).message}` };
+      }
+    }
+
+    // No callback registered - deny by default
     return { 
       approved: false, 
-      reason: `Step ${stepNumber} requires user approval. Register an approval callback to handle this.` 
+      reason: `Step ${stepNumber} (${step.tool}) requires user approval. Provide an approvalCallback in AgentConfig to handle this.` 
     };
   }
 

@@ -52,36 +52,38 @@ exports.default = async function afterPack(context) {
   const exe = path.join(context.appOutDir, `${appInfo.productFilename}.exe`);
   if (!fs.existsSync(exe)) {
     console.warn(`afterPack: ${exe} not found, skipping icon/version resources`);
-    return;
+  } else {
+    const rcedit = findRcedit();
+    if (!rcedit) {
+      console.warn("afterPack: rcedit not found, the executable keeps Electron's default icon and metadata");
+    } else {
+      const icon = path.join(__dirname, "..", "icon.ico");
+      const version = appInfo.version || "0.1.0";
+      const args = [
+        exe,
+        "--set-icon", icon,
+        "--set-version-string", "FileDescription", appInfo.description || appInfo.productName,
+        "--set-version-string", "ProductName", appInfo.productName,
+        "--set-version-string", "CompanyName", (appInfo.companyName) || "WINTER ENGINE",
+        "--set-version-string", "OriginalFilename", `${appInfo.productFilename}.exe`,
+        "--set-version-string", "InternalName", appInfo.productFilename,
+        "--set-file-version", version,
+        "--set-product-version", version,
+      ];
+      const result = spawnSync(rcedit, args, { encoding: "utf8", windowsHide: true });
+      if (result.status !== 0) {
+        throw new Error(`afterPack: rcedit failed (${result.status}): ${(result.stderr || result.stdout || "").trim()}`);
+      }
+      console.log(`afterPack: applied icon and version ${version} to ${path.basename(exe)}`);
+    }
   }
-  const rcedit = findRcedit();
-  if (!rcedit) {
-    console.warn("afterPack: rcedit not found, the executable keeps Electron's default icon and metadata");
-    return;
-  }
-  const icon = path.join(__dirname, "..", "icon.ico");
-  const version = appInfo.version || "0.1.0";
-  const args = [
-    exe,
-    "--set-icon", icon,
-    "--set-version-string", "FileDescription", appInfo.description || appInfo.productName,
-    "--set-version-string", "ProductName", appInfo.productName,
-    "--set-version-string", "CompanyName", (appInfo.companyName) || "WINTER ENGINE",
-    "--set-version-string", "OriginalFilename", `${appInfo.productFilename}.exe`,
-    "--set-version-string", "InternalName", appInfo.productFilename,
-    "--set-file-version", version,
-    "--set-product-version", version,
-  ];
-  const result = spawnSync(rcedit, args, { encoding: "utf8", windowsHide: true });
-  if (result.status !== 0) {
-    throw new Error(`afterPack: rcedit failed (${result.status}): ${(result.stderr || result.stdout || "").trim()}`);
-  }
-  console.log(`afterPack: applied icon and version ${version} to ${path.basename(exe)}`);
 
   // Copy AI generation worker and its dependencies
+  // IMPORTANT: Copy to resources/ so process.resourcesPath in main.cjs can find it
+  // This runs regardless of rcedit availability
   const projectRoot = path.join(__dirname, "..", "..");
   const aiGenSrc = path.join(projectRoot, "services", "ai-generation");
-  const aiGenDest = path.join(context.appOutDir, "services", "ai-generation");
+  const aiGenDest = path.join(context.appOutDir, "resources", "services", "ai-generation");
   
   if (fs.existsSync(aiGenSrc)) {
     console.log(`afterPack: copying AI generation worker from ${aiGenSrc} to ${aiGenDest}`);

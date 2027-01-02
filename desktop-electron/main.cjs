@@ -32,7 +32,8 @@ const AI_GEN_PORT = 8765;
 function getAiGenWorkerPath() {
   // In packaged app, the worker is copied to resources/services/ai-generation/
   // In development, it's at the repository root
-  const isPackaged = process.resourcesPath && !process.resourcesPath.includes("node_modules");
+  // Use app.isPackaged (Electron's official way to detect packaged apps)
+  const isPackaged = app?.isPackaged ?? (process.resourcesPath && !process.resourcesPath.includes("node_modules"));
   if (isPackaged) {
     return path.join(process.resourcesPath, "services", "ai-generation", "worker.py");
   }

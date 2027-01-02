@@ -561,6 +561,11 @@ async function verifyExecution(sessionId, expectedEntities = []) {
         const sceneData = JSON.parse(sceneResult);
         const scene = sceneData.result || sceneData.scene || sceneData;
 
+        // Validate that we got a valid scene structure
+        if (!scene || !Array.isArray(scene.entities)) {
+          throw new Error("Invalid scene response: missing entities array");
+        }
+
         if (expectedEntities && expectedEntities.length > 0) {
           const sceneEntities = scene.entities || [];
           const sceneEntityNames = new Set(sceneEntities.map((e) => e.name));
@@ -591,9 +596,13 @@ async function verifyExecution(sessionId, expectedEntities = []) {
             report.verified = true;
           }
         } else {
-          // No expected entities to verify - if no failures, mark as verified
-          report.verificationState = "verified";
-          report.verified = true;
+          // No expected entities to verify - DO NOT mark as verified
+          // Mark as unavailable since we cannot confirm the scene state is correct
+          if (report.verificationState !== "failed") {
+            report.verificationState = "unavailable";
+            report.verified = false;
+            report.warnings.push("No expected entities provided for verification; cannot confirm scene state");
+          }
         }
       } catch (e) {
         // Scene inspection failed - mark as unavailable ONLY if not already failed
@@ -619,11 +628,9 @@ async function verifyExecution(sessionId, expectedEntities = []) {
     return report;
   }
 
-  // Only mark as verified if backend was available AND verification passed
-  if (backendAvailable && report.verificationState === "unavailable" && !expectedEntities.length && !failed.length) {
-    report.verificationState = "verified";
-    report.verified = true;
-  }
+  // If we have expected entities but verification state is still "unavailable" (e.g., scene inspection failed),
+  // keep it as "unavailable" - we cannot verify the entities exist.
+  // The verification state should only be "verified" if we actually confirmed all expected entities exist.
 
   return report;
 }

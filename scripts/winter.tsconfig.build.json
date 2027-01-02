@@ -10,7 +10,7 @@
     "allowJs": true,
     "checkJs": false,
     "ignoreDeprecations": "6.0",
-    "noEmitOnError": false,
+    "noEmitOnError": true,
     "typeRoots": [
       "../node_modules/@types"
     ]
