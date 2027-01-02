@@ -32,6 +32,20 @@ function findRcedit() {
   return candidates.find((candidate) => fs.existsSync(candidate)) || null;
 }
 
+function copyDirSync(src, dest) {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirSync(srcPath, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== "win32") return;
   const appInfo = context.packager.appInfo;
@@ -63,4 +77,25 @@ exports.default = async function afterPack(context) {
     throw new Error(`afterPack: rcedit failed (${result.status}): ${(result.stderr || result.stdout || "").trim()}`);
   }
   console.log(`afterPack: applied icon and version ${version} to ${path.basename(exe)}`);
+
+  // Copy AI generation worker and its dependencies
+  const projectRoot = path.join(__dirname, "..", "..");
+  const aiGenSrc = path.join(projectRoot, "services", "ai-generation");
+  const aiGenDest = path.join(context.appOutDir, "services", "ai-generation");
+  
+  if (fs.existsSync(aiGenSrc)) {
+    console.log(`afterPack: copying AI generation worker from ${aiGenSrc} to ${aiGenDest}`);
+    copyDirSync(aiGenSrc, aiGenDest);
+    console.log(`afterPack: AI generation worker copied successfully`);
+  } else {
+    console.warn(`afterPack: AI generation worker source not found at ${aiGenSrc}`);
+  }
+
+  // Copy requirements.txt if it exists
+  const reqSrc = path.join(projectRoot, "services", "ai-generation", "requirements.txt");
+  const reqDest = path.join(aiGenDest, "requirements.txt");
+  if (fs.existsSync(reqSrc)) {
+    fs.copyFileSync(reqSrc, reqDest);
+    console.log(`afterPack: requirements.txt copied`);
+  }
 };

@@ -30,7 +30,9 @@
       "services/**/*",
       "icon.ico",
       "icon.png",
-      "package.json"
+      "package.json",
+      "../services/ai-generation/worker.py",
+      "../services/ai-generation/requirements.txt"
     ],
     "win": {
       "target": [

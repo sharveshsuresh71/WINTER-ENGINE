@@ -9,7 +9,7 @@
 //   3. Build hierarchical BVH over clusters for fast frustum/occlusion culling
 //   4. Runtime: traverse hierarchy, select appropriate LOD per cluster based on screen size/distance
 
-import type { Vec3 } from "./animation.js";
+import type { V3 as Vec3 } from "./animation.js";
 
 export interface MeshData {
   positions: Float32Array;
@@ -381,7 +381,7 @@ export class HLODCuller {
    * Performs frustum culling and LOD selection for a camera.
    */
   cullAndSelectLOD(
-    frustumPlanes: Float32Array[], // 6 planes [normal.x, normal.y, normal.z, distance]
+    frustumPlanes: { n: Vec3; d: number }[], // 6 planes with normal and distance
     cameraPosition: Vec3,
     viewProjection: Float32Array,
     viewportWidth: number,
@@ -418,7 +418,7 @@ export class HLODCuller {
 
   private traverseCluster(
     clusterId: number,
-    frustumPlanes: Float32Array[],
+    frustumPlanes: { n: Vec3; d: number }[],
     cameraPosition: Vec3,
     viewProjection: Float32Array,
     viewportWidth: number,
@@ -459,12 +459,12 @@ export class HLODCuller {
     }
   }
 
-  private boundsInFrustum(bounds: MeshBounds, planes: Float32Array[]): boolean {
+  private boundsInFrustum(bounds: MeshBounds, planes: { n: Vec3; d: number }[]): boolean {
     const center = bounds.center;
     const radius = bounds.radius;
 
     for (const plane of planes) {
-      const dist = plane[0] * center[0] + plane[1] * center[1] + plane[2] * center[2] + plane[3];
+      const dist = plane.n[0] * center[0] + plane.n[1] * center[1] + plane.n[2] * center[2] + plane.d;
       if (dist < -radius) return false;
     }
     return true;
@@ -482,14 +482,9 @@ export class HLODCuller {
     const y = bounds.center[1];
     const z = bounds.center[2];
 
-    const clipX = viewProj[0] * x + viewProj[4] * y + viewProj[8] * z + viewProj[12];
-    const clipY = viewProj[1] * x + viewProj[5] * y + viewProj[9] * z + viewProj[13];
     const clipW = viewProj[3] * x + viewProj[7] * y + viewProj[11] * z + viewProj[15];
 
     if (clipW <= 0) return 0;
-
-    const ndcX = clipX / clipW;
-    const ndcY = clipY / clipW;
 
     // Project radius to screen space (approximate)
     const dist = Math.hypot(x - cameraPos[0], y - cameraPos[1], z - cameraPos[2]);

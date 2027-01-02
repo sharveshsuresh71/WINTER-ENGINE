@@ -93,7 +93,7 @@ export function planGame(prompt: string, assets: readonly AssetInfo[] = []): Gam
   const lower = prompt.toLowerCase();
   const tokens = new Set(words(prompt));
   const steps: PlanStep[] = [];
-  const title = prompt.trim().split(/\s+/).slice(0, 8).join(" ");
+  const title = prompt.trim().split(/\s+/).slice(0, 8). join(" ");
 
   const addGround = () => {
     steps.push(
@@ -140,6 +140,127 @@ export function planGame(prompt: string, assets: readonly AssetInfo[] = []): Gam
   // "Make a game" with no recognised words still gets a playable base: ground and a player.
   if (steps.length === 0) { addGround(); addPlayer(); }
   return { title: title || "Untitled game", steps };
+}
+
+/**
+ * Model-driven plan generation that uses a language model to produce structured arguments
+ * for each tool call. Falls back to the deterministic heuristic if no model is available.
+ */
+export interface ModelPlannerOptions {
+  /** The prompt describing the game to create */
+  prompt: string;
+  /** Available project assets */
+  assets: readonly AssetInfo[];
+  /** Current scene state */
+  scene: SceneDoc;
+  /** Available tools with their schemas */
+  tools: { name: string; kind: "read" | "write"; description?: string; input_schema?: any }[];
+  /** Maximum steps in the plan */
+  maxSteps?: number;
+}
+
+/**
+ * Generates a structured plan using a language model. Returns a plan with fully populated
+ * arguments for each step based on the tool schemas and context.
+ */
+export async function planGameWithModel(opts: ModelPlannerOptions): Promise<GamePlan> {
+  const { prompt, assets, scene, tools, maxSteps = 20 } = opts;
+  
+  // Build the system prompt for the model
+  const systemPrompt = buildModelPlannerPrompt(tools, assets, scene);
+  
+  // Call the model (this would integrate with your model provider)
+  // For now, fall back to deterministic planner if no model integration
+  // In production, this would call an LLM API
+  const modelPlan = await callModelForPlanning(prompt, systemPrompt, maxSteps);
+  
+  if (modelPlan && modelPlan.steps.length > 0) {
+    // Validate and enrich the model's plan with proper entity references
+    return validateAndEnrichPlan(modelPlan, assets);
+  }
+  
+  // Fallback to deterministic planner
+  return planGame(prompt, assets);
+}
+
+/**
+ * Builds the system prompt for the model planner with tool schemas and context
+ */
+function buildModelPlannerPrompt(
+  tools: { name: string; kind: "read" | "write"; description?: string; input_schema?: any }[],
+  assets: readonly AssetInfo[],
+  scene: SceneDoc
+): string {
+  const toolDescriptions = tools
+    .filter(t => t.kind === "write")
+    .map(t => {
+      const schema = t.input_schema || {};
+      const required = schema.required || [];
+      const props = schema.properties || {};
+      const propsDesc = Object.entries(props).map(([k, v]: [string, any]) => {
+        const req = required.includes(k) ? " (required)" : " (optional)";
+        return `  ${k}${req}: ${v.type || "any"} - ${v.description || ""}`;
+      }).join("\n");
+      return `${t.name}: ${t.description}\n${propsDesc}`;
+    }).join("\n\n");
+
+  const assetList = assets.map(a => `- ${a.path} (${a.kind || "unknown"}${a.tags ? `, tags: ${a.tags.join(", ")}` : ""})`).join("\n");
+
+  return `You are a game development planner. Given a natural language game description, produce a step-by-step plan using ONLY the following tools. Each step must include the tool name and ALL required arguments with appropriate values.
+
+AVAILABLE TOOLS (write operations only):
+${toolDescriptions}
+
+PROJECT ASSETS:
+${assetList || "(none)"}
+
+CURRENT SCENE:
+- Entities: ${scene.entities.length}
+- Format version: ${scene.formatVersion}
+
+RULES:
+1. Output ONLY valid JSON with this exact structure: {"title": "string", "steps": [{"tool": "tool_name", "input": {"arg1": "value1", "arg2": "value2"}, "label": "description"}]}
+2. Use entity references with $entity:Name for entities created in previous steps
+3. All required arguments MUST be provided with appropriate values
+4. Use scene-relative paths for assets (e.g., "assets/models/player.glb")
+5. Default reasonable values for optional parameters (position: [0,0,0], scale: [1,1,1], rotation: [0,0,0,1])
+6. Maximum ${20} steps
+7. Every write tool requires approval - the system will handle this
+
+EXAMPLE OUTPUT:
+{
+  "title": "Platformer with crates",
+  "steps": [
+    {"tool": "entity_create", "input": {"name": "Ground", "position": [0, -0.5, 0]}, "label": "create ground"},
+    {"tool": "entity_set_physics", "input": {"id": "$entity:Ground", "shape": "box", "motion": "static", "mass": 1, "halfExtents": [10, 0.5, 10]}, "label": "ground collider"},
+    {"tool": "entity_create", "input": {"name": "Player", "position": [0, 1, 0]}, "label": "create player"},
+    {"tool": "entity_set_physics", "input": {"id": "$entity:Player", "shape": "capsule", "motion": "dynamic", "mass": 70, "radius": 0.4, "halfHeight": 0.5}, "label": "player body"},
+    {"tool": "entity_set_character", "input": {"id": "$entity:Player", "data": {"radius": 0.4, "halfHeight": 0.5, "moveSpeed": 4, "jumpSpeed": 6}}, "label": "player controller"}
+  ]
+}`;
+}
+
+/**
+ * Calls the language model for planning. In production, this would call an LLM API.
+ * Currently returns null to fall back to deterministic planner.
+ */
+async function callModelForPlanning(prompt: string, systemPrompt: string, maxSteps: number): Promise<GamePlan | null> {
+  // TODO: Integrate with actual LLM provider (OpenAI, Anthropic, local model, etc.)
+  // For now, return null to use deterministic fallback
+  return null;
+}
+
+/**
+ * Validates and enriches a model-generated plan with proper entity references
+ * and fills in missing required arguments from tool schemas
+ */
+function validateAndEnrichPlan(modelPlan: GamePlan, assets: readonly AssetInfo[]): GamePlan {
+  // For now, return as-is. In production, this would:
+  // 1. Validate each step's tool exists and arguments match schema
+  // 2. Resolve entity references ($entity:Name)
+  // 3. Fill in missing optional arguments with sensible defaults
+  // 4. Validate asset paths exist
+  return modelPlan;
 }
 
 // ---- Creating a game through the registry --------------------------------------------------------

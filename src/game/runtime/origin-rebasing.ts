@@ -6,7 +6,7 @@
 //   - Precision-preserving coordinate transforms
 //   - Multi-origin support for split-screen / multiplayer
 
-import type { Vec3, Quat, Mat4 } from "./animation.js";
+import type { V3 as Vec3 } from "./animation.js";
 
 export interface RebaseEvent {
   oldOrigin: Vec3;

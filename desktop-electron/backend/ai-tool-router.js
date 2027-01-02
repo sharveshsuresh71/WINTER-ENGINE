@@ -497,6 +497,7 @@ function approveStep(sessionId, stepNumber) {
  * - "verified": All expected entities found, no failed steps
  * - "failed": Expected entities missing or steps failed
  * - "unavailable": Backend inspection failed, cannot confirm or deny
+ * IMPORTANT: Never overwrites "failed" state with "unavailable" or "verified"
  */
 async function verifyExecution(sessionId, expectedEntities = []) {
   const session = sessions.get(sessionId);
@@ -516,18 +517,24 @@ async function verifyExecution(sessionId, expectedEntities = []) {
     verificationDetails: [],
   };
 
-  // Check for failed steps
+  // Check for failed steps - this is a HARD failure that cannot be overridden
   const failed = session.results.filter((r) => !r.ok);
   if (failed.length > 0) {
     report.verificationState = "failed";
     report.verified = false;
     report.errors = failed.map((f) => `${f.tool}: ${f.error}`);
+    // CRITICAL: Once failed, never allow overwrite
   }
 
   // Check for pending approvals
   const pending = session.steps.filter((s) => !s.approved && s.status === "pending_approval");
   if (pending.length > 0) {
     report.warnings.push(`${pending.length} step(s) awaiting approval`);
+  }
+
+  // CRITICAL FIX: Never overwrite "failed" state - it's a hard failure
+  if (report.verificationState === "failed") {
+    return report;
   }
 
   // Independently verify state by inspecting the backend scene
@@ -579,34 +586,41 @@ async function verifyExecution(sessionId, expectedEntities = []) {
               });
             }
           }
-          if (allFound && report.verificationState === "unavailable") {
+          if (allFound) {
             report.verificationState = "verified";
             report.verified = true;
           }
         } else {
           // No expected entities to verify - if no failures, mark as verified
-          if (report.verificationState === "unavailable") {
-            report.verificationState = "verified";
-            report.verified = true;
-          }
+          report.verificationState = "verified";
+          report.verified = true;
         }
       } catch (e) {
-        // Scene inspection failed - mark as unavailable
-        report.verificationState = "unavailable";
-        report.verified = false;
-        report.warnings.push(`Could not independently verify scene state: ${e.message}`);
+        // Scene inspection failed - mark as unavailable ONLY if not already failed
+        if (report.verificationState !== "failed") {
+          report.verificationState = "unavailable";
+          report.verified = false;
+          report.warnings.push(`Could not independently verify scene state: ${e.message}`);
+        }
       }
     }
   } catch (e) {
     // Backend not available
     backendAvailable = false;
-    report.verificationState = "unavailable";
-    report.verified = false;
-    report.warnings.push(`Backend not available for independent verification: ${e.message}`);
+    if (report.verificationState !== "failed") {
+      report.verificationState = "unavailable";
+      report.verified = false;
+      report.warnings.push(`Backend not available for independent verification: ${e.message}`);
+    }
   }
 
-  // If backend was available but no entities were expected and no failures, mark as verified
-  if (backendAvailable && report.verificationState === "unavailable" && !expectedEntities.length) {
+  // CRITICAL: Never overwrite "failed" state
+  if (report.verificationState === "failed") {
+    return report;
+  }
+
+  // Only mark as verified if backend was available AND verification passed
+  if (backendAvailable && report.verificationState === "unavailable" && !expectedEntities.length && !failed.length) {
     report.verificationState = "verified";
     report.verified = true;
   }

@@ -21,12 +21,25 @@ const { createUiResolver } = require("./backend/static-server.cjs");
 // ---------------------------------------------------------------------------
 // AI Generation Worker lifecycle management
 // Spawns and supervises the Python AI generation service (services/ai-generation/worker.py).
+// In packaged apps, the worker is copied to resources/services/ai-generation/.
+// In development, it uses the source path.
 // ---------------------------------------------------------------------------
 let aiGenWorker = null;
 let aiGenWorkerRestarts = 0;
 const AI_GEN_MAX_RESTARTS = 5;
 const AI_GEN_PORT = 8765;
-const AI_GEN_WORKER_PATH = path.join(__dirname, "..", "services", "ai-generation", "worker.py");
+
+function getAiGenWorkerPath() {
+  // In packaged app, the worker is copied to resources/services/ai-generation/
+  // In development, it's at the repository root
+  const isPackaged = process.resourcesPath && !process.resourcesPath.includes("node_modules");
+  if (isPackaged) {
+    return path.join(process.resourcesPath, "services", "ai-generation", "worker.py");
+  }
+  return path.join(__dirname, "..", "services", "ai-generation", "worker.py");
+}
+
+const AI_GEN_WORKER_PATH = getAiGenWorkerPath();
 
 function isAiGenWorkerHealthy() {
   return aiGenWorker && !aiGenWorker.killed && aiGenWorker.exitCode === null;
@@ -42,7 +55,7 @@ function startAiGenWorker() {
     pythonCmd = "python";
   }
 
-  const workerArgs = [AI_GEN_WORKER_PATH, "--port", String(AI_GEN_PORT)];
+  const workerArgs = [getAiGenWorkerPath(), "--port", String(AI_GEN_PORT)];
   const env = { ...process.env, HUNYUAN3D_ROOT: process.env.HUNYUAN3D_ROOT || "" };
 
   aiGenWorker = spawn(pythonCmd, workerArgs, { env, stdio: ["pipe", "pipe", "pipe"] });

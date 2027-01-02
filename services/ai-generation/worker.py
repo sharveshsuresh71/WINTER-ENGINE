@@ -827,32 +827,31 @@ class Handler(BaseHTTPRequestHandler):
                     
                     result = pipeline(input_image, output_type="trimesh")
                 else:
-                    # Text-to-3D mode - use a simple text-to-image proxy for now
-                    # Generate a basic primitive based on prompt keywords
-                    # This is a fallback - real text-to-3D would need a text encoder
-                    shape = _parse_prompt_shape(prompt)
-                    positions, normals, indices = _build_mesh(shape, prompt)
-                    
-                    # Validate procedural mesh
-                    if not self._validate_procedural_mesh(positions, normals, indices):
-                        raise RuntimeError("Procedural mesh failed validation")
-                    
-                    glb = _make_glb(positions, normals, indices)
-                    with open(out_path, "wb") as f:
-                        f.write(glb)
-                    
-                    mode = "lite"
-                    fallback_reason = "Text-to-3D not yet supported in Hunyuan3D; used procedural fallback based on prompt keywords"
-                    
-                    self._send_json({
-                        "ok": True,
-                        "asset": out_path,
-                        "prompt": prompt,
-                        "mode": mode,
-                        "hunyuan3d": False,
-                        "fallback_reason": fallback_reason,
-                    })
-                    return
+                    # Text-to-3D mode - generate image from text prompt using ComfyUI, then feed to Hunyuan3D
+                    try:
+                        import asyncio
+                        
+                        # Generate image from text prompt using ComfyUI
+                        # Use asyncio.run to call the async function from sync context
+                        generated_image_path = asyncio.run(_comfyui_generate_image(prompt, safe_dir, "text2img"))
+                        
+                        if generated_image_path and os.path.exists(generated_image_path):
+                            # Load and validate the generated image
+                            try:
+                                input_image = Image.open(generated_image_path)
+                                input_image.verify()
+                                input_image = Image.open(generated_image_path)
+                                input_image = input_image.convert("RGB")
+                            except Exception as e:
+                                raise RuntimeError(f"Failed to load generated image: {e}")
+                            
+                            # Generate 3D from the generated image
+                            result = pipeline(input_image, output_type="trimesh")
+                        else:
+                            # Fallback to procedural if image generation fails
+                            raise RuntimeError("Failed to generate image from text prompt")
+                    except Exception as e:
+                        raise RuntimeError(f"Text-to-3D generation failed: {e}")
                 
                 meshes = result[0][0] if isinstance(result, list) else result[0]
                 

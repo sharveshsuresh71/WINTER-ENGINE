@@ -6,7 +6,7 @@ import { RecastRuntime, NavMesh as RecastNavMesh } from '../../game/recast-navig
 import { NavigationAgent } from '../../game/recast-navigation/navigation-agent.js';
 import { ParticleEmitter, type ParticleEmitterOptions } from './particles.js';
 import { GpuParticleSystem } from '../../render/gpu-particles.js';
-import { buildSkinPalette, type Skeleton } from './animation.js';
+import { buildSkinPalette } from './animation.js';
 import { profiler } from '../../engine/profiler.js';
 
 /**
@@ -563,12 +563,34 @@ export class PlaySession {
     }
     // Update and emit particle effects for entities with particleEffect
     if (this.particleEmitters.size > 0) {
-      // Initialize particle renderer lazily (needs WebGL2 context from renderer)
-      // The renderer will be passed by the caller (editor) when drawing
+      // Update CPU emitters
       for (const [id, emitter] of this.particleEmitters) {
         const override = this._overrides.get(id);
         const pos = override ? override.position : this.entities.get(id)?.position ?? [0, 0, 0];
         emitter.update(step, pos);
+        
+        // Also emit to GPU particle system if available
+        if (this.gpuParticleSystem) {
+          const entity = this.entities.get(id);
+          if (entity?.particleEffect?.name) {
+            const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
+            if (preset) {
+              // Emit particles at the entity's position
+              this.gpuParticleSystem.emit({
+                origin: pos,
+                count: Math.floor(preset.rate / 60), // Particles per frame at 60fps
+                speed: preset.speed,
+                life: preset.lifetime,
+                size: [0.2, 0.5],
+              });
+            }
+          }
+        }
+      }
+      
+      // Update GPU particle system
+      if (this.gpuParticleSystem) {
+        this.gpuParticleSystem.update(step);
       }
     }
     profiler.end("play_session_step");
@@ -605,6 +627,13 @@ export class PlaySession {
     this.idByHandle = new Map();
     this.listeners.clear();
     this.heading = 0;
+    
+    // Dispose GPU particle system
+    if (this.gpuParticleSystem) {
+      this.gpuParticleSystem.dispose();
+      this.gpuParticleSystem = null;
+    }
+    this.particleEmitters.clear();
   }
 
   /** Solves two-bone IK for an animated entity's limb using world-space joint positions supplied by
@@ -647,7 +676,7 @@ export class PlaySession {
       const entity = this.entities.get(id);
       if (entity?.particleEffect?.name) {
         const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
-        if (preset && preset.maxParticles > maxParticles) maxParticles = preset.maxParticles;
+        if (preset && preset.maxParticles !== undefined && preset.maxParticles > maxParticles) maxParticles = preset.maxParticles;
       }
     }
     this.gpuParticleSystem = new GpuParticleSystem(gl, {
@@ -659,12 +688,46 @@ export class PlaySession {
       gravity: [0, -9.81, 0],
       forceCpu: false, // Try GPU path; system will auto-fallback if transform feedback unavailable
     });
+    
+    // Initialize GPU system with presets from particle emitters
+    for (const [id, emitter] of this.particleEmitters) {
+      const entity = this.entities.get(id);
+      if (entity?.particleEffect?.name) {
+        const preset = PlaySession.PARTICLE_PRESETS[entity.particleEffect.name];
+        if (preset) {
+          // Configure GPU system with preset parameters
+          this.gpuParticleSystem.emit({
+            origin: [0, 0, 0], // Will be updated per frame
+            count: Math.floor(preset.rate / 60), // Particles per frame at 60fps
+            speed: preset.speed,
+            life: preset.lifetime,
+            size: [0.2, 0.5], // Default size range
+          });
+        }
+      }
+    }
   }
 
   /** Renders all active particle effects using the GPU particle system. Call from the editor's frame loop. */
   renderParticles(renderer: { drawParticles: (particles: readonly any[], options?: { color?: [number, number, number, number]; pointScale?: number }) => number }): number {
     if (this.particleEmitters.size === 0) return 0;
     let calls = 0;
+    
+    // Use GPU particle system if available
+    if (this.gpuParticleSystem) {
+      // The GPU system handles its own rendering
+      // We just need to ensure it's drawn with the current camera
+      // The actual draw call is handled by the renderer via drawPlaySessionParticles
+      // This method is kept for backward compatibility
+      for (const [_id, emitter] of this.particleEmitters) {
+        if (emitter.particles.length > 0) {
+          calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });
+        }
+      }
+      return calls;
+    }
+    
+    // Fallback to CPU rendering
     for (const [_id, emitter] of this.particleEmitters) {
       if (emitter.particles.length > 0) {
         calls += renderer.drawParticles(emitter.particles, { pointScale: 36 });

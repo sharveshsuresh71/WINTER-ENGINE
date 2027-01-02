@@ -10,7 +10,7 @@
 //   - LRU eviction with memory budget enforcement
 //   - Async loading with progress tracking
 
-import type { Vec3 } from "./animation.js";
+import type { V3 as Vec3 } from "./animation.js";
 
 export interface ChunkCoord {
   x: number;

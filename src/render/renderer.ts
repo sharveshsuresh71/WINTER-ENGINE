@@ -10,6 +10,9 @@ import { PostProcess, PostSettings } from "./post.js";
 import { GpuParticleSystem } from "./gpu-particles.js";
 import type { Particle } from "../game/runtime/particles.js";
 import type { EnvironmentMap } from "./environment.js";
+import type { HLODHierarchy, ProxyMesh } from "../game/runtime/hlod.js";
+import { HLODCuller } from "../game/runtime/hlod.js";
+import type { Plane } from "./camera.js";
 
 // Origin rebasing: keeps camera positions numerically stable far from the origin.
 // The editor calls setOrigin() when the player moves far from (0,0,0); the renderer subtracts
@@ -154,6 +157,147 @@ export class Renderer {
   // before uploading to the GPU, keeping positions numerically stable at large distances.
   origin: Vec3 = [0, 0, 0];
   setOrigin(o: Vec3) { this.origin = [...o]; }
+
+  // HLOD (Hierarchical Level of Detail) support
+  private hlodHierarchy?: HLODHierarchy;
+  private hlodClusterMeshes = new Map<number, Mesh>(); // clusterId -> proxy mesh
+
+  /** Sets the HLOD hierarchy for this frame. Call before beginFrame. */
+  setHLODHierarchy(hierarchy: HLODHierarchy | undefined): void {
+    this.hlodHierarchy = hierarchy;
+    // Clean up old proxy meshes
+    for (const mesh of this.hlodClusterMeshes.values()) {
+      this.gl.deleteVertexArray(mesh.vao);
+      for (const b of mesh.buffers) this.gl.deleteBuffer(b);
+    }
+    this.hlodClusterMeshes.clear();
+
+    // Upload proxy meshes for clusters that have them
+    if (hierarchy) {
+      for (const cluster of hierarchy.clusters) {
+        if (cluster.proxyMesh) {
+          this.hlodClusterMeshes.set(cluster.id, this.uploadProxyMesh(cluster.proxyMesh));
+        }
+      }
+    }
+  }
+
+  /** Uploads a proxy mesh to GPU. */
+  private uploadProxyMesh(proxy: ProxyMesh): Mesh {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    const buffers: WebGLBuffer[] = [];
+
+    const attrib = (loc: number, values: Float32Array, size: number) => {
+      const buf = gl.createBuffer()!;
+      buffers.push(buf);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+    };
+
+    attrib(0, proxy.positions, 3);
+
+    // Proxy meshes don't have normals/UVs - use defaults in shader
+    // Add dummy normals if needed
+    const normalData = new Float32Array(proxy.positions.length);
+    for (let i = 0; i < normalData.length; i += 3) {
+      normalData[i] = 0;
+      normalData[i + 1] = 1;
+      normalData[i + 2] = 0;
+    }
+    attrib(1, normalData, 3);
+
+    const uvData = new Float32Array(proxy.positions.length / 3 * 2);
+    attrib(2, uvData, 2);
+
+    // Empty tangents
+    const tangentData = new Float32Array(proxy.positions.length / 3 * 4);
+    for (let i = 0; i < tangentData.length; i += 4) {
+      tangentData[i] = 1;
+      tangentData[i + 1] = 0;
+      tangentData[i + 2] = 0;
+      tangentData[i + 3] = 1;
+    }
+    attrib(3, tangentData, 4);
+
+    // No joints/weights for proxy meshes
+    gl.disableVertexAttribArray(4);
+    gl.vertexAttribI4ui(4, 0, 0, 0, 0);
+    gl.disableVertexAttribArray(5);
+    gl.vertexAttrib4f(5, 1, 0, 0, 0);
+
+    const ibo = gl.createBuffer()!;
+    buffers.push(ibo);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, proxy.indices, gl.STATIC_DRAW);
+
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+
+    return {
+      vao,
+      indexCount: proxy.indices.length,
+      indexType: gl.UNSIGNED_INT,
+      min: proxy.bounds.min,
+      max: proxy.bounds.max,
+      buffers,
+    };
+  }
+
+  /** Renders the HLOD hierarchy for the current camera. Call after beginFrame. */
+  drawHLOD(): number {
+    this.assertAlive();
+    if (this.lost || !this.hlodHierarchy || !this.frameCamera) return 0;
+
+    const culler = new HLODCuller(this.hlodHierarchy);
+    const result = culler.cullAndSelectLOD(
+      this.frustumPlanes as Plane[],
+      this.frameCamera.position,
+      this.frameCamera.viewProjection,
+      this.canvas.width,
+      this.canvas.height
+    );
+
+    let calls = 0;
+    for (const clusterId of result.visibleClusters) {
+      const cluster = this.hlodHierarchy.clusters.find(c => c.id === clusterId);
+      if (!cluster || !cluster.proxyMesh) continue;
+
+      const mesh = this.hlodClusterMeshes.get(clusterId);
+      if (!mesh) continue;
+
+      // Use identity model matrix since proxy meshes are in world space
+      const model = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+      this.gl.uniform1i(this.uniforms.uInstanced, 0);
+      this.gl.uniformMatrix4fv(this.uniforms.uModel, false, model);
+      
+      // Use the cluster's material
+      const material: Material = {
+        color: [0.8, 0.8, 0.8], // Default gray for HLOD
+        texture: undefined,
+        normalTexture: undefined,
+        metallicRoughnessTexture: undefined,
+        emissiveTexture: undefined,
+        metallic: 0,
+        roughness: 1,
+      };
+      this.applyMaterial(material);
+      this.gl.uniform1i(this.uniforms.uUseSkin, 0);
+
+      this.gl.bindVertexArray(mesh.vao);
+      this.gl.drawElements(this.gl.TRIANGLES, mesh.indexCount, mesh.indexType, 0);
+      this.gl.bindVertexArray(null);
+      calls++;
+      this.drawCallCount++;
+    }
+
+    this.stats.drawn += calls;
+    return calls;
+  }
   // WebGL context loss: the browser can drop the context (driver reset, GPU sleep). Every GL object dies
   // with it. While lost, the renderer issues no GL calls. On restore it rebuilds its own objects, then tells
   // the application, which owns the meshes and textures and must upload them again.

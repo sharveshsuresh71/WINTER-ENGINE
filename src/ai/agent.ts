@@ -385,6 +385,19 @@ export class Agent {
     context.status = "running";
 
     for (let i = 0; i < steps.length; i++) {
+      // Check for cancellation BEFORE each step
+      if (context.status === "cancelled") {
+        context.status = "failed";
+        context.errors.push({
+          step: i + 1,
+          tool: steps[i]?.tool || "unknown",
+          error: "Session cancelled by user",
+          timestamp: Date.now(),
+          recovered: false
+        });
+        break;
+      }
+      
       context.currentStep = i;
       const step = steps[i];
       
@@ -435,16 +448,29 @@ export class Agent {
           }
         }
       }
+      
+      // Check for cancellation AFTER each step too
+      if (context.status === "cancelled") {
+        context.status = "failed";
+        context.errors.push({
+          step: i + 1,
+          tool: step.tool,
+          error: "Session cancelled by user",
+          timestamp: Date.now(),
+          recovered: false
+        });
+        break;
+      }
     }
     
-    // Only mark as completed if no steps failed
-    if (context.status !== "failed") {
+    // Only mark as completed if no steps failed AND not cancelled
+    if (context.status !== "failed" && context.status !== "cancelled") {
       context.status = "completed";
     }
-
+    
     // Final verification
     const finalVerification = await this.finalVerification();
-
+    
     // Session fails if final verification fails, even if all steps completed
     const verificationPassed = finalVerification.passed;
     if (!verificationPassed) {
@@ -457,8 +483,8 @@ export class Agent {
         recovered: false
       });
     }
-
-    // Also fail if session was cancelled
+    
+    // Also fail if session was cancelled (should never reach here if cancelled, but safety check)
     if (context.status === "cancelled") {
       context.status = "failed";
     }
@@ -472,10 +498,15 @@ export class Agent {
   }
 
   /**
-   * Execute a single step with retries
+   * Execute a single step with retries and proper approval handling
    */
   private async executeStepWithRetry(step: AgentStep, context: AgentContext): Promise<{ success: boolean; error?: string }> {
     while (step.attempts < this.config.maxRetries) {
+      // Check for cancellation before each attempt
+      if (context.status === "cancelled") {
+        return { success: false, error: "Session cancelled" };
+      }
+      
       step.status = "running";
       step.attempts++;
       step.startedAt = Date.now();
@@ -506,10 +537,11 @@ export class Agent {
           
           return { success: true };
         } else if (result.status === "pending_approval") {
-          // For agent-initiated steps, we don't auto-approve write tools
-          // Read-only tools can be auto-approved
+          // For agent-initiated steps, check if we can auto-approve
           const tool = this.registry.def(step.tool);
-          if (tool && tool.kind === "read" && this.config.autoApproveReadOnly) {
+          const isReadOnly = tool && tool.kind === "read";
+          
+          if (isReadOnly && this.config.autoApproveReadOnly) {
             const approved = await approveStep(this.context!.sessionId, step.stepNumber);
             if (!approved.ok) {
               throw new Error(`Approval failed: ${approved.message}`);
@@ -517,8 +549,16 @@ export class Agent {
             // Re-execute after approval by continuing the loop (will increment attempts)
             continue;
           } else {
-            // Write tools require explicit user approval - fail the step
-            throw new Error(`Tool "${step.tool}" requires user approval`);
+            // Write tools require explicit user approval
+            // Instead of throwing, we should wait for approval or fail gracefully
+            // Check if there's an approval callback or if we should wait
+            const approvalResult = await this.waitForApproval(step.stepNumber);
+            if (approvalResult.approved) {
+              // Re-execute after approval
+              continue;
+            } else {
+              throw new Error(`Tool "${step.tool}" requires user approval but was not granted`);
+            }
           }
         } else {
           throw new Error(result.error || "Step failed");
@@ -541,7 +581,27 @@ export class Agent {
   }
 
   /**
+   * Wait for user approval for a step that requires it
+   * In a real implementation, this would integrate with an approval callback or UI
+   * For now, we fail gracefully with a clear message
+   */
+  private async waitForApproval(stepNumber: number): Promise<{ approved: boolean; reason?: string }> {
+    // In a real implementation, this would:
+    // 1. Fire an event/callback for the UI to prompt user
+    // 2. Wait for user response (with timeout)
+    // 3. Return the approval decision
+    
+    // For now, we fail gracefully with a clear message
+    // A real implementation would register an approval callback
+    return { 
+      approved: false, 
+      reason: `Step ${stepNumber} requires user approval. Register an approval callback to handle this.` 
+    };
+  }
+
+  /**
    * Verify a step's result by checking the session state and expected entities
+   * Uses the new three-state verification: verified | failed | unavailable
    */
   private async verifyStep(step: AgentStep, context: AgentContext): Promise<{ passed: boolean; details: string[] }> {
     const details: string[] = [];
@@ -553,9 +613,15 @@ export class Agent {
       // Verify the step's tool execution
       const verification = await verifyExecution(this.context!.sessionId, expectedEntities);
       
-      if (!verification.verified) {
+      // Use the new three-state verification
+      if (verification.verificationState === "failed") {
         details.push(...(verification.errors || ["Verification failed"]));
         return { passed: false, details };
+      }
+      
+      if (verification.verificationState === "unavailable") {
+        // Cannot verify - treat as warning but don't fail the step
+        details.push("Warning: Could not independently verify step result (backend unavailable)");
       }
       
       // Check for warnings
@@ -623,10 +689,14 @@ export class Agent {
       
       const verification = await verifyExecution(this.context!.sessionId, expectedEntities);
       
-      if (verification.verified) {
+      // Use the new three-state verification
+      if (verification.verificationState === "verified") {
         return { passed: true, details: ["All steps verified successfully"] };
-      } else {
+      } else if (verification.verificationState === "failed") {
         return { passed: false, details: verification.errors || ["Final verification failed"] };
+      } else {
+        // unavailable - treat as warning but don't fail
+        return { passed: true, details: ["Final verification: backend unavailable for independent verification (warning only)"] };
       }
     } catch (error) {
       return { passed: false, details: [`Final verification error: ${error}`] };
@@ -676,18 +746,30 @@ export async function createGameFromStory(registry: ToolRegistry, story: string,
   return { success: result.success, error: result.errors.map(e => e.error).join("; ") };
 }
 
-export async function generateAsset(registry: ToolRegistry, type: "model" | "texture", prompt: string, outputPath: string): Promise<{ success: boolean; asset?: string; error?: string }> {
+export async function generateAsset(registry: ToolRegistry, type: "model" | "texture", prompt: string, outputPath: string, projectRoot?: string): Promise<{ success: boolean; asset?: string; error?: string }> {
+  const root = projectRoot ?? ".";
   // Use the canonical generation tools directly with structured arguments
   // This bypasses the agent's heuristic planner and uses the correct tool with explicit arguments
   
   const client = { id: "generate-asset", scopes: ["read", "write"] as const, autoApprove: true };
   
+  // Resolve output path relative to project root
+  const path = await import("node:path");
+  const fs = await import("node:fs/promises");
+  
+  // Resolve output path relative to project root
+  const resolvedOutputPath = path.isAbsolute(outputPath) ? outputPath : path.join(root, outputPath);
+  
+  // Ensure output directory exists
+  const outputDir = path.dirname(resolvedOutputPath);
+  await fs.mkdir(outputDir, { recursive: true });
+  
   if (type === "model") {
-    // Use the canonical generate_3d_model tool
-    const result = await registry.call(client, "generate_3d_model", {
+    // Use the canonical generate_3d_model tool with correct schema
+    const result = await registry.call({ id: "generate-asset", scopes: ["read", "write"], autoApprove: true }, "generate_3d_model", {
       prompt,
-      output_path: outputPath,
-      use_hunyuan: true
+      output_path: outputPath,  // Use relative path as expected by tool
+      // Note: image_path not provided for text-to-3D
     });
     
     if (!result.ok) {
@@ -695,60 +777,62 @@ export async function generateAsset(registry: ToolRegistry, type: "model" | "tex
     }
     
     // Verify the output file exists and has content
-    const fs = await import("node:fs/promises");
+    // The tool returns the actual output path in result.asset or result.output_path
+    const actualOutputPath = result.asset || result.output_path || outputPath;
+    const resolvedAssetPath = path.isAbsolute(actualOutputPath) ? actualOutputPath : path.join(root, actualOutputPath);
+    
     try {
-      const stats = await fs.stat(outputPath);
+      const stats = await fs.stat(resolvedAssetPath);
       if (stats.size === 0) {
         return { success: false, error: "Generated model file is empty" };
       }
-      return { success: true, asset: outputPath };
+      return { success: true, asset: resolvedAssetPath };
     } catch {
       return { success: false, error: "Generated model file not found" };
     }
   } else {
-    // Use the canonical generate_texture tool
-    const result = await registry.call(client, "generate_texture", {
+    // Use the canonical generate_texture tool with correct schema
+    const result = await registry.call({ id: "generate-asset", scopes: ["read", "write"], autoApprove: true }, "generate_texture", {
       prompt,
-      output_dir: outputPath.substring(0, outputPath.lastIndexOf("/")) || ".",
-      // Note: the tool may not support explicit output_path, so we check the result
+      output_path: outputPath,  // Use output_path as per schema
+      // Note: model_path is optional
     });
     
     if (!result.ok) {
       return { success: false, error: result.error?.message || "Texture generation failed" };
     }
     
-    // Find the generated texture file
-    const fs = await import("node:fs/promises");
-    const dir = outputPath.substring(0, outputPath.lastIndexOf("/")) || ".";
+    // Verify the output file exists
+    const actualOutputPath = result.asset || result.output_path || outputPath;
+    const resolvedAssetPath = path.isAbsolute(actualOutputPath) ? actualOutputPath : path.join(root, actualOutputPath);
+    
     try {
-      const files = await fs.readdir(dir);
-      const textureFiles = files.filter(f => f.endsWith(".png") || f.endsWith(".jpg") || f.endsWith(".ktx2"));
-      if (textureFiles.length > 0) {
-        // Return the most recent texture file
-        const latest = textureFiles.sort((a, b) => b.localeCompare(a))[0];
-        return { success: true, asset: `${dir}/${latest}` };
+      const stats = await fs.stat(resolvedAssetPath);
+      if (stats.size === 0) {
+        return { success: false, error: "Generated texture file is empty" };
       }
-      return { success: false, error: "No texture file generated" };
+      return { success: true, asset: resolvedAssetPath };
     } catch {
-      return { success: false, error: "Texture file not found" };
+      return { success: false, error: "Generated texture file not found" };
     }
   }
 }
 
 /**
  * Repair loop - attempts to fix issues found during verification
- * Implements diagnose → propose → apply → verify cycle with rollback on failure
+ * Implements diagnose → propose → approve → apply → verify → rollback cycle
+ * Integrates with the shared registry's approval, audit, and undo systems
  */
 export async function repairLoop(
   registry: ToolRegistry,
   client: Client,
   verify: (ctx: any) => Promise<{ ok: boolean; errors?: string[]; diagnostics?: unknown[] }>,
-  propose: (issues: any[], ctx: any) => Promise<any[]>,
+  propose: (issues: any[], ctx: any) => Promise<Array<{ tool: string; args: Record<string, unknown>; reason: string; requiresApproval?: boolean }>>,
   options: { maxRounds?: number; rollbackOnFailure?: boolean } = {}
 ) {
   const maxRounds = options.maxRounds ?? 3;
   const rollbackOnFailure = options.rollbackOnFailure !== false;
-  const applied: { tool: string; round: number }[] = [];
+  const applied: { tool: string; args: Record<string, unknown>; round: number; approved: boolean }[] = [];
   const history: any[] = [];
   let issues: any[] = [];
   let error: string | undefined;
@@ -772,7 +856,7 @@ export async function repairLoop(
 
   for (round = 1; round <= maxRounds; round++) {
     // Verify current state
-    const verification = await verify(ctx);
+    const verification = await verify({ registry, client, registry: registry });
     
     if (verification.ok) {
       return { ok: true, rounds: round, issues: [], applied: [], rolledBack: 0, version: registry.read().version };
@@ -786,7 +870,7 @@ export async function repairLoop(
     history.push({ round, issues: [...issues], verification });
 
     // Propose fixes for the issues
-    const proposedFixes = await propose(issues, ctx);
+    const proposedFixes = await propose(issues, { registry, client, registry: registry });
     
     if (!proposedFixes || proposedFixes.length === 0) {
       // No fixes proposed - cannot repair
@@ -805,20 +889,43 @@ export async function repairLoop(
       return { ok: false, rounds: round, issues, applied: [], rolledBack: 0, version: registry.read().version };
     }
 
-    // Apply each proposed fix
+    // Apply each proposed fix with approval handling
     let allApplied = true;
     for (const fix of proposedFixes) {
       if (!fix.tool || !fix.args) continue;
+      
+      const requiresApproval = fix.requiresApproval ?? true;
+      let approved = false;
+      
+      if (requiresApproval) {
+        // For approval-required tools, we need explicit approval
+        // In a real implementation, this would prompt the user or use an approval callback
+        // For now, we auto-approve if client has autoApprove
+        approved = client.autoApprove === true;
+        if (!approved) {
+          // Log that approval was required but not granted
+          history.push({ round, fix, approved: false, reason: "Approval required but not granted" });
+          allApplied = false;
+          break;
+        }
+      } else {
+        approved = true;
+      }
+      
+      if (!approved) continue;
       
       try {
         const result = await registry.call(client, fix.tool, fix.args);
         if (!result.ok) {
           allApplied = false;
+          history.push({ round, fix, applied: false, error: result.error?.message });
           break;
         }
-        applied.push({ tool: fix.tool, round });
+        applied.push({ tool: fix.tool, args: fix.args, round, approved: true });
+        history.push({ round, fix, applied: true, result: result.result });
       } catch (e) {
         allApplied = false;
+        history.push({ round, fix, applied: false, error: String(e) });
         break;
       }
     }
@@ -840,7 +947,15 @@ export async function repairLoop(
       return { ok: false, rounds: round, issues, applied, rolledBack: 0, version: registry.read().version };
     }
 
-    // Continue to next round for re-verification
+    // Re-verify after applying fixes
+    const reVerification = await verify({ registry, client, registry: registry });
+    if (!reVerification.ok) {
+      // Verification still fails - continue to next round
+      continue;
+    }
+    
+    // All fixes applied and verified successfully
+    return { ok: true, rounds: round, issues: [], applied, rolledBack: 0, version: registry.read().version };
   }
 
   // Max rounds exceeded

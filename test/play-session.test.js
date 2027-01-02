@@ -259,7 +259,13 @@ const animEntity = (id = "hero") => ({
   character: { radius: 0.4, halfHeight: 0.9, moveSpeed: 4, jumpSpeed: 6 },
   position: [0, 2, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1],
   animation: {
-    skeleton: null, clips: {},
+    skeleton: { nodes: [], rootChain: [] },
+    clips: {
+      idle: { name: "idle", duration: 1.0, tracks: [], loop: true },
+      walk: { name: "walk", duration: 1.0, tracks: [], loop: true },
+      run: { name: "run", duration: 1.0, tracks: [], loop: true },
+      jump: { name: "jump", duration: 1.0, tracks: [], loop: false },
+    },
     initial: "idle",
     states: [
       { name: "idle", clip: "idle", loop: true, speed: 1 },
