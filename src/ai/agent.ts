@@ -6,7 +6,7 @@
 
 import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "./registry.js";
 import { ToolRegistry as ToolRegistryClass } from "./registry.js";
-import { router, createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState } from "../../desktop-electron/backend/ai-tool-router.js";
+import { createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState, buildPlan } from "../../desktop-electron/backend/ai-tool-router.js";
 
 export interface AgentConfig {
   maxRetries: number;
@@ -92,7 +92,7 @@ export class Agent {
    */
   async start(task: string, projectRoot: string): Promise<AgentResult> {
     // Create session
-    const sessionId = router.createSession(projectRoot);
+    const sessionId = createSession(projectRoot);
     this.context = {
       sessionId,
       projectRoot,
@@ -117,7 +117,7 @@ export class Agent {
    * using the tool schemas and task context.
    */
   private async buildPlanWithArgs(task: string): Promise<{ task: string; plan: Array<{ step: number; tool: string; reason: string; args: Record<string, unknown> }> }> {
-    const basePlan = router.buildPlan(task);
+    const basePlan = buildPlan(task);
     
     // Fill in arguments for each step based on tool schemas and task
     const filledPlan = await Promise.all(basePlan.plan.map(async (p, i) => {
@@ -445,6 +445,24 @@ export class Agent {
     // Final verification
     const finalVerification = await this.finalVerification();
 
+    // Session fails if final verification fails, even if all steps completed
+    const verificationPassed = finalVerification.passed;
+    if (!verificationPassed) {
+      context.status = "failed";
+      context.errors.push({
+        step: context.steps.length + 1,
+        tool: "final_verification",
+        error: `Final verification failed: ${finalVerification.details.join(", ")}`,
+        timestamp: Date.now(),
+        recovered: false
+      });
+    }
+
+    // Also fail if session was cancelled
+    if (context.status === "cancelled") {
+      context.status = "failed";
+    }
+
     return {
       success: context.status === "completed",
       steps: context.steps,
@@ -464,7 +482,7 @@ export class Agent {
 
       try {
         // Execute the step
-        const result = await router.executeStep(this.context!.sessionId, step.tool, step.args, false);
+        const result = await executeStep(this.context!.sessionId, step.tool, step.args, false);
         
         if (result.status === "completed") {
           step.status = "completed";
@@ -492,7 +510,7 @@ export class Agent {
           // Read-only tools can be auto-approved
           const tool = this.registry.def(step.tool);
           if (tool && tool.kind === "read" && this.config.autoApproveReadOnly) {
-            const approved = await router.approveStep(this.context!.sessionId, step.stepNumber);
+            const approved = await approveStep(this.context!.sessionId, step.stepNumber);
             if (!approved.ok) {
               throw new Error(`Approval failed: ${approved.message}`);
             }
@@ -533,7 +551,7 @@ export class Agent {
       const expectedEntities = this.getExpectedEntitiesForTool(step.tool, step.result);
       
       // Verify the step's tool execution
-      const verification = await router.verifyExecution(this.context!.sessionId, expectedEntities);
+      const verification = await verifyExecution(this.context!.sessionId, expectedEntities);
       
       if (!verification.verified) {
         details.push(...(verification.errors || ["Verification failed"]));
@@ -603,7 +621,7 @@ export class Agent {
         }
       }
       
-      const verification = await router.verifyExecution(this.context!.sessionId, expectedEntities);
+      const verification = await verifyExecution(this.context!.sessionId, expectedEntities);
       
       if (verification.verified) {
         return { passed: true, details: ["All steps verified successfully"] };
@@ -628,7 +646,7 @@ export class Agent {
    * Get current session state
    */
   getState() {
-    return this.context ? router.getSessionState(this.context.sessionId) : null;
+    return this.context ? getSessionState(this.context.sessionId) : null;
   }
 }
 
@@ -659,9 +677,23 @@ export async function createGameFromStory(registry: ToolRegistry, story: string,
 }
 
 export async function generateAsset(registry: ToolRegistry, type: "model" | "texture", prompt: string, outputPath: string): Promise<{ success: boolean; asset?: string; error?: string }> {
-  // This would use the AI generation tools through the registry
-  // Implementation depends on the specific asset generation tools
-  return { success: false, error: "Not implemented yet" };
+  const agent = new Agent(registry);
+  
+  const task = type === "model" 
+    ? `Generate a 3D model: ${prompt}. Output to ${outputPath}`
+    : `Generate a texture: ${prompt}. Output to ${outputPath}`;
+  
+  const result = await agent.start(task, ".");
+  
+  if (!result.success) {
+    return { success: false, error: result.errors.map(e => e.error).join("; ") };
+  }
+  
+  // Find the generated asset from the last successful step
+  const lastStep = result.steps.findLast(s => s.status === "completed" && s.result);
+  const asset = lastStep?.result?.asset || lastStep?.result?.output_path || lastStep?.result?.path;
+  
+  return { success: true, asset };
 }
 
 /**
