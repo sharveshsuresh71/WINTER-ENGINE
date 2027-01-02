@@ -361,6 +361,7 @@ export class Agent {
           throw new Error(`Tool "${toolName}" argument "${key}" must be an object`);
         }
       }
+    }
 
     return args;
   }
@@ -435,7 +436,11 @@ export class Agent {
         }
       }
     }
-    context.status = "completed";
+    
+    // Only mark as completed if no steps failed
+    if (context.status !== "failed") {
+      context.status = "completed";
+    }
 
     // Final verification
     const finalVerification = await this.finalVerification();

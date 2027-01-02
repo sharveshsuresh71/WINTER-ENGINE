@@ -193,11 +193,11 @@ def _clear_pipeline_cache():
             if hasattr(_HUNYUAN3D_PIPELINE, 'to'):
                 _HUNYUAN3D_PIPELINE.to('cpu')
             del _HUNYUAN3D_PIPELINE
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
         except Exception:
             pass
         _HUNYUAN3D_PIPELINE = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
 
 # ---------------------------------------------------------------------------
 # Security: project-root confinement
