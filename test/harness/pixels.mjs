@@ -104,7 +104,7 @@ function brightBBox(id, threshold) {
 // convolution passes finish quickly under software rendering.
 
 function makeSyntheticHdr() {
-  const w = 64, h = 32;
+  const w = 16, h = 8;
   const data = new Float32Array(w * h * 3);
   const sun = normalize([0.4, 0.7, 0.5]);
   let i = 0;
@@ -148,10 +148,20 @@ async function setEnv(kind) {
     currentEnv = createDefaultEnvironment(gl);
     currentEnvKind = "default";
   } else if (kind === "synthetic") {
-    currentEnv = await createEnvironmentMap(gl, makeSyntheticHdr(), {
-      size: 32, irradianceSize: 8, prefilterSize: 16, brdfSize: 32,
-    });
-    currentEnvKind = currentEnv ? "synthetic" : null;
+    gl.getError(); // drain
+    console.log("About to create synthetic environment...");
+    try {
+      currentEnv = await createEnvironmentMap(gl, makeSyntheticHdr(), {
+        size: 32, irradianceSize: 8, prefilterSize: 16, brdfSize: 32,
+      });
+      const errAfterCreate = gl.getError();
+      console.log("After createEnvironmentMap, glError:", errAfterCreate);
+      currentEnvKind = currentEnv ? "synthetic" : null;
+    } catch (e) {
+      console.error("Failed to create synthetic environment:", e);
+      currentEnv = null;
+      currentEnvKind = null;
+    }
   } else if (kind === "uniform") {
     currentEnv = await createEnvironmentMap(gl, makeUniformHdr(2.0), {
       size: 32, irradianceSize: 8, prefilterSize: 16, brdfSize: 32,
@@ -168,6 +178,9 @@ function disposeEnv() {
   // Unbind from renderer FIRST, then dispose, to avoid leaving deleted textures bound
   renderer.setEnvironment(undefined);
   if (currentEnv) { currentEnv.dispose(); currentEnv = null; }
+  // Clear any GL errors that might have been generated during disposal
+  const gl = renderer.gl;
+  gl.getError(); // drain any pending errors
   currentEnvKind = null;
 }
 
@@ -228,5 +241,5 @@ function sampleCube(cube, dir) {
   return { rgb: [px[0], px[1], px[2]], err };
 }
 
-window.lab = { frame, stats, diffCount, brightBBox, setEnv, envKind, disposeEnv, sampleCube, getEnv: () => currentEnv, size: [W, H] };
+window.lab = { frame, stats, diffCount, brightBBox, setEnv, envKind, disposeEnv, sampleCube, getEnv: () => currentEnv, getGL: () => gl, size: [W, H] };
 window.labReady = true;

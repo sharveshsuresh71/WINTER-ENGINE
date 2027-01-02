@@ -396,6 +396,16 @@ export class EnvironmentMap {
 
     dispose(): void {
         const gl = this.gl;
+        // Unbind textures from all texture units before deleting to avoid INVALID_OPERATION
+        gl.activeTexture(gl.TEXTURE5);
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+        gl.activeTexture(gl.TEXTURE6);
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+        gl.activeTexture(gl.TEXTURE7);
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+        gl.activeTexture(gl.TEXTURE8);
+        gl.bindTexture(gl.TEXTURE_CUBE_MAP, null);
+        gl.activeTexture(gl.TEXTURE0);
         gl.deleteTexture(this.radiance);
         gl.deleteTexture(this.irradiance);
         gl.deleteTexture(this.prefiltered);

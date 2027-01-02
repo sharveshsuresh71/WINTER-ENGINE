@@ -27,9 +27,11 @@ import struct
 import sys
 import uuid
 import zlib
+import numpy as np
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import urlparse
+from PIL import Image
 
 # ---------------------------------------------------------------------------
 # Optional: real Hunyuan3D-2 from your extracted zip (only if PyTorch is present)
@@ -41,18 +43,100 @@ if not os.path.exists(_HUNYUAN3D_DEFAULT):
 
 HUNYUAN3D_ROOT = os.environ.get("HUNYUAN3D_ROOT", _HUNYUAN3D_DEFAULT)
 
-def _try_load_hunyuan3d():
-    """Try to import real Hunyuan3D-2 from the extracted zip."""
+# VRAM/device configuration
+HUNYUAN3D_DEVICE = os.environ.get("HUNYUAN3D_DEVICE", "cpu")  # "cpu" or "cuda"
+HUNYUAN3D_DTYPE = os.environ.get("HUNYUAN3D_DTYPE", "float32")  # "float32" or "float16"
+HUNYUAN3D_MAX_VRAM_GB = float(os.environ.get("HUNYUAN3D_MAX_VRAM_GB", "8"))  # Max VRAM in GB
+
+def _check_vram_available(device: str, max_vram_gb: float) -> bool:
+    """Check if sufficient VRAM is available on the target device."""
+    if device == "cpu":
+        return True  # CPU has system RAM, typically sufficient
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return False
+        total_vram = torch.cuda.get_device_properties(0).total_memory / (1024**3)  # GB
+        return total_vram >= max_vram_gb
+    except Exception:
+        return False
+
+def _try_load_hunyuan3d() -> tuple[bool, str]:
+    """Try to import real Hunyuan3D-2 from the extracted zip.
+    Returns (success: bool, message: str)
+    """
+    if not os.path.exists(HUNYUAN3D_ROOT):
+        return False, f"Hunyuan3D root not found: {HUNYUAN3D_ROOT}"
+    
+    # Check PyTorch availability
+    try:
+        import torch
+    except ImportError:
+        return False, "PyTorch not installed"
+    
+    # Check device availability
+    device = HUNYUAN3D_DEVICE
+    if device == "cuda" and not torch.cuda.is_available():
+        return False, "CUDA requested but not available"
+    
+    # Check VRAM
+    if not _check_vram_available(device, HUNYUAN3D_MAX_VRAM_GB):
+        return False, f"Insufficient VRAM (need >{HUNYUAN3D_MAX_VRAM_GB}GB)"
+    
+    # Check model weights exist
+    model_path = os.path.join(HUNYUAN3D_ROOT, "models", "hunyuan3d-2")
+    if not os.path.exists(model_path):
+        # Try alternative paths
+        alt_paths = [
+            os.path.join(HUNYUAN3D_ROOT, "hunyuan3d-2"),
+            os.path.join(HUNYUAN3D_ROOT, "checkpoints", "hunyuan3d-2"),
+            os.path.join(HUNYUAN3D_ROOT, "weights", "hunyuan3d-2"),
+        ]
+        found = False
+        for p in alt_paths:
+            if os.path.exists(p):
+                return False, f"Model weights not found at {p} (checked alternatives: {alt_paths})"
+        return False, f"Model weights not found at {model_path} (checked alternatives: {alt_paths})"
+    
     try:
         sys.path.insert(0, HUNYUAN3D_ROOT)
         from hy3dgen.shapegen import Hunyuan3DDiTPipeline  # type: ignore
-        return Hunyuan3DDiTPipeline
-    except Exception:
-        return None
+        return True, "Hunyuan3D loaded successfully"
+    except Exception as e:
+        return False, f"Failed to load Hunyuan3D: {e}"
 
 
-HUNYUAN3D_CLS = _try_load_hunyuan3d()
-HAS_HUNYUAN3D = HUNYUAN3D_CLS is not None
+HAS_HUNYUAN3D, HUNYUAN3D_LOAD_MSG = _try_load_hunyuan3d()
+
+def _verify_hunyuan3d_model() -> tuple[bool, str]:
+    """Verify that the loaded Hunyuan3D model can actually perform inference.
+    Returns (success: bool, message: str)
+    """
+    if not HAS_HUNYUAN3D:
+        return False, "Hunyuan3D not loaded"
+    
+    try:
+        import torch
+        from hy3dgen.shapegen import Hunyuan3DDiTPipeline  # type: ignore
+        
+        # Try to initialize the pipeline
+        gen = Hunyuan3DDiTPipeline.from_pretrained(
+            "tencent/Hunyuan3D-2", 
+            device=HUNYUAN3D_DEVICE, 
+            dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
+        )
+        
+        # Verify it can process a minimal input
+        # Create a tiny test image (1x1 pixel)
+        from PIL import Image
+        test_img = Image.new('RGB', (1, 1), color='red')
+        
+        # Try inference
+        _ = gen(test_img, output_type="trimesh")
+        
+        return True, "Hunyuan3D model verified and functional"
+    except Exception as e:
+        return False, f"Model verification failed: {e}"
 
 # ---------------------------------------------------------------------------
 # Security: project-root confinement
@@ -584,6 +668,9 @@ class Handler(BaseHTTPRequestHandler):
         output_dir = data.get("output_dir", "assets/generated")
         image_path = data.get("image_path", "").strip()
         project_root = data.get("project_root", "")
+        use_hunyuan = data.get("use_hunyuan", True)  # Allow forcing procedural
+        force_lite = data.get("force_lite", False)  # Force procedural fallback
+        
         if not prompt:
             self._send_json({"ok": False, "error": "prompt is required"}, status=400)
             return
@@ -597,52 +684,265 @@ class Handler(BaseHTTPRequestHandler):
         os.makedirs(safe_dir, exist_ok=True)
         out_path = os.path.join(safe_dir, f"hunyuan-{hashlib.md5(prompt.encode()).hexdigest()[:8]}.glb")
 
-        try:
-            if HAS_HUNYUAN3D and image_path:
-                # Real Hunyuan3D-2 image-to-3D
-                try:
-                    safe_image = _safe_asset_path(image_path, project_root)
-                except ValueError as exc:
-                    self._send_json({"ok": False, "error": str(exc)}, status=400)
-                    return
+        mode = "lite"
+        fallback_reason = None
+        
+        # Check if we should use Hunyuan3D
+        use_real_hunyuan = (
+            use_hunyuan and 
+            not force_lite and 
+            HAS_HUNYUAN3D and 
+            (image_path or True)  # Support text-to-3D as well
+        )
+
+        if use_real_hunyuan:
+            try:
+                # Verify the model is actually functional
+                verified, verify_msg = _verify_hunyuan3d_model()
+                if not verified:
+                    raise RuntimeError(f"Hunyuan3D model verification failed: {verify_msg}")
+                
                 import torch
+                from PIL import Image
+                
+                # Load the pipeline
                 gen = HUNYUAN3D_CLS.from_pretrained(
-                    "tencent/Hunyuan3D-2", device="cpu", dtype=torch.float32
+                    "tencent/Hunyuan3D-2", 
+                    device=HUNYUAN3D_DEVICE, 
+                    dtype=torch.float32 if HUNYUAN3D_DTYPE == "float32" else torch.float16
                 )
-                result = gen(safe_image, output_type="trimesh")
+                
+                # Prepare input image
+                if image_path:
+                    # Image-to-3D mode
+                    try:
+                        safe_image = _safe_asset_path(image_path, project_root)
+                    except ValueError as exc:
+                        self._send_json({"ok": False, "error": str(exc)}, status=400)
+                        return
+                    
+                    # Load and validate input image
+                    try:
+                        input_image = Image.open(safe_image)
+                        input_image.verify()  # Verify it's a valid image
+                        input_image = Image.open(safe_image)  # Reopen after verify
+                        input_image = input_image.convert("RGB")
+                    except Exception as e:
+                        raise RuntimeError(f"Invalid input image: {e}")
+                    
+                    result = gen(input_image, output_type="trimesh")
+                else:
+                    # Text-to-3D mode - generate a basic shape from text prompt
+                    # For Hunyuan3D text-to-3D, we need to generate a basic image first
+                    # or use a default primitive shape as proxy
+                    # For now, fall back to procedural for text-only
+                    raise RuntimeError("Text-to-3D not yet supported in Hunyuan3D integration; use image-to-3D or procedural mode")
+                
                 meshes = result[0][0] if isinstance(result, list) else result[0]
+                
+                # Validate the generated mesh before exporting
+                if not self._validate_mesh(meshes):
+                    raise RuntimeError("Generated mesh failed validation")
+                
                 meshes.export(out_path)
                 mode = "hunyuan"
+                
+            except Exception as exc:
+                # Fall back to lite if real Hunyuan3D fails
+                fallback_reason = f"Hunyuan3D failed: {exc}"
+                try:
+                    shape = _parse_prompt_shape(prompt)
+                    positions, normals, indices = _build_mesh(shape, prompt)
+                    glb = _make_glb(positions, normals, indices)
+                    with open(out_path, "wb") as f:
+                        f.write(glb)
+                    self._send_json({
+                        "ok": True,
+                        "asset": out_path,
+                        "prompt": prompt,
+                        "mode": "lite",
+                        "hunyuan3d": False,
+                        "fallback_reason": f"Hunyuan3D failed, fell back to procedural: {exc}",
+                    })
+                    return
             else:
-                # Lite procedural generation (works immediately, no model download)
+                # Lite procedural generation
                 shape = _parse_prompt_shape(prompt)
                 positions, normals, indices = _build_mesh(shape, prompt)
+                
+                # Validate procedural mesh
+                if not self._validate_procedural_mesh(positions, normals, indices):
+                    raise RuntimeError("Procedural mesh failed validation")
+                
                 glb = _make_glb(positions, normals, indices)
                 with open(out_path, "wb") as f:
                     f.write(glb)
                 mode = "lite"
+            
+            # Final validation of output file
+            if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+                raise RuntimeError("Generated GLB file is empty or missing")
+            
             self._send_json({
                 "ok": True,
                 "asset": out_path,
                 "prompt": prompt,
                 "mode": mode,
-                "hunyuan3d": HAS_HUNYUAN3D,
+                "hunyuan3d": mode == "hunyuan",
+                "fallback_reason": fallback_reason,
             })
         except Exception as exc:
-            # Fall back to lite if real Hunyuan3D fails
-            shape = _parse_prompt_shape(prompt)
-            positions, normals, indices = _build_mesh(shape, prompt)
-            glb = _make_glb(positions, normals, indices)
-            with open(out_path, "wb") as f:
-                f.write(glb)
-            self._send_json({
-                "ok": True,
-                "asset": out_path,
-                "prompt": prompt,
-                "mode": "lite",
-                "hunyuan3d": False,
-                "fallback_reason": str(exc),
-            })
+            # Last resort fallback
+            try:
+                shape = _parse_prompt_shape(prompt)
+                positions, normals, indices = _build_mesh(shape, prompt)
+                glb = _make_glb(positions, normals, indices)
+                with open(out_path, "wb") as f:
+                    f.write(glb)
+                self._send_json({
+                    "ok": True,
+                    "asset": out_path,
+                    "prompt": prompt,
+                    "mode": "lite",
+                    "hunyuan3d": False,
+                    "fallback_reason": f"All generation methods failed, using basic procedural: {exc}",
+                })
+            except Exception as exc2:
+                self._send_json({"ok": False, "error": f"All generation methods failed: {exc}; final fallback failed: {exc2}"}, status=500)
+
+    # ---- Mesh Validation --------------------------------------------------------------------------
+    def _validate_mesh(self, mesh) -> bool:
+        """Validate a trimesh mesh has valid geometry."""
+        try:
+            # Check basic properties
+            if mesh is None:
+                return False
+            if not hasattr(mesh, 'vertices') or not hasattr(mesh, 'faces'):
+                return False
+            
+            vertices = mesh.vertices
+            faces = mesh.faces
+            
+            # Check for valid vertices
+            if vertices is None or len(vertices) == 0:
+                return False
+            if faces is None or len(faces) == 0:
+                return False
+            
+            # Check for NaN/Inf in vertices
+            if not np.all(np.isfinite(mesh.vertices)):
+                return False
+            
+            # Check face indices are valid
+            if faces.max() >= len(vertices):
+                return False
+            if faces.min() < 0:
+                return False
+            
+            # Check for degenerate faces (zero area)
+            # Compute face areas
+            v0 = vertices[faces[:, 0]]
+            v1 = vertices[faces[:, 1]]
+            v2 = vertices[faces[:, 2]]
+            edge1 = v1 - v0
+            edge2 = v2 - v0
+            cross = np.cross(edge1, edge2)
+            areas = 0.5 * np.linalg.norm(cross, axis=1)
+            
+            # Check for degenerate faces (area too small)
+            if np.any(areas < 1e-10):
+                return False
+            
+            # Check for degenerate edges (zero length)
+            edge_lengths_1 = np.linalg.norm(v1 - v0, axis=1)
+            edge_lengths_2 = np.linalg.norm(v2 - v1, axis=1)
+            edge_lengths_3 = np.linalg.norm(v2 - v0, axis=1)
+            if np.any(edge_lengths_1 < 1e-6) or np.any(edge_lengths_2 < 1e-6) or np.any(edge_lengths_3 < 1e-6):
+                return False
+            
+            # Check mesh is watertight (each edge belongs to exactly 2 faces)
+            # For a proper closed mesh, each edge should be shared by exactly 2 faces
+            # We'll do a basic check
+            edges = {}
+            for face in faces:
+                edges_in_face = [
+                    tuple(sorted((face[0], face[1]))),
+                    tuple(sorted((face[1], face[2]))),
+                    tuple(sorted((face[2], face[0]))),
+                ]
+                for edge in edges_in_face:
+                    edges[edge] = edges.get(edge, 0) + 1
+            
+            # Check for non-manifold edges (edges shared by more than 2 faces)
+            non_manifold = sum(1 for count in edges.values() if count > 2)
+            if non_manifold > len(faces) * 0.1:  # Allow up to 10% non-manifold edges
+                return False
+            
+            # Check bounding box is reasonable (not degenerate)
+            bbox_min = np.min(vertices, axis=0)
+            bbox_max = np.max(vertices, axis=0)
+            bbox_size = bbox_max - bbox_min
+            if np.any(bbox_size < 1e-6):
+                return False
+            
+            # Check vertex count is reasonable
+            if len(vertices) < 4:  # Minimum for a tetrahedron
+                return False
+            if len(vertices) > 1000000:  # Too many vertices
+                return False
+            
+            return True
+        except Exception:
+            return False
+
+    def _validate_procedural_mesh(self, positions, normals, indices) -> bool:
+        """Validate a procedural mesh before creating GLB."""
+        try:
+            if positions is None or len(positions) == 0:
+                return False
+            if normals is None or len(normals) == 0:
+                return False
+            if indices is None or len(indices) == 0:
+                return False
+            
+            # Check lengths match expectations
+            if len(positions) != len(normals):
+                return False
+            if len(indices) % 3 != 0:
+                return False
+            
+            # Check for NaN/Inf
+            if not np.all(np.isfinite(positions)):
+                return False
+            if not np.all(np.isfinite(normals)):
+                return False
+            
+            # Check index bounds
+            if np.max(indices) >= len(positions):
+                return False
+            if np.min(indices) < 0:
+                return False
+            
+            # Check face areas (basic check)
+            positions_arr = np.array(positions)
+            for i in range(0, len(indices), 3):
+                if i + 2 >= len(indices):
+                    return False
+                v0 = positions_arr[indices[i]]
+                v1 = positions_arr[indices[i + 1]]
+                v2 = positions_arr[indices[i + 2]]
+                
+                edge1 = v1 - v0
+                edge2 = v2 - v0
+                cross = np.cross(edge1, edge2)
+                area = 0.5 * np.linalg.norm(cross)
+                
+                if area < 1e-10:
+                    return False
+            
+            return True
+        except Exception:
+            return False
 
     def _handle_generate_texture(self, data):
         prompt = data.get("prompt", "").strip()
