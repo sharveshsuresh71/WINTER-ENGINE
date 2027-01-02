@@ -4,9 +4,9 @@
 // Authoritative tool interface: desktop-electron/backend/canonical-tool-registry.js
 // Used by: Electron AI backend, Editor AI, CLI agent, MCP server
 
-import type { ToolRegistry, ToolDef, ToolCtx, SceneDoc, CallResult, Client, Scope, ToolPlan, AuditEntry } from "./registry.js";
-import { ToolRegistry as ToolRegistryClass, operationHash } from "./registry.js";
-import { createSession, executeStep, verifyExecution, shouldContinue, approveStep, getSessionState, buildPlan } from "../../desktop-electron/backend/ai-tool-router.js";
+import { ToolRegistry, operationHash } from "./registry.js";
+import type { Client } from "./registry.js";
+import { createSession, executeStep, verifyExecution, approveStep, getSessionState, buildPlan } from "../../desktop-electron/backend/ai-tool-router.js";
 
 export interface AgentConfig {
   maxRetries: number;
@@ -130,12 +130,12 @@ export class Agent {
     const basePlan = buildPlan(task);
     
     // Fill in arguments for each step based on tool schemas and task
-    const filledPlan = await Promise.all(basePlan.plan.map(async (p, i) => {
-      const tool = this.registry.def(p.tool);
+    const filledPlan = await Promise.all(basePlan.plan.map(async (stepInfo: { step: number; tool: string; reason: string; args: Record<string, unknown> }, index: number) => {
+      const tool = this.registry.def(stepInfo.tool);
       let args: Record<string, unknown> = {};
       
       if (tool) {
-        const schema = tool.input_schema as any;
+        const schema = stepInfo.args as any;
         if (schema && schema.properties) {
           // Fill arguments based on tool type and task context
           args = this.fillToolArgs(tool.name, task, schema);
@@ -143,9 +143,9 @@ export class Agent {
       }
       
       return {
-        step: i + 1,
-        tool: p.tool,
-        reason: p.reason,
+        step: stepInfo.step,
+        tool: stepInfo.tool,
+        reason: stepInfo.reason,
         args
       };
     }));
@@ -396,7 +396,7 @@ export class Agent {
 
     for (let i = 0; i < steps.length; i++) {
       // Check for cancellation BEFORE each step
-      if (context.status === "cancelled") {
+      if ((context.status as "running" | "completed" | "failed" | "cancelled") === "cancelled") {
         context.status = "failed";
         context.errors.push({
           step: i + 1,
@@ -480,13 +480,12 @@ export class Agent {
     }
     
     // Only mark as completed if no steps failed AND not cancelled
-    if (context.status !== "failed" && context.status !== "cancelled") {
+    if ((context.status as any) !== "failed" && (context.status as any) !== "cancelled") {
       context.status = "completed";
     }
     
     // Final verification - skip if cancelled
-    let finalVerification: { passed: boolean; verificationState: "verified" | "failed" | "unavailable"; details: string[] };
-    if (context.status === "cancelled") {
+    if ((context.status as any) === "cancelled") {
       finalVerification = { passed: false, verificationState: "failed", details: ["Session cancelled by user"] };
       context.status = "failed";
     } else {
@@ -661,14 +660,14 @@ export class Agent {
         // Cannot verify - report as unavailable, not passed
         details.push("Could not independently verify step result (backend unavailable)");
         if (verification.warnings && verification.warnings.length > 0) {
-          details.push(...verification.warnings.map(w => `Warning: ${w}`));
+          details.push(...verification.warnings.map((w: string) => `Warning: ${w}`));
         }
         return { passed: false, verificationState: "unavailable", details };
       }
       
       // verificationState === "verified"
       if (verification.warnings && verification.warnings.length > 0) {
-        details.push(...verification.warnings.map(w => `Warning: ${w}`));
+        details.push(...verification.warnings.map((w: string) => `Warning: ${w}`));
       }
       
       return { passed: true, verificationState: "verified", details: ["Step verified successfully"] };
